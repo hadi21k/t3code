@@ -26,8 +26,16 @@ FROM node:${NODE_VERSION}-bookworm-slim
 # Provider CLIs the owner signs in to on the server. Override the versions with --build-arg.
 ARG CLAUDE_CODE_VERSION=2.1.332
 ARG CODEX_VERSION=0.172.0
+# procps and lsof: the server reads process and port tables with them. gh: pull request features.
 RUN apt-get update \
-  && apt-get install -y --no-install-recommends ca-certificates git openssh-client ripgrep tini \
+  && apt-get install -y --no-install-recommends ca-certificates curl git lsof openssh-client \
+    procps ripgrep tini \
+  && curl -fsSL https://cli.github.com/packages/githubcli-archive-keyring.gpg \
+    -o /usr/share/keyrings/githubcli-archive-keyring.gpg \
+  && echo "deb [arch=$(dpkg --print-architecture) signed-by=/usr/share/keyrings/githubcli-archive-keyring.gpg] https://cli.github.com/packages stable main" \
+    >/etc/apt/sources.list.d/github-cli.list \
+  && apt-get update \
+  && apt-get install -y --no-install-recommends gh \
   && rm -rf /var/lib/apt/lists/* \
   && npm install -g --omit=dev "@anthropic-ai/claude-code@${CLAUDE_CODE_VERSION}" \
     "@openai/codex@${CODEX_VERSION}" \
@@ -40,11 +48,12 @@ RUN chmod +x /opt/t3/dist/bin.mjs /usr/local/bin/t3-entrypoint \
   && chown -R node:node /data
 
 # /data is the only state: HOME holds provider logins, git and ssh config; T3CODE_HOME holds the
-# database, settings, secrets, worktrees and logs; projects holds the clones.
+# database, settings, secrets, worktrees and logs; projects holds the clones. The CLIs live in a
+# root-owned folder, so they update with a new image, never by themselves.
 ENV HOME=/data/home \
   T3CODE_HOME=/data/t3 \
   T3CODE_PORT=3773 \
-  NODE_ENV=production
+  DISABLE_AUTOUPDATER=1
 VOLUME ["/data"]
 USER node
 WORKDIR /data/projects

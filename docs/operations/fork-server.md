@@ -6,7 +6,7 @@ A server instance is this fork's server running in a container on a machine you 
 
 [`fork-server-image.yml`](../../.github/workflows/fork-server-image.yml) builds [`packaging/server/Dockerfile`](../../packaging/server/Dockerfile) on every push to `main` and pushes it to `ghcr.io/hadi21k/t3code-server` with two tags:
 
-- `sha-<commit>`: one per commit. Run these.
+- `sha-<commit>`: one per commit, with the full 40-character commit hash (`git rev-parse <commit>`). Run these.
 - `main`: the newest build, for trying things. A server should not follow it, so a broken build never reaches running work.
 
 Keep the package private: after the first build, check its visibility under the package's settings on GitHub. The server pulls it with a token that can only read packages (`read:packages`):
@@ -58,7 +58,7 @@ Then pair a client:
 docker exec t3code t3 pair
 ```
 
-Open the printed pairing URL (through the tunnel, or with the tailnet name in place of the host), or add the server in the laptop app under Settings → Environments. T3 Connect stays off: this fork's builds carry no relay settings.
+Keep the token from the printed URL (the part after `#token=`) and open it at the address the laptop uses: `http://127.0.0.1:3773/pair#token=<token>` through the SSH tunnel, or `https://<server's tailnet name>/pair#token=<token>` (no port) with Tailscale. Or add the server in the laptop app under Settings → Environments. T3 Connect stays off: this fork's builds carry no relay settings.
 
 Check that nothing answers from outside: on the server, `ss -ltn` shows the port only on `127.0.0.1`, and from a machine outside the private network a scan of the server's public address finds no open port.
 
@@ -71,7 +71,11 @@ docker exec -it t3code git clone <repository-url> /data/projects/<name>
 docker exec t3code t3 project add /data/projects/<name>
 ```
 
-Give the container only the Git access those repositories need (a deploy key or a fine-grained token in `/data/home`).
+Give the container only the Git access those repositories need: a deploy key in `/data/home/.ssh` for cloning and pushing, and for pull requests a fine-grained GitHub token limited to those repositories, signed in with the GitHub CLI (its login stays on the volume):
+
+```sh
+docker exec -it t3code gh auth login
+```
 
 Sign in to providers on the server; the logins stay on the volume:
 
@@ -80,7 +84,7 @@ docker exec -it t3code claude auth login
 docker exec -it t3code codex login --device-auth
 ```
 
-The image ships the Claude Code and Codex CLIs; their versions are build arguments in the Dockerfile.
+The image ships the Claude Code, Codex and GitHub CLIs. Their versions are fixed by the image (build arguments in the Dockerfile), so they update with a new image, not from the app.
 
 ## Run limit
 

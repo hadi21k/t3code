@@ -14,8 +14,8 @@ permissions:
 
 jobs:
   image:
-    # Only the fork publishes this image.
-    if: github.repository == 'hadi21k/t3code'
+    # Only the fork publishes this image, and only from main, so `:main` is always main.
+    if: github.repository == 'hadi21k/t3code' && github.ref == 'refs/heads/main'
     runs-on: ubuntu-24.04
     timeout-minutes: 60
     env:

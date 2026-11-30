@@ -5,10 +5,11 @@ set -eu
 mkdir -p "$HOME" "$T3CODE_HOME/userdata" /data/projects
 
 # A new volume starts sealed: this container holds nothing but its own projects (D12, D23).
-# Settings changed later in the app are kept; this only writes the first file.
-settings="$T3CODE_HOME/userdata/settings.json"
-if [ ! -e "$settings" ]; then
-  printf '{\n  "factorySealedInstance": true\n}\n' >"$settings"
+# Only a volume with no database and no settings yet counts as new, so a setting turned off
+# later, or a settings file removed from an existing instance, is never turned back on.
+userdata="$T3CODE_HOME/userdata"
+if [ ! -e "$userdata/settings.json" ] && [ ! -e "$userdata/statev2.sqlite" ]; then
+  printf '{\n  "factorySealedInstance": true\n}\n' >"$userdata/settings.json"
 fi
 
 exec "$@"
