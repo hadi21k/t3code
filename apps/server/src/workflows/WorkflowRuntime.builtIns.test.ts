@@ -1,0 +1,89 @@
+import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
+import * as NodeServices from "@effect/platform-node/NodeServices";
+import { assert, it } from "@effect/vitest";
+import * as NodeSqliteClient from "@t3tools/shared/nodeSqliteClient";
+import * as Effect from "effect/Effect";
+import * as FileSystem from "effect/FileSystem";
+import * as Layer from "effect/Layer";
+import * as Path from "effect/Path";
+import * as Schema from "effect/Schema";
+
+import WorkflowsMigration from "../persistence/Migrations/110_Workflows.ts";
+import WorkflowSkippedRunsMigration from "../persistence/Migrations/113_WorkflowSkippedRuns.ts";
+import WorkflowRunTagsMigration from "../persistence/Migrations/115_WorkflowRunTags.ts";
+import WorkflowMailSenderMigration from "../persistence/Migrations/117_WorkflowMailSender.ts";
+import WorkflowPoolsMigration from "../persistence/Migrations/118_WorkflowPools.ts";
+import WorkflowRunSubjectMigration from "../persistence/Migrations/119_WorkflowRunSubject.ts";
+import { WorkflowAgents } from "./WorkflowAgents.ts";
+import * as WorkflowEngine from "./WorkflowEngine.ts";
+import * as WorkflowRuntime from "./WorkflowRuntime.ts";
+import { workflow, type WorkflowDefinition } from "./workflow.ts";
+import * as Workflows from "./Workflows.ts";
+
+const builtIn = workflow(
+  "greet",
+  { version: 1, payload: Schema.Struct({}), returns: Schema.String },
+  () => Effect.succeed("from the server"),
+);
+
+/** A user file that defines the built-in's name and version. */
+const shadow = `const { workflow } = T3;
+workflow("greet", { version: 1, payload: Schema.Struct({}), returns: Schema.String }, () =>
+  Effect.succeed("from the file"),
+);
+`;
+
+const runtimeWith = Effect.fn("runtimeWith")(function* (files: Record<string, string>) {
+  const fileSystem = yield* FileSystem.FileSystem;
+  const path = yield* Path.Path;
+  const home = yield* fileSystem.makeTempDirectoryScoped({ prefix: "t3-workflow-builtins-" });
+  const directory = path.join(home, "workflows");
+  yield* fileSystem.makeDirectory(directory);
+  for (const [name, source] of Object.entries(files)) {
+    yield* fileSystem.writeFileString(path.join(directory, name), source);
+  }
+  const database = NodeSqliteClient.layer({ filename: path.join(home, "state.sqlite") });
+  yield* Effect.provide(
+    Effect.andThen(WorkflowsMigration, WorkflowSkippedRunsMigration).pipe(
+      Effect.andThen(WorkflowRunTagsMigration),
+      Effect.andThen(WorkflowMailSenderMigration),
+      Effect.andThen(WorkflowPoolsMigration),
+      Effect.andThen(WorkflowRunSubjectMigration),
+    ),
+    database,
+  );
+  return Layer.effectContext(
+    WorkflowRuntime.make(
+      Effect.succeed((definitions: ReadonlyArray<WorkflowDefinition>) =>
+        WorkflowEngine.layer(definitions).pipe(
+          Layer.provide(Layer.mock(WorkflowAgents)({})),
+          Layer.provide(database),
+          Layer.provide(NodeCrypto.layer),
+        ),
+      ),
+      directory,
+      Effect.succeed(false),
+      [builtIn],
+    ),
+  );
+});
+
+const greets = Effect.gen(function* () {
+  const workflows = yield* Workflows.Workflows;
+  const { runId } = yield* workflows.start("greet", {}, { idempotencyKey: "g" });
+  return (yield* workflows.waitFor(runId, (run) => run.status === "completed")).result;
+});
+
+it.effect("runs a built-in definition with no file in the workflows folder", () =>
+  Effect.gen(function* () {
+    const runtime = yield* runtimeWith({});
+    assert.equal(yield* greets.pipe(Effect.provide(runtime)), "from the server");
+  }).pipe(Effect.provide(NodeServices.layer), Effect.scoped),
+);
+
+it.effect("keeps the built-in when a user file defines the same workflow", () =>
+  Effect.gen(function* () {
+    const runtime = yield* runtimeWith({ "greet.ts": shadow });
+    assert.equal(yield* greets.pipe(Effect.provide(runtime)), "from the server");
+  }).pipe(Effect.provide(NodeServices.layer), Effect.scoped),
+);
