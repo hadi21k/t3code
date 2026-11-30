@@ -12,11 +12,13 @@ import {
   SelectTrigger,
   SelectValue,
 } from "~/components/ui/select";
+import { Spinner } from "~/components/ui/spinner";
 import { Textarea } from "~/components/ui/textarea";
 import { toastManager } from "~/components/ui/toast";
 import { factory } from "~/state/factory";
 import { useAtomCommand } from "~/state/use-atom-command";
 
+import { factoryFailureToast } from "./factoryToast";
 import {
   FACTORY_PRIORITIES,
   factoryCriteriaLines,
@@ -72,7 +74,7 @@ export function FactoryNewTaskForm({
     });
     setBusy(false);
     if (result._tag === "Failure") {
-      toastManager.add({ type: "error", title: factoryFailureMessage(result) });
+      factoryFailureToast(gt("Could not add the task"), factoryFailureMessage(result));
       return;
     }
     setRequestId(newFactoryRequestId());
@@ -109,7 +111,11 @@ export function FactoryNewTaskForm({
           }}
         />
         {titleError ? (
-          <p id="factory-task-title-error" className="text-destructive-foreground text-xs">
+          <p
+            id="factory-task-title-error"
+            role="alert"
+            className="text-destructive-foreground text-xs"
+          >
             <T>Give the task a title so you can find it on the board.</T>
           </p>
         ) : null}
@@ -173,6 +179,7 @@ export function FactoryNewTaskForm({
               <T>Cancel</T>
             </Button>
             <Button type="submit" size="sm" disabled={busy}>
+              {busy ? <Spinner size="sm" /> : null}
               <T>Add to Backlog</T>
             </Button>
           </div>

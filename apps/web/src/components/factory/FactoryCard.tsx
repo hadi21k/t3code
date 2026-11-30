@@ -8,6 +8,7 @@ import { Link } from "@tanstack/react-router";
 import { EllipsisIcon, XIcon } from "lucide-react";
 import { T, useGT, useMessages } from "gt-react";
 
+import { Badge } from "~/components/ui/badge";
 import { Button } from "~/components/ui/button";
 import { Menu, MenuItem, MenuPopup, MenuTrigger } from "~/components/ui/menu";
 import { cn } from "~/lib/utils";
@@ -107,10 +108,10 @@ export function FactoryCard({
         <FactoryPriorityBars priority={card.priority} />
         <span className="font-mono text-muted-foreground text-xs">{card.key}</span>
         {card.failed ? (
-          <span className="ms-auto inline-flex items-center gap-1 rounded-full bg-destructive/8 px-1.5 font-semibold text-destructive-foreground text-xs">
-            <XIcon aria-hidden className="size-3" />
+          <Badge variant="error" size="sm" className="ms-auto">
+            <XIcon aria-hidden />
             <T context="task marker: the run failed">Failed</T>
-          </span>
+          </Badge>
         ) : null}
         {movable || archivable ? (
           <Menu>
@@ -163,9 +164,9 @@ export function FactoryCard({
       {card.labels.length > 0 || card.criteria.total > 0 ? (
         <div className="flex flex-wrap items-center gap-1">
           {card.labels.map((label) => (
-            <span key={label} className="rounded-full border px-1.5 text-muted-foreground text-xs">
+            <Badge key={label} variant="outline" size="sm">
               {label}
-            </span>
+            </Badge>
           ))}
           {card.criteria.total > 0 ? (
             <span

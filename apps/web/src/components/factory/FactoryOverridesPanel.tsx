@@ -7,12 +7,11 @@ import type {
 } from "@t3tools/contracts";
 import { readFactoryAgent } from "@t3tools/shared/factoryAgentFile";
 import { T, useGT, useMessages, Var } from "gt-react";
-import { LockIcon } from "lucide-react";
 import { useState } from "react";
 
+import { SettingsRow, SettingsSection } from "~/components/settings/settingsLayout";
 import { Alert, AlertDescription } from "~/components/ui/alert";
 import { Button } from "~/components/ui/button";
-import { Label } from "~/components/ui/label";
 import {
   Select,
   SelectItem,
@@ -20,6 +19,7 @@ import {
   SelectTrigger,
   SelectValue,
 } from "~/components/ui/select";
+import { Spinner } from "~/components/ui/spinner";
 import { Switch } from "~/components/ui/switch";
 import { toastManager } from "~/components/ui/toast";
 import { factory } from "~/state/factory";
@@ -192,136 +192,125 @@ export function FactoryOverridesPanel({
         </Alert>
       )}
 
-      <section className="flex flex-col gap-2">
-        <h2 className="font-semibold">
-          <T>Model per agent</T>
-        </h2>
-        <div className="flex flex-col divide-y rounded-xl border">
-          {agents.map((agent) => {
-            const file = filesByAgent.get(agent.name);
-            const repository = file === undefined ? null : readFactoryAgent(file.content).model;
-            const override = models.get(agent.name) ?? {
-              instanceId: "",
-              model: "",
-              rest: {},
-              restInstance: "",
-            };
-            const set = (patch: Partial<ModelDraft>) =>
-              setModels(new Map(models).set(agent.name, { ...override, ...patch }));
-            return (
-              <div key={agent.name} className="flex flex-wrap items-center gap-3 px-3 py-2">
-                <span className="w-32 font-mono text-xs">{agent.name}</span>
-                <span className="w-56 truncate text-muted-foreground text-xs">
-                  {repository?.model
-                    ? gt("Repository: {model}", { model: repository.model })
-                    : gt("Repository: project default")}
-                </span>
+      <SettingsSection title={gt("Model per agent")}>
+        {agents.map((agent) => {
+          const file = filesByAgent.get(agent.name);
+          const repository = file === undefined ? null : readFactoryAgent(file.content).model;
+          const override = models.get(agent.name) ?? {
+            instanceId: "",
+            model: "",
+            rest: {},
+            restInstance: "",
+          };
+          const set = (patch: Partial<ModelDraft>) =>
+            setModels(new Map(models).set(agent.name, { ...override, ...patch }));
+          return (
+            <SettingsRow
+              key={agent.name}
+              title={<span className="font-mono">{agent.name}</span>}
+              description={
+                repository?.model
+                  ? gt("Repository: {model}", { model: repository.model })
+                  : gt("Repository: project default")
+              }
+              control={
                 <FactoryModelPicker
                   environmentId={environmentId}
                   projectId={projectId}
                   value={override}
                   emptyLabel={gt("Same as the repository")}
-                  resetLabel={gt("Use the repository's model for {agent}", { agent: agent.name })}
+                  resetLabel={gt("Use the repository's model for {agent}", {
+                    agent: agent.name,
+                  })}
                   ariaLabel={gt("Model for {agent} on this instance", { agent: agent.name })}
                   readOnly={readOnly}
                   onChange={(model) => set(model ?? { instanceId: "", model: "" })}
                 />
-              </div>
-            );
-          })}
-        </div>
-      </section>
+              }
+            />
+          );
+        })}
+      </SettingsSection>
 
-      <section className="flex flex-col gap-2">
-        <h2 className="font-semibold">
-          <T>Gates</T>
-        </h2>
+      <SettingsSection title={gt("Gates")}>
         {effective.gates.length === 0 ? (
-          <p className="text-muted-foreground text-xs">
-            <T>This workflow has no gates.</T>
-          </p>
+          <SettingsRow title={gt("This workflow has no gates.")} />
         ) : (
-          <ul className="flex flex-col divide-y rounded-xl border">
-            {effective.gates.map((gate) => (
-              <li key={gate.stage} className="flex items-center gap-3 px-3 py-2">
-                {gate.by === "repository" ? (
-                  <>
-                    <Switch checked disabled aria-label={gate.title} />
-                    <span className="flex-1">{gate.title}</span>
-                    <span className="inline-flex items-center gap-1 text-muted-foreground text-xs">
-                      <LockIcon aria-hidden className="size-3" />
-                      <T>On in the repository. It can't be switched off here.</T>
-                    </span>
-                  </>
-                ) : (
-                  <>
-                    <Switch
-                      checked={gates.has(gate.stage)}
-                      disabled={readOnly}
-                      aria-label={gate.title}
-                      onCheckedChange={(on) => {
-                        const next = new Set(gates);
-                        if (on) next.add(gate.stage);
-                        else next.delete(gate.stage);
-                        setGates(next);
-                      }}
-                    />
-                    <span className="flex-1">{gate.title}</span>
-                    <span className="text-muted-foreground text-xs">
-                      <T>Off in the repository. Switch it on for tasks here.</T>
-                    </span>
-                  </>
-                )}
-              </li>
-            ))}
-          </ul>
+          effective.gates.map((gate) =>
+            gate.by === "repository" ? (
+              <SettingsRow
+                key={gate.stage}
+                title={gate.title}
+                description={gt("On in the repository. It can't be switched off here.")}
+                managed={gt("On in the repository. It can't be switched off here.")}
+                control={<Switch checked disabled aria-label={gate.title} />}
+              />
+            ) : (
+              <SettingsRow
+                key={gate.stage}
+                title={gate.title}
+                description={gt("Off in the repository. Switch it on for tasks here.")}
+                control={
+                  <Switch
+                    checked={gates.has(gate.stage)}
+                    disabled={readOnly}
+                    aria-label={gate.title}
+                    onCheckedChange={(on) => {
+                      const next = new Set(gates);
+                      if (on) next.add(gate.stage);
+                      else next.delete(gate.stage);
+                      setGates(next);
+                    }}
+                  />
+                }
+              />
+            ),
+          )
         )}
-      </section>
+      </SettingsSection>
 
-      <section className="grid gap-4 sm:grid-cols-2">
-        <div className="flex flex-col gap-1.5">
-          <Label htmlFor="override-cap">
-            <T>Permission cap</T>
-            <span className="font-normal text-muted-foreground">
-              {" "}
-              · {gt("only lower than {mode}", { mode: modeLabel(repositoryCap, resolve) })}
-            </span>
-          </Label>
-          <Select
-            value={maxMode}
-            disabled={readOnly || (lowerModes.length === 0 && maxMode === "")}
-            onValueChange={(value) => setMaxMode((value ?? "") as RuntimeMode | "")}
-          >
-            <SelectTrigger id="override-cap" size="sm">
-              <SelectValue>
-                {maxMode === "" ? gt("Same as the repository") : modeLabel(maxMode, resolve)}
-              </SelectValue>
-            </SelectTrigger>
-            <SelectPopup>
-              <SelectItem value="">{gt("Same as the repository")}</SelectItem>
-              {lowerModes.map((mode) => (
-                <SelectItem key={mode.id} value={mode.id}>
-                  {resolve(mode.label)}
-                </SelectItem>
-              ))}
-            </SelectPopup>
-          </Select>
-        </div>
-        <div className="flex items-center gap-2 self-end pb-1.5">
-          <Switch
-            id="override-autostart"
-            checked={noAutoStart}
-            disabled={readOnly}
-            onCheckedChange={setNoAutoStart}
-          />
-          <Label htmlFor="override-autostart">
-            <T>Don't start Ready tasks on their own here</T>
-          </Label>
-        </div>
-      </section>
+      <SettingsSection title={gt("Runs")}>
+        <SettingsRow
+          title={gt("Permission cap")}
+          description={gt("only lower than {mode}", { mode: modeLabel(repositoryCap, resolve) })}
+          control={
+            <Select
+              value={maxMode}
+              disabled={readOnly || (lowerModes.length === 0 && maxMode === "")}
+              onValueChange={(value) => setMaxMode((value ?? "") as RuntimeMode | "")}
+            >
+              <SelectTrigger size="sm" aria-label={gt("Permission cap")}>
+                <SelectValue>
+                  {maxMode === "" ? gt("Same as the repository") : modeLabel(maxMode, resolve)}
+                </SelectValue>
+              </SelectTrigger>
+              <SelectPopup align="end" alignItemWithTrigger={false}>
+                <SelectItem value="">{gt("Same as the repository")}</SelectItem>
+                {lowerModes.map((mode) => (
+                  <SelectItem key={mode.id} value={mode.id}>
+                    {resolve(mode.label)}
+                  </SelectItem>
+                ))}
+              </SelectPopup>
+            </Select>
+          }
+        />
+        <SettingsRow
+          title={gt("Don't start Ready tasks on their own here")}
+          control={
+            <Switch
+              checked={noAutoStart}
+              disabled={readOnly}
+              aria-label={gt("Don't start Ready tasks on their own here")}
+              onCheckedChange={setNoAutoStart}
+            />
+          }
+        />
+      </SettingsSection>
 
       <div className="flex justify-end">
         <Button type="submit" size="sm" disabled={readOnly || busy}>
+          {busy ? <Spinner size="sm" /> : null}
           <T>Save on this instance</T>
         </Button>
       </div>
