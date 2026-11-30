@@ -1,0 +1,399 @@
+import { assert, describe, it } from "@effect/vitest";
+import type { RuntimeMode } from "@t3tools/contracts";
+import * as Effect from "effect/Effect";
+import * as Path from "effect/Path";
+
+import { serversOf, skillsOf, stageLaunchOf } from "./agentProfile.ts";
+import { holdsSlot } from "./FactoryRuns.ts";
+import { lowerMode, resolveStage } from "./factoryTask.ts";
+import { checkFactoryDefinition } from "../FactoryDefinition.ts";
+import { diffRangeOf, worktreePathOf } from "./FactoryChanges.ts";
+import { layerFactoryOverrides } from "../FactoryOverrides.ts";
+import { applyRunOverrides, freezeDefinition, runOverridesOf } from "./frozen.ts";
+import { gateResultsOf, pipelineOf, runOverlayOf, type RunOverlayInput } from "./runView.ts";
+
+const encoder = new TextEncoder();
+const definitionOf = (files: Record<string, string>) =>
+  freezeDefinition(
+    Object.entries(files).map(([path, text]) => ({ path, bytes: encoder.encode(text) })),
+  );
+
+const SETUP: Record<string, string> = {
+  "factory.yaml":
+    "format: 1\nworkflow: default\ncoordinator:\n  agent: coordinator\ndefaults:\n  skills: [shared]\n  mcpServers: [docs]\n",
+  "workflows/default.yaml": [
+    "start: build",
+    "stages:",
+    "  build:\n    kind: agent\n    title: Build\n    agent: builder\n    next: [approve]",
+    "  approve:\n    kind: gate\n    title: Approve\n    enabled: false\n    onChanges: build\n    next: [pr]",
+    "  pr:\n    kind: pr\n    next: []",
+    "",
+  ].join("\n"),
+  "agents/builder.md":
+    "---\ndescription: Builds.\nmodel:\n  instanceId: claudeAgent\n  model: claude-sonnet-4-6\nruntimeMode: full-access\ntools: [Read, Edit]\nskills: [own]\nmcpServers: [tickets]\ncanLaunch: [helper]\n---\n\nBuild it.\n",
+  "agents/helper.md":
+    "---\ndescription: Looks things up.\nmodel:\n  instanceId: claudeAgent\n  model: claude-haiku-4-5\ntools: [Read]\n---\n\nLook it up.\n",
+  "agents/coordinator.md": "---\ndescription: Picks.\n---\n\nPick.\n",
+  "factory.yaml.permissions": "",
+  "skills/shared/SKILL.md": "---\ndescription: Shared.\n---\n\nShared.\n",
+  "skills/own/SKILL.md": "---\ndescription: Own.\n---\n\nOwn.\n",
+};
+const files = Object.fromEntries(
+  Object.entries(SETUP)
+    .filter(([path]) => path !== "factory.yaml.permissions")
+    .map(([path, text]) =>
+      path === "factory.yaml"
+        ? [path, `${text}permissions:\n  maxRuntimeMode: full-access\n`]
+        : [path, text],
+    ),
+);
+
+describe("factory run rules", () => {
+  it.each([
+    ["asked full access on an unsealed instance runs with auto", "full-access", "auto", "auto"],
+    ["asked full access on a sealed instance gets it", "full-access", "full-access", "full-access"],
+    ["asked auto on a sealed instance keeps auto", "auto", "full-access", "auto"],
+    ["a lower override cap lowers it further", "auto", "auto-accept-edits", "auto-accept-edits"],
+  ] as const)("permission cap: %s", (_label, asked, cap, ran) => {
+    assert.equal(lowerMode<RuntimeMode>(asked, cap), ran);
+  });
+
+  it("passes through a gate that is off, and stops at one the task switched on", () => {
+    const definition = definitionOf(files);
+    assert.equal(resolveStage(definition, "approve", []), "pr");
+    assert.equal(resolveStage(definition, "approve", ["approve"]), "approve");
+  });
+
+  it.each([
+    ["an agent at work", { status: "running", detail: null }, true],
+    ["a stage waiting on its agent", { status: "waiting", detail: "agent stage:build:1" }, true],
+    ["a stage queued for the pool", { status: "waiting", detail: "queue factory" }, true],
+    ["a question to the owner", { status: "waiting", detail: "gate:approve:1" }, false],
+    ["a pull request between looks", { status: "waiting", detail: "sleep pr:wait:1:2" }, false],
+    ["a stopped run", { status: "paused", detail: "build failed" }, false],
+  ] as const)("run slot: %s holds one: %s", (_label, run, holds) => {
+    assert.equal(holdsSlot(run), holds);
+  });
+
+  it("launches a stage with its agent's instructions, tools, skills, helpers and exactly its servers", () => {
+    const definition = definitionOf(files);
+    const build = definition.stages.find((stage) => stage.name === "build")!;
+    const launch = stageLaunchOf({
+      definition,
+      stage: build,
+      pluginDir: "/home/factory/plugins/abc/builder",
+      instance: {
+        cap: "auto",
+        mcpServers: ["docs", "tickets", "mail"],
+        supportsProfiles: () => true,
+        deniedTools: ["mcp__t3-code__delegate_task"],
+      },
+    });
+    assert.isNull(launch.blocked);
+    assert.deepEqual([launch.requestedRuntimeMode, launch.runtimeMode], ["full-access", "auto"]);
+    assert.equal(launch.agentProfile.instructions, "Build it.");
+    assert.deepEqual(launch.agentProfile.tools, ["Read", "Edit"]);
+    assert.deepEqual(launch.agentProfile.deniedTools, ["mcp__t3-code__delegate_task"]);
+    assert.deepEqual(launch.agentProfile.pluginDirs, ["/home/factory/plugins/abc/builder"]);
+    assert.deepEqual(Object.keys(launch.agentProfile.helpers ?? {}), ["helper"]);
+    assert.deepEqual(launch.toolOverrides, {
+      mcpServers: { docs: true, tickets: true, mail: false },
+    });
+    assert.deepEqual(skillsOf(definition, definition.agents.builder!), ["shared", "own"]);
+    assert.deepEqual(serversOf(definition, definition.agents.builder!), ["docs", "tickets"]);
+  });
+
+  it.each([
+    ["a server the instance lacks", ["docs"], true, "needs the MCP server tickets"],
+    ["a provider without agent profiles", ["docs", "tickets"], false, "supports agent profiles"],
+  ] as const)("stops the stage for the owner on %s", (_label, servers, profiles, reason) => {
+    const definition = definitionOf(files);
+    const launch = stageLaunchOf({
+      definition,
+      stage: definition.stages.find((stage) => stage.name === "build")!,
+      pluginDir: null,
+      instance: {
+        cap: "auto",
+        mcpServers: servers,
+        supportsProfiles: () => profiles,
+        deniedTools: [],
+      },
+    });
+    assert.include(launch.blocked ?? "", reason);
+  });
+
+  it("launches a stage with the model an instance override saved, and switches on its gates", () => {
+    const factoryFiles = Object.entries(files).map(([path, text]) => ({
+      path,
+      bytes: encoder.encode(text),
+    }));
+    const content = checkFactoryDefinition(factoryFiles).content!;
+    const saved = {
+      models: { builder: { instanceId: "claudeAgent", model: "claude-opus-override" } },
+      gates: { enable: ["approve"] },
+    };
+    const overrides = runOverridesOf(layerFactoryOverrides(content, saved));
+    const definition = applyRunOverrides(definitionOf(files), overrides);
+    const launch = stageLaunchOf({
+      definition,
+      stage: definition.stages.find((stage) => stage.name === "build")!,
+      pluginDir: null,
+      instance: {
+        cap: "auto",
+        mcpServers: ["docs", "tickets"],
+        supportsProfiles: () => true,
+        deniedTools: [],
+      },
+    });
+    assert.equal(launch.model?.model, "claude-opus-override");
+    assert.equal(resolveStage(definition, "approve", []), "approve");
+  });
+
+  it("gives the coordinator no servers and no helpers whatever its file says", () => {
+    const definition = definitionOf(files);
+    const launch = stageLaunchOf({
+      definition,
+      stage: definition.stages.find((stage) => stage.name === "build")!,
+      pluginDir: null,
+      role: "coordinator",
+      instance: {
+        cap: "auto",
+        mcpServers: ["docs", "tickets"],
+        supportsProfiles: () => true,
+        deniedTools: [],
+      },
+    });
+    assert.isUndefined(launch.agentProfile.helpers);
+    assert.deepEqual(launch.toolOverrides, { mcpServers: { docs: false, tickets: false } });
+    assert.equal(launch.interactionMode, "plan");
+  });
+
+  const overlay = (input: Partial<RunOverlayInput>) =>
+    runOverlayOf({
+      events: [],
+      run: { status: "running", detail: null },
+      reconciled: false,
+      question: null,
+      limitedUntil: null,
+      criteriaTotal: 2,
+      criteriaPassed: 0,
+      ...input,
+    });
+  const opened = { kind: "pr.opened", data: { number: 7, url: "https://forge.invalid/pull/7" } };
+  const build = { kind: "stage.started", data: { stage: "build", title: "Build", iteration: 1 } };
+
+  it.each([
+    ["a run at work is Working with its stage", { events: [build] }, "working", "Build"],
+    [
+      "a second try says so",
+      { events: [{ ...build, data: { ...build.data, iteration: 2 } }] },
+      "working",
+      "Build · try 2",
+    ],
+    [
+      "a usage limit shows when it lifts",
+      { events: [build], limitedUntil: "2026-01-01T14:00:00.000Z" },
+      "working",
+      "Build",
+    ],
+    [
+      "a question is Needs you",
+      { events: [{ kind: "gate.asked", data: { question: "gate:approve:1", text: "Approve" } }] },
+      "needs-you",
+      "Waiting for your approval",
+    ],
+    [
+      "an answered question is not",
+      {
+        events: [
+          { kind: "gate.asked", data: { question: "gate:approve:1" } },
+          { kind: "approval.decided", data: { question: "gate:approve:1" } },
+          build,
+        ],
+      },
+      "working",
+      "Build",
+    ],
+    [
+      "a write stage's open request is Needs you",
+      {
+        events: [
+          build,
+          { kind: "permission.asked", data: { requestId: "r1", tool: "file-change" } },
+        ],
+      },
+      "needs-you",
+      "Waiting for your answer",
+    ],
+    [
+      "an answered request is not",
+      {
+        events: [
+          build,
+          { kind: "permission.asked", data: { requestId: "r1" } },
+          { kind: "permission.answered", data: { requestId: "r1" } },
+        ],
+      },
+      "working",
+      "Build",
+    ],
+    [
+      "a paused run is Needs you",
+      { events: [build], run: { status: "paused", detail: "agent gave up" } },
+      "needs-you",
+      "Build stopped",
+    ],
+    [
+      "an open pull request waited on is In review",
+      { events: [build, opened], run: { status: "waiting", detail: "sleep pr:wait:1:1" } },
+      "in-review",
+      "Waiting for review comments",
+    ],
+    [
+      "a review round stays In review with the round",
+      { events: [opened, { kind: "pr.feedback", data: { round: 1 } }, build] },
+      "in-review",
+      "Build · review round 1",
+    ],
+    [
+      "a merged run is Done",
+      {
+        events: [opened, { kind: "pr.merged", data: {} }],
+        run: { status: "completed", detail: null },
+      },
+      "done",
+      "Merged",
+    ],
+    [
+      "a run that opened its pull request without watching it is Done, not merged",
+      { events: [opened], run: { status: "completed", detail: null } },
+      "done",
+      "Pull request opened",
+    ],
+    [
+      "a run stopped because its pull request closed says so",
+      {
+        events: [opened, { kind: "pr.closed", data: {} }],
+        run: { status: "stopped", detail: "pr-closed" },
+      },
+      "done",
+      "Pull request closed",
+    ],
+    [
+      "a run stopped for another reason gives the reason",
+      { run: { status: "stopped", detail: "unknown-stage: deploy" } },
+      "done",
+      "Stopped: unknown-stage: deploy",
+    ],
+    [
+      "a rejected run is Done and failed",
+      { run: { status: "stopped", detail: "rejected: no" } },
+      "done",
+      "Rejected",
+    ],
+    [
+      "a lost run is Needs you after the startup check",
+      { run: null, reconciled: true },
+      "needs-you",
+      "The run is missing",
+    ],
+  ] as const)("column: %s", (_label, input, column, label) => {
+    const card = overlay(input as Partial<RunOverlayInput>);
+    assert.equal(card.column, column);
+    assert.equal(card.stageLabel, label);
+    if ("limitedUntil" in input) assert.equal(card.waitingUntil, input.limitedUntil);
+  });
+
+  it("shows a lost run as failed with its reason, in Needs you and not Working", () => {
+    const card = overlay({ run: null, reconciled: true });
+    assert.isTrue(card.failed);
+    assert.equal(card.attention?.kind, "run-missing");
+    assert.equal(card.attention?.title, "The run is missing");
+    assert.equal(overlay({ run: null, reconciled: false }).column, "working");
+  });
+
+  it("marks the pull request step done once it is merged, and nothing as current", () => {
+    const steps = [
+      { name: "build", title: "Build", kind: "agent" as const },
+      { name: "pr", title: "Pull request", kind: "pr" as const },
+    ];
+    const results = [{ stage: "build", outcome: "pass" as const }];
+    assert.deepEqual(
+      pipelineOf(steps, results, "pr", false).map((step) => step.state),
+      ["done", "now"],
+    );
+    assert.deepEqual(
+      pipelineOf(steps, results, null, false, true).map((step) => step.state),
+      ["done", "done"],
+    );
+  });
+
+  it("marks an approved gate done and a rejected one failed in the pipeline", () => {
+    const steps = [
+      { name: "approve-spec", title: "Approve", kind: "gate" as const },
+      { name: "build", title: "Build", kind: "agent" as const },
+    ];
+    const gates = gateResultsOf([
+      { kind: "approval.decided", data: { question: "gate:approve-spec:1", decision: "approve" } },
+      { kind: "approval.decided", data: { question: "commands:ab12", decision: "approve" } },
+    ]);
+    assert.deepEqual(
+      pipelineOf(steps, gates, "build", false).map((step) => step.state),
+      ["done", "now"],
+    );
+    const rejected = gateResultsOf([
+      { kind: "approval.decided", data: { question: "gate:approve-spec:1", decision: "reject" } },
+    ]);
+    assert.deepEqual(
+      pipelineOf(steps, rejected, null, false).map((step) => step.state),
+      ["failed", "todo"],
+    );
+  });
+
+  it("diffs only against a base that is a plain branch name", () => {
+    assert.equal(diffRangeOf("main", "factory/sh-1-a1"), "main...factory/sh-1-a1");
+    assert.equal(diffRangeOf("release/2.0", "factory/sh-1-a1"), "release/2.0...factory/sh-1-a1");
+    assert.isNull(diffRangeOf("--output=/tmp/x", "factory/sh-1-a1"));
+    assert.isNull(diffRangeOf("main..other", "factory/sh-1-a1"));
+  });
+
+  it.effect(
+    "names a task's worktree folder with a short hash of the project id, safe on any filesystem",
+    () =>
+      Effect.gen(function* () {
+        const path = yield* Path.Path;
+        const folderOf = (projectId: string) =>
+          path.basename(
+            path.dirname(
+              worktreePathOf(path, "/w", { root: "/src/shop", projectId, branch: "a/b" }),
+            ),
+          );
+        const first = folderOf("mcp:0b5e6f1c-aaaa");
+        const second = folderOf("mcp:0b5e6f1c-bbbb");
+        assert.match(first, /^shop-[0-9a-f]{8}$/);
+        assert.notEqual(first, second);
+      }).pipe(Effect.provide(Path.layer)),
+  );
+
+  it("puts no log text on a card, whatever the run's events hold", () => {
+    const log = "FAIL src/export.test.ts\n  expected 3 rows, got 2";
+    const card = overlay({
+      events: [
+        { kind: "stage.started", data: { stage: "checks", title: "Checks", iteration: 1 } },
+        {
+          kind: "stage.finished",
+          data: {
+            stage: "checks",
+            outcome: "fail",
+            summary: "1 of 1 commands failed: tests.",
+            tail: log,
+            logPath: "/logs/tests.log",
+          },
+        },
+      ],
+    });
+    const sent = JSON.stringify(card);
+    assert.notInclude(sent, "expected 3 rows");
+    assert.notInclude(sent, "/logs/");
+  });
+});

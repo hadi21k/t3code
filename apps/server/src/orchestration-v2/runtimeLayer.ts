@@ -59,6 +59,7 @@ import * as ThreadManagementService from "./ThreadManagementService.ts";
 import * as PeerLinks from "../peer/PeerLinks.ts";
 import * as PeerMcpClient from "../peer/PeerMcpClient.ts";
 import * as WorkflowRuntime from "../workflows/WorkflowRuntime.ts";
+import * as FactoryRunLayer from "../factory/run/layer.ts";
 import * as ThreadIssueService from "./ThreadIssueService.ts";
 import * as ThreadImportService from "./ThreadImportService.ts";
 import * as ThreadLaunchService from "./ThreadLaunchService.ts";
@@ -325,6 +326,16 @@ const layerThreadImportProvided = ThreadImportService.layer.pipe(
   Layer.provide(Layer.merge(layerEventSink, layerThreadManagementProvided)),
 );
 const layerWorkflowsProvided = WorkflowRuntime.layer.pipe(
+  Layer.provide(
+    FactoryRunLayer.FactoryBuiltIns.pipe(
+      Layer.provide(
+        Layer.merge(
+          ProjectionStore.layer,
+          ProviderAdapterRegistry.layerFromProviderInstanceRegistry,
+        ),
+      ),
+    ),
+  ),
   Layer.provide(
     Layer.mergeAll(
       layerThreadLaunchProvided,

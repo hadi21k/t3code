@@ -287,6 +287,8 @@ export const AcpRegistryProbeResult = Schema.Struct({
   modelOptionIds: Schema.optionalKey(
     Schema.Array(AcpRegistryProbeText).check(Schema.isMaxLength(16)),
   ),
+  /** The agent's `initialize` took T3 agent profiles (`t3code/agentProfiles` in its `_meta`). */
+  agentProfiles: Schema.optionalKey(Schema.Boolean),
   sessionManagement: Schema.Struct({
     canList: Schema.Boolean,
     canLoad: Schema.Boolean,

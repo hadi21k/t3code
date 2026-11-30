@@ -241,6 +241,11 @@ export class FactoryStore extends Context.Service<
       afterSequence: number,
       limit: number,
     ) => Effect.Effect<ReadonlyArray<FactoryEventRow>, FactoryStoreError>;
+    /** The task's newest event of a kind, or the one a command wrote under its dedupe key. */
+    readonly lastTaskEvent: (
+      taskId: FactoryTaskId,
+      match: { readonly kind: string } | { readonly dedupeKey: string },
+    ) => Effect.Effect<Option.Option<FactoryEventRow>, FactoryStoreError>;
   }
 >()("t3/factory/FactoryStore") {}
 
@@ -252,6 +257,26 @@ const parseJson = <A>(text: string | null, fallback: A): A => {
     return fallback;
   }
 };
+
+interface EventDbRow {
+  readonly seq: number;
+  readonly project_id: string;
+  readonly task_id: string;
+  readonly kind: string;
+  readonly actor: FactoryEventActor;
+  readonly data_json: string;
+  readonly at: string;
+}
+
+const eventOf = (row: EventDbRow): FactoryEventRow => ({
+  seq: row.seq,
+  projectId: row.project_id as ProjectId,
+  taskId: FactoryTaskId.make(row.task_id),
+  kind: row.kind,
+  actor: row.actor,
+  data: parseJson<unknown>(row.data_json, {}),
+  at: row.at,
+});
 
 interface TaskDbRow {
   readonly task_id: string;
@@ -705,31 +730,23 @@ const make = Effect.gen(function* () {
     eventsAfter: Effect.fn("FactoryStore.eventsAfter")(function* (scope, afterSequence, limit) {
       return yield* read(
         "read the event log",
-        sql<{
-          readonly seq: number;
-          readonly project_id: string;
-          readonly task_id: string;
-          readonly kind: string;
-          readonly actor: FactoryEventActor;
-          readonly data_json: string;
-          readonly at: string;
-        }>`
+        sql<EventDbRow>`
           SELECT seq, project_id, task_id, kind, actor, data_json, at FROM factory_task_events
           WHERE ${eventScope(scope)} AND seq > ${afterSequence}
           ORDER BY seq LIMIT ${limit}
-        `.pipe(
-          Effect.map((rows) =>
-            rows.map((row) => ({
-              seq: row.seq,
-              projectId: row.project_id as ProjectId,
-              taskId: FactoryTaskId.make(row.task_id),
-              kind: row.kind,
-              actor: row.actor,
-              data: parseJson<unknown>(row.data_json, {}),
-              at: row.at,
-            })),
-          ),
-        ),
+        `.pipe(Effect.map((rows) => rows.map(eventOf))),
+      );
+    }),
+    lastTaskEvent: Effect.fn("FactoryStore.lastTaskEvent")(function* (taskId, match) {
+      return yield* read(
+        "read the event log",
+        sql<EventDbRow>`
+          SELECT seq, project_id, task_id, kind, actor, data_json, at FROM factory_task_events
+          WHERE task_id = ${taskId} AND ${
+            "kind" in match ? sql`kind = ${match.kind}` : sql`dedupe_key = ${match.dedupeKey}`
+          }
+          ORDER BY seq DESC LIMIT 1
+        `.pipe(Effect.map((rows) => Option.map(Option.fromNullishOr(rows[0]), eventOf))),
       );
     }),
   });

@@ -23,7 +23,7 @@ it.effect(
         SELECT max(migration_id) AS id FROM effect_sql_migrations
       `;
 
-        assert.deepStrictEqual(yield* ensureFactorySchema(), ["001_Factory"]);
+        assert.deepStrictEqual(yield* ensureFactorySchema(), ["001_Factory", "002_FactoryRuns"]);
         assert.deepStrictEqual(yield* ensureFactorySchema(), []);
 
         const tables = yield* sql<{ readonly name: string }>`
@@ -34,6 +34,7 @@ it.effect(
           [
             "factory_approvals",
             "factory_command_receipts",
+            "factory_definition_files",
             "factory_definition_versions",
             "factory_projects",
             "factory_schema_migrations",

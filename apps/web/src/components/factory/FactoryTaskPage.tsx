@@ -1,12 +1,20 @@
 import { useAtomValue } from "@effect/atom-react";
-import type { EnvironmentId, FactoryTimelineEntry, ProjectId } from "@t3tools/contracts";
+import {
+  type EnvironmentId,
+  type FactoryCriterionState,
+  type FactoryPipelineStep,
+  type FactoryStageResult,
+  type FactoryTimelineEntry,
+  type ProjectId,
+  ThreadId,
+} from "@t3tools/contracts";
 import { Link, useNavigate, useParams, useSearch } from "@tanstack/react-router";
-import { FactoryIcon } from "lucide-react";
-import { T, useGT, useMessages, Var } from "gt-react";
+import { ExternalLinkIcon, FactoryIcon, MessageSquareTextIcon } from "lucide-react";
+import { msg, T, useGT, useMessages, Var } from "gt-react";
 
 import { WorkspaceBreadcrumbText } from "~/components/WorkspaceBreadcrumb";
 import { Badge } from "~/components/ui/badge";
-import { Button } from "~/components/ui/button";
+import { Button, InlineButton } from "~/components/ui/button";
 import {
   Empty,
   EmptyContent,
@@ -33,7 +41,18 @@ import {
   factoryFailureMessage,
   newFactoryRequestId,
 } from "./factoryBoard.logic";
+import { runtimeModeConfig } from "~/components/chat/runtimeModeConfig";
+
+import { factoryPermissionThread } from "./factoryTask.logic";
+import {
+  FactoryNeedsYou,
+  FactoryRunStopped,
+  FactoryStagePermission,
+  useFactoryRunControls,
+} from "./FactoryNeedsYou";
 import { FactoryPage, useFactoryPageTarget } from "./FactoryPage";
+import { FactoryStageThread } from "./FactoryStageThread";
+import { FactoryTaskChanges, FactoryTaskPullRequest } from "./FactoryTaskChanges";
 import { factoryFailureToast } from "./factoryToast";
 
 export const FACTORY_TASK_TABS = ["overview", "activity", "changes", "pr"] as const;
@@ -48,6 +67,54 @@ const TONE_CLASS: Record<FactoryTimelineEntry["tone"], string> = {
 };
 
 const MARKS = { done: "✓", now: "●", gate: "◆", skipped: "–", failed: "✕", todo: "○" } as const;
+
+const STEP_STATE: Record<
+  FactoryPipelineStep["state"],
+  {
+    readonly word: string;
+    readonly variant: "success" | "info" | "warning" | "error" | "secondary" | "outline";
+  }
+> = {
+  done: { word: msg("done", { $context: "a factory stage state" }), variant: "success" },
+  now: { word: msg("running now", { $context: "a factory stage state" }), variant: "info" },
+  gate: { word: msg("waiting for you", { $context: "a factory stage state" }), variant: "warning" },
+  skipped: { word: msg("skipped", { $context: "a factory stage state" }), variant: "secondary" },
+  failed: { word: msg("failed", { $context: "a factory stage state" }), variant: "error" },
+  todo: { word: msg("not started", { $context: "a factory stage state" }), variant: "outline" },
+};
+
+const VERDICT: Record<
+  FactoryCriterionState["verdict"],
+  {
+    readonly label: string;
+    readonly variant: "success" | "error" | "info" | "warning" | "secondary";
+  }
+> = {
+  pass: { label: msg("Passed", { $context: "acceptance criterion verdict" }), variant: "success" },
+  fail: { label: msg("Failed", { $context: "acceptance criterion verdict" }), variant: "error" },
+  pending: {
+    label: msg("Checking", { $context: "acceptance criterion verdict" }),
+    variant: "info",
+  },
+  "not-verified": {
+    label: msg("Not verified", { $context: "acceptance criterion verdict" }),
+    variant: "warning",
+  },
+  todo: {
+    label: msg("Not checked", { $context: "acceptance criterion verdict" }),
+    variant: "secondary",
+  },
+};
+
+const OUTCOME: Record<
+  FactoryStageResult["outcome"],
+  { readonly label: string; readonly variant: "success" | "error" | "warning" }
+> = {
+  pass: { label: msg("Passed", { $context: "factory stage outcome" }), variant: "success" },
+  fail: { label: msg("Failed", { $context: "factory stage outcome" }), variant: "error" },
+  blocked: { label: msg("Blocked", { $context: "factory stage outcome" }), variant: "warning" },
+  error: { label: msg("Error", { $context: "factory stage outcome" }), variant: "error" },
+};
 
 export function FactoryTaskPage() {
   const target = useFactoryPageTarget();
@@ -105,7 +172,10 @@ function FactoryTask({
   const gt = useGT();
   const resolve = useMessages();
   const navigate = useNavigate();
-  const search = useSearch({ strict: false }) as { readonly tab?: string };
+  const search = useSearch({ strict: false }) as {
+    readonly tab?: string;
+    readonly thread?: string;
+  };
   const tab: FactoryTaskTab = FACTORY_TASK_TABS.includes(search.tab as FactoryTaskTab)
     ? (search.tab as FactoryTaskTab)
     : "overview";
@@ -119,6 +189,7 @@ function FactoryTask({
     label: "factory start",
     reportFailure: false,
   });
+  const controls = useFactoryRunControls(environmentId, page.data?.task ?? null, offline);
   const crumb = (
     <WorkspaceBreadcrumbText className="font-mono">
       {page.data?.task.card.key ?? `#${number}`}
@@ -220,6 +291,7 @@ function FactoryTask({
 
   const { task, timeline } = page.data;
   const card = task.card;
+  const permissionThread = factoryPermissionThread(timeline, task.pipeline);
   const column = FACTORY_COLUMNS.find((entry) => entry.id === card.column)!;
   const priority = FACTORY_PRIORITIES.find((entry) => entry.id === card.priority)!;
 
@@ -244,7 +316,9 @@ function FactoryTask({
       factoryFailureToast(
         to === "ready"
           ? gt("Could not move {key} to Ready", { key: card.key })
-          : gt("Could not move {key} back to Backlog", { key: card.key }),
+          : task.archived
+            ? gt("Could not restore {key}", { key: card.key })
+            : gt("Could not move {key} back to Backlog", { key: card.key }),
         factoryFailureMessage(result),
       );
     else
@@ -253,7 +327,9 @@ function FactoryTask({
         title:
           to === "ready"
             ? gt("{key} is Ready.", { key: card.key })
-            : gt("{key} is back in Backlog.", { key: card.key }),
+            : result.value.column === "done"
+              ? gt("{key} is back in Done.", { key: card.key })
+              : gt("{key} is back in Backlog.", { key: card.key }),
       });
   };
 
@@ -263,13 +339,28 @@ function FactoryTask({
     changes: gt("Changes", { $context: "task page tab, code changes" }),
     pr: gt("Pull request", { $context: "task page tab" }),
   };
-  const pickTab = (next: FactoryTaskTab) =>
+  const pickTab = (next: FactoryTaskTab, thread?: ThreadId) =>
     void navigate({
       to: "/projects/$projectKey/factory/$number",
       params: { projectKey, number: String(number) },
-      search: { env: environmentId, ...(next === "overview" ? {} : { tab: next }) },
-      replace: true,
+      search: {
+        env: environmentId,
+        ...(next === "overview" ? {} : { tab: next }),
+        ...(thread === undefined ? {} : { thread }),
+      },
+      replace: thread === undefined,
     });
+  const openThread = (threadId: ThreadId) => pickTab("activity", threadId);
+  const stages = task.stages ?? [];
+  const question = task.question ?? null;
+  const openStageThread =
+    tab === "activity" && search.thread !== undefined ? ThreadId.make(search.thread) : null;
+  const openStage =
+    openStageThread === null
+      ? null
+      : (stages.findLast((stage) => stage.threadId === openStageThread) ?? null);
+  const modeLabel = (mode: FactoryStageResult["runtimeMode"]) =>
+    mode === null ? null : resolve(runtimeModeConfig[mode].label);
   const details: ReadonlyArray<readonly [string, string]> = [
     [gt("Priority"), resolve(priority.label)],
     [
@@ -316,7 +407,7 @@ function FactoryTask({
               disabled={offline || !canOperate}
               onClick={() => void moveTo("backlog")}
             >
-              <T>Restore to Backlog</T>
+              <T context="brings an archived task back where it was">Restore</T>
             </Button>
           ) : card.column === "backlog" ? (
             <Button
@@ -327,20 +418,34 @@ function FactoryTask({
             >
               <T>Start task</T>
             </Button>
+          ) : controls.cancelState === "allowed" ? (
+            <Button
+              size="sm"
+              variant="outline"
+              className="ms-auto"
+              disabled={controls.cancelDisabled}
+              onClick={controls.cancel}
+            >
+              <T>Cancel run</T>
+            </Button>
+          ) : controls.cancelState === "pull-request-open" ? (
+            <span className="ms-auto max-w-80 text-muted-foreground text-xs">
+              <T>
+                The pull request is open, so the run cannot be cancelled here. Close it on the forge
+                to stop this task.
+              </T>
+            </span>
           ) : null}
         </div>
         {task.pipeline.length > 0 ? (
           <ol aria-label={gt("Stages")} className="flex flex-wrap gap-1.5">
             {task.pipeline.map((step) => (
-              <li
-                key={step.stage}
-                className="inline-flex h-6.5 items-center gap-1.5 rounded-full border border-dashed px-2.5 text-muted-foreground text-xs"
-              >
-                <span aria-hidden>{MARKS[step.state]}</span>
-                {step.title}
-                <span className="sr-only">
-                  , <T>not started</T>
-                </span>
+              <li key={step.stage}>
+                <Badge size="lg" variant={STEP_STATE[step.state].variant}>
+                  <span aria-hidden>{MARKS[step.state]}</span>
+                  {step.title}
+                  <span className="sr-only">, {resolve(STEP_STATE[step.state].word)}</span>
+                </Badge>
               </li>
             ))}
           </ol>
@@ -366,6 +471,28 @@ function FactoryTask({
           aria-label={tabLabels[tab]}
           className="flex min-w-0 max-w-3xl flex-[999_1_520px] flex-col gap-4 text-sm"
         >
+          {question !== null ? (
+            <FactoryNeedsYou
+              key={question.name}
+              environmentId={environmentId}
+              card={card}
+              question={question}
+              stages={stages}
+              detail={card.attention?.detail ?? null}
+              offline={offline}
+              controls={controls}
+              onOpenThread={openThread}
+            />
+          ) : card.attention?.kind === "permission" && permissionThread !== null ? (
+            <FactoryStagePermission
+              environmentId={environmentId}
+              threadId={permissionThread.threadId}
+              title={permissionThread.title}
+              attention={card.attention}
+            />
+          ) : card.attention !== null ? (
+            <FactoryRunStopped attention={card.attention} controls={controls} />
+          ) : null}
           {tab === "overview" ? (
             <>
               <section className="flex flex-col gap-2">
@@ -395,9 +522,19 @@ function FactoryTask({
                         <span className="pt-px font-mono text-muted-foreground text-xs">
                           {criterion.id}
                         </span>
-                        <span className="min-w-0 flex-1">{criterion.text}</span>
-                        <Badge variant="secondary">
-                          <T context="acceptance criterion verdict">Not checked</T>
+                        <span className="flex min-w-0 flex-1 flex-col gap-0.5">
+                          {criterion.text}
+                          {criterion.evidence === null ? null : (
+                            <span className="whitespace-pre-line text-muted-foreground text-xs">
+                              {criterion.fromStage === null ? null : (
+                                <span className="me-1.5 font-medium">{criterion.fromStage}</span>
+                              )}
+                              {criterion.evidence}
+                            </span>
+                          )}
+                        </span>
+                        <Badge variant={VERDICT[criterion.verdict].variant}>
+                          {resolve(VERDICT[criterion.verdict].label)}
                         </Badge>
                       </li>
                     ))}
@@ -405,32 +542,125 @@ function FactoryTask({
                 </section>
               ) : null}
             </>
+          ) : tab === "activity" && openStageThread !== null ? (
+            <FactoryStageThread
+              environmentId={environmentId}
+              threadId={openStageThread}
+              title={
+                openStage === null
+                  ? null
+                  : gt("{stage} · try {iteration}", {
+                      stage: openStage.title,
+                      iteration: openStage.iteration,
+                    })
+              }
+              onBack={() => pickTab("activity")}
+            />
           ) : tab === "activity" ? (
-            <ol aria-label={gt("Activity")} className="flex flex-col">
-              {timeline.toReversed().map((entry) => (
-                <li
-                  key={entry.sequence}
-                  className="grid grid-cols-[5.5rem_0.875rem_minmax(0,1fr)] gap-2.5 py-1.5"
-                >
-                  <span className="text-end text-muted-foreground text-xs tabular-nums">
-                    {formatDayAwareTimestamp(entry.at, timestampFormat, undefined, undefined, m)}
-                  </span>
-                  <span
-                    aria-hidden
-                    className={cn("mt-1.5 size-2 rounded-full", TONE_CLASS[entry.tone])}
-                  />
-                  <span>{entry.text}</span>
-                </li>
-              ))}
-            </ol>
+            <>
+              {stages.length > 0 ? (
+                <section className="flex flex-col gap-2">
+                  <h2 className="font-semibold">
+                    <T>Stage results</T>
+                  </h2>
+                  <ol className="rounded-lg border bg-card">
+                    {stages.map((stage) => {
+                      const asked = modeLabel(stage.requestedRuntimeMode);
+                      const ran = modeLabel(stage.runtimeMode);
+                      return (
+                        <li
+                          key={stage.resultId}
+                          className="flex flex-col gap-1 border-b px-3 py-2 last:border-b-0"
+                        >
+                          <div className="flex flex-wrap items-center gap-2">
+                            <span className="font-medium">{stage.title}</span>
+                            <span className="text-muted-foreground text-xs">
+                              <T>
+                                try <Var>{stage.iteration}</Var>
+                              </T>
+                            </span>
+                            <Badge variant={OUTCOME[stage.outcome].variant}>
+                              {resolve(OUTCOME[stage.outcome].label)}
+                            </Badge>
+                            {stage.threadId === null ? null : (
+                              <Button
+                                size="xs"
+                                variant="ghost-muted"
+                                className="ms-auto"
+                                onClick={() => openThread(stage.threadId!)}
+                              >
+                                <MessageSquareTextIcon aria-hidden />
+                                <T>Open thread</T>
+                              </Button>
+                            )}
+                          </div>
+                          {stage.summary === "" ? null : (
+                            <p className="whitespace-pre-line">{stage.summary}</p>
+                          )}
+                          {ran === null ? null : (
+                            <p className="text-muted-foreground text-xs">
+                              {asked !== null && asked !== ran
+                                ? gt("Asked for {asked}, ran with {ran}", { asked, ran })
+                                : gt("Ran with {ran}", { ran })}
+                            </p>
+                          )}
+                        </li>
+                      );
+                    })}
+                  </ol>
+                </section>
+              ) : null}
+              <ol aria-label={gt("Activity")} className="flex flex-col">
+                {timeline.toReversed().map((entry) => (
+                  <li
+                    key={entry.sequence}
+                    className="grid grid-cols-[5.5rem_0.875rem_minmax(0,1fr)] gap-2.5 py-1.5"
+                  >
+                    <span className="text-end text-muted-foreground text-xs tabular-nums">
+                      {formatDayAwareTimestamp(entry.at, timestampFormat, undefined, undefined, m)}
+                    </span>
+                    <span
+                      aria-hidden
+                      className={cn("mt-1.5 size-2 rounded-full", TONE_CLASS[entry.tone])}
+                    />
+                    <span className="flex flex-wrap items-baseline gap-x-2">
+                      {entry.text}
+                      {entry.link?.threadId === undefined ? null : (
+                        <span className="text-xs">
+                          <InlineButton onClick={() => openThread(entry.link!.threadId!)}>
+                            <T>Open thread</T>
+                          </InlineButton>
+                        </span>
+                      )}
+                      {entry.link?.url === undefined ? null : (
+                        <span className="text-xs">
+                          <InlineButton
+                            render={
+                              <a href={entry.link.url} target="_blank" rel="noreferrer noopener" />
+                            }
+                          >
+                            <T>Open link</T>
+                            <ExternalLinkIcon aria-hidden className="size-3" />
+                          </InlineButton>
+                        </span>
+                      )}
+                    </span>
+                  </li>
+                ))}
+              </ol>
+            </>
           ) : tab === "changes" ? (
-            <p className="rounded-lg border bg-card p-3 text-muted-foreground">
-              <T>No changes yet. They appear here once the Build stage starts writing code.</T>
-            </p>
+            <FactoryTaskChanges
+              environmentId={environmentId}
+              projectId={projectId}
+              number={number}
+            />
           ) : (
-            <p className="rounded-lg border bg-card p-3 text-muted-foreground">
-              <T>No pull request yet. The factory opens one after review passes.</T>
-            </p>
+            <FactoryTaskPullRequest
+              environmentId={environmentId}
+              projectId={projectId}
+              number={number}
+            />
           )}
         </section>
         <aside

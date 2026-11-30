@@ -111,6 +111,18 @@ const make = Effect.gen(function* () {
     return task.value;
   });
 
+  /**
+   * The state an archived task left, from its newest archive line: a run's late events can follow
+   * it. An archive that did not note it is from before a run's task could be archived.
+   */
+  const archivedStateOf = Effect.fn("FactoryTasks.archivedStateOf")(function* (
+    task: FactoryStore.FactoryTaskRow,
+  ) {
+    const archived = yield* store.lastTaskEvent(task.taskId, { kind: "task.archived" });
+    const from = Option.getOrUndefined(archived)?.data as { readonly from?: string } | undefined;
+    return from?.from ?? (task.runId === null ? "backlog" : null);
+  });
+
   return FactoryTasks.of({
     enableProject: Effect.fn("FactoryTasks.enableProject")(function* (project, input, session) {
       yield* store.enableProject({
@@ -275,21 +287,24 @@ const make = Effect.gen(function* () {
       if (Option.isSome(stored) && stored.value.state === "archived" && input.to === "backlog") {
         yield* enabledProject(stored.value.projectId);
         if (stored.value.revision !== input.expectedRevision) return yield* stale();
-        // Backlog means never started; a task that has run would carry a finished run there.
-        if (stored.value.runId !== null)
+        // A restored task goes back where it was archived from: Backlog, or Done for a finished run.
+        const archivedFrom = yield* archivedStateOf(stored.value);
+        if (archivedFrom === null)
           return yield* new FactoryRequestError({
             reason: "move-refused",
             taskId: stored.value.taskId,
             message: "A task that has run cannot go back to Backlog. Create a new task instead.",
           });
+        const back = archivedFrom === "started" ? ("started" as const) : ("backlog" as const);
+        const column = back === "started" ? ("done" as const) : ("backlog" as const);
         const restored = yield* store.changeTask(
           stored.value.taskId,
           input.expectedRevision,
-          { state: "backlog" },
+          { state: back },
           {
             kind: "task.restored",
             actor: "owner",
-            data: {},
+            data: { to: column },
             dedupeKey: `cmd:${input.requestId}`,
           },
           {
@@ -301,7 +316,7 @@ const make = Effect.gen(function* () {
           (moved, sequence) => ({
             sequence,
             replayed: false,
-            column: "backlog",
+            column,
             revision: moved.revision,
             started: false,
           }),
@@ -310,7 +325,7 @@ const make = Effect.gen(function* () {
         return {
           sequence: restored.value.sequence,
           replayed: false,
-          column: "backlog" as const,
+          column,
           revision: restored.value.task.revision,
           started: false,
         };
@@ -392,8 +407,11 @@ const make = Effect.gen(function* () {
     archive: Effect.fn("FactoryTasks.archive")(function* (input, session) {
       const task = yield* taskOf(input.taskId);
       yield* enabledProject(task.projectId);
-      // A running task is stopped from its page first; archiving only hides one at rest.
-      if (factoryColumnOf(task) !== "backlog" && factoryColumnOf(task) !== "done")
+      // A running task is stopped from its page first; archiving only hides one at rest, which
+      // for a started task means its run has ended.
+      const atRest =
+        task.state === "backlog" || (task.state === "started" && task.finishedAt !== null);
+      if (!atRest)
         return yield* new FactoryRequestError({
           reason: "move-refused",
           taskId: task.taskId,
@@ -403,7 +421,12 @@ const make = Effect.gen(function* () {
         task.taskId,
         task.revision,
         { state: "archived" },
-        { kind: "task.archived", actor: "owner", data: {}, dedupeKey: `cmd:${input.requestId}` },
+        {
+          kind: "task.archived",
+          actor: "owner",
+          data: { from: task.state },
+          dedupeKey: `cmd:${input.requestId}`,
+        },
         {
           requestId: input.requestId,
           method: "factory.task.archive",

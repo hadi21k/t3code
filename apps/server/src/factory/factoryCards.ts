@@ -10,6 +10,7 @@ import {
   type RuntimeMode,
 } from "@t3tools/contracts";
 
+import { factoryRunEntryOf } from "./run/timeline.ts";
 import { storedFactoryOverrides } from "./FactoryOverrides.ts";
 import type {
   FactoryEventRow,
@@ -187,7 +188,11 @@ export function factoryTimelineEntryOf(event: FactoryEventRow): FactoryTimelineE
     case "task.archived":
       return { ...base, tone: "muted", text: "Archived" };
     case "task.restored":
-      return { ...base, tone: "muted", text: "Restored to Backlog" };
+      return {
+        ...base,
+        tone: "muted",
+        text: data.to === "done" ? "Restored to Done" : "Restored to Backlog",
+      };
     case "task.updated": {
       const fields = Array.isArray(data.fields) ? (data.fields as ReadonlyArray<string>) : [];
       return {
@@ -205,7 +210,9 @@ export function factoryTimelineEntryOf(event: FactoryEventRow): FactoryTimelineE
           : { ...base, tone: "muted", text: `Moved to ${COLUMN_WORDS[to] ?? to}` };
     }
     default:
-      return { ...base, tone: "muted", text: event.kind };
+      return (
+        factoryRunEntryOf(base, event.kind, data) ?? { ...base, tone: "muted", text: event.kind }
+      );
   }
 }
 

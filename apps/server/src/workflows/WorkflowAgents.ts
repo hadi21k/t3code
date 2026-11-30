@@ -1,8 +1,10 @@
 import type {
+  AgentProfile,
   ModelSelection,
   OrchestrationV2ThreadLaunchWorkspaceStrategy,
   ProviderInteractionMode,
   RuntimeMode,
+  ThreadToolOverrides,
 } from "@t3tools/contracts";
 import { isWindowsDrivePath } from "@t3tools/shared/path";
 import * as Context from "effect/Context";
@@ -34,6 +36,10 @@ export interface AgentLaunch {
   readonly workspace?: OrchestrationV2ThreadLaunchWorkspaceStrategy | undefined;
   readonly runtimeMode?: RuntimeMode | undefined;
   readonly interactionMode?: ProviderInteractionMode | undefined;
+  /** MCP servers and skills the new thread switches on or off. */
+  readonly toolOverrides?: ThreadToolOverrides | undefined;
+  /** The agent's own instructions and tools; refused on a provider that cannot apply them. */
+  readonly agentProfile?: AgentProfile | undefined;
 }
 
 export const AgentTurn = Schema.Struct({

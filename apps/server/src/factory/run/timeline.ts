@@ -1,0 +1,170 @@
+import { type FactoryTimelineEntry, ThreadId } from "@t3tools/contracts";
+
+type Base = Omit<FactoryTimelineEntry, "tone" | "text">;
+
+const MODE_WORDS: Record<string, string> = {
+  "approval-required": "Approval required",
+  "auto-accept-edits": "Auto-accept edits",
+  auto: "Auto",
+  "full-access": "Full access",
+};
+
+const str = (value: unknown, fallback = "") => (typeof value === "string" ? value : fallback);
+const num = (value: unknown) => (typeof value === "number" ? value : null);
+const titleOf = (data: Record<string, unknown>) => str(data.title, str(data.stage, "A stage"));
+const by = (data: Record<string, unknown>) =>
+  str(data.by, "you") === "you" ? "you" : str(data.by);
+
+/** Timeline lines of a run's events (events.md section 9), in the server's English. */
+export function factoryRunEntryOf(
+  base: Base,
+  kind: string,
+  data: Record<string, unknown>,
+): FactoryTimelineEntry | null {
+  const thread = str(data.threadId);
+  const url = str(data.url);
+  const linkThread = thread.length === 0 ? null : { threadId: ThreadId.make(thread) };
+  const linkUrl = url.length === 0 ? null : { url };
+  switch (kind) {
+    case "run.requested":
+      return { ...base, tone: "muted", text: "Starting" };
+    case "run.started":
+      return { ...base, tone: "info", text: `Run started (attempt ${num(data.attempt) ?? 1})` };
+    case "stage.started": {
+      const tries = num(data.iteration) ?? 1;
+      return {
+        ...base,
+        tone: "info",
+        text: `${titleOf(data)} started${tries > 1 ? `, try ${tries}` : ""}`,
+      };
+    }
+    case "stage.capped":
+      return {
+        ...base,
+        tone: "warn",
+        text: `${titleOf(data)} asked for ${MODE_WORDS[str(data.requested)] ?? str(data.requested)} and runs with ${MODE_WORDS[str(data.granted)] ?? str(data.granted)}, the cap on this instance`,
+      };
+    case "stage.finished": {
+      const outcome = str(data.outcome);
+      const summary = str(data.summary);
+      return {
+        ...base,
+        tone: outcome === "pass" ? "ok" : "err",
+        text:
+          outcome === "pass"
+            ? `${titleOf(data)} finished${summary.length === 0 ? "" : `: ${summary}`}`
+            : `${titleOf(data)} ${outcome === "blocked" ? "needs an answer" : "failed"}${summary.length === 0 ? "" : `: ${summary}`}`,
+        link: linkThread,
+      };
+    }
+    case "permission.refused":
+      return {
+        ...base,
+        tone: "warn",
+        text: `${str(data.stage, "A read-only stage")} tried to change files and was refused: it is read-only`,
+        link: linkThread,
+      };
+    case "permission.asked":
+      return {
+        ...base,
+        tone: "warn",
+        text: `${str(data.stage, "A stage")} asks for your answer (${str(data.tool, "an action")})`,
+        link: linkThread,
+      };
+    case "permission.answered":
+      return {
+        ...base,
+        tone: "muted",
+        text: `${str(data.stage, "A stage")}'s request was answered`,
+        link: linkThread,
+      };
+    case "gate.asked":
+      return { ...base, tone: "warn", text: str(data.text, "Waiting for your approval") };
+    case "budget.spent":
+      return { ...base, tone: "err", text: str(data.text, "Retries spent. Run paused") };
+    case "question.asked":
+      return { ...base, tone: "warn", text: `Needs an answer: ${str(data.text)}` };
+    case "commands.pending":
+      return { ...base, tone: "warn", text: "New check commands wait for your approval" };
+    case "approval.decided": {
+      const decision = str(data.decision);
+      const comment = str(data.comment);
+      return {
+        ...base,
+        tone:
+          decision === "approve" || decision === "retry"
+            ? "ok"
+            : decision === "reject"
+              ? "err"
+              : "warn",
+        text:
+          decision === "approve"
+            ? `Approved by ${by(data)}`
+            : decision === "retry"
+              ? `Resumed by ${by(data)}`
+              : decision === "reject"
+                ? `Rejected by ${by(data)}: ${comment}`
+                : `Changes requested by ${by(data)}: ${comment}`,
+      };
+    }
+    case "question.answered":
+      return { ...base, tone: "ok", text: `Answered by ${by(data)}: ${str(data.comment)}` };
+    case "commands.approved":
+      return { ...base, tone: "ok", text: `Check commands approved by ${by(data)}` };
+    case "approval.withdrawn":
+      return { ...base, tone: "muted", text: "Question closed by the cancel" };
+    case "approval.ignored":
+      return {
+        ...base,
+        tone: "warn",
+        text: "An answer that did not come from the factory was ignored; asking again",
+      };
+    case "run.paused":
+      return { ...base, tone: "err", text: `Stopped: ${str(data.detail, "a step failed")}` };
+    case "run.resumed":
+      return { ...base, tone: "info", text: `Resumed by ${by(data)}` };
+    case "pr.opened":
+      return {
+        ...base,
+        tone: "ok",
+        text: `Pull request #${num(data.number) ?? "?"} opened`,
+        link: linkUrl,
+      };
+    case "pr.feedback": {
+      const comments = Array.isArray(data.comments) ? data.comments.length : 0;
+      return {
+        ...base,
+        tone: "warn",
+        text: `${comments} new review comment${comments === 1 ? "" : "s"} on #${num(data.number) ?? "?"}, back to Build (round ${num(data.round) ?? 1} of ${num(data.rounds) ?? 3})`,
+      };
+    }
+    case "pr.pushed":
+      return {
+        ...base,
+        tone: "info",
+        text: `Fix pushed to #${num(data.number) ?? "?"} (round ${num(data.round) ?? 1})`,
+      };
+    case "pr.merged":
+      return {
+        ...base,
+        tone: "ok",
+        text: `Pull request #${num(data.number) ?? "?"} merged`,
+        link: linkUrl,
+      };
+    case "pr.closed":
+      return {
+        ...base,
+        tone: "err",
+        text: `Pull request #${num(data.number) ?? "?"} closed without merging`,
+        link: linkUrl,
+      };
+    case "run.cancelled":
+      return { ...base, tone: "muted", text: "Run cancelled. Back in Backlog" };
+    case "run.ended":
+      return { ...base, tone: "muted", text: "Run ended" };
+    case "run.reconciled":
+      return { ...base, tone: "err", text: "The run this task pointed to is missing" };
+    default:
+      return null;
+  }
+}

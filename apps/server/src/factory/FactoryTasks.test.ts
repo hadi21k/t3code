@@ -369,6 +369,74 @@ it.live("keeps criterion ids the task's own, never reused, and archives only a t
   }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
 );
 
+it.live("archives a task whose run ended, and restores each task where it was archived from", () =>
+  Effect.gen(function* () {
+    const { services, checkout } = yield* setup();
+    yield* Effect.gen(function* () {
+      const tasks = yield* FactoryTasks.FactoryTasks;
+      const store = yield* FactoryStore.FactoryStore;
+      const sql = yield* SqlClient.SqlClient;
+      const project = yield* checkout("shop", VALID);
+      yield* enable(tasks, project);
+      const merged = yield* create(tasks, project, "Merged");
+      const cancelled = yield* create(tasks, project, "Cancelled");
+      // What a run leaves: a merged task stays started with its run ended; a cancel goes to Backlog.
+      yield* sql`
+        UPDATE factory_tasks SET state = 'started', attempt = 1,
+          definition_hash = (SELECT hash FROM factory_definition_versions LIMIT 1),
+          run_id = 'run-1', started_at = '2026-01-01T00:00:00Z', finished_at = '2026-01-01T01:00:00Z'
+        WHERE task_id = ${merged.taskId}
+      `;
+      yield* sql`
+        UPDATE factory_tasks SET attempt = 1, run_id = 'run-2',
+          started_at = '2026-01-01T00:00:00Z', finished_at = '2026-01-01T01:00:00Z'
+        WHERE task_id = ${cancelled.taskId}
+      `;
+      const restore = Effect.fn("restore")(function* (taskId: typeof merged.taskId) {
+        yield* tasks.archive({ requestId: requestId(), taskId }, session);
+        // A run's late events (its end, a permission answered) still land after the archive.
+        yield* sql`
+          INSERT INTO factory_task_events (project_id, task_id, dedupe_key, kind, actor, data_json, at)
+          VALUES (${project.projectId}, ${taskId}, ${`late:${taskId}`}, 'run.ended', 'engine', '{}', '2026-01-01T02:00:00Z')
+        `;
+        const archived = Option.getOrThrow(yield* store.getTask(taskId));
+        const moved = yield* tasks.move(
+          () => Effect.succeed(project),
+          { requestId: requestId(), taskId, expectedRevision: archived.revision, to: "backlog" },
+          session,
+        );
+        return `${moved.column}:${Option.getOrThrow(yield* store.getTask(taskId)).state}`;
+      });
+      assert.deepStrictEqual(
+        [yield* restore(merged.taskId), yield* restore(cancelled.taskId)],
+        ["done:started", "backlog:backlog"],
+      );
+      // An archive written before it noted where from: a task that has run stays archived.
+      const older = yield* create(tasks, project, "Older");
+      yield* tasks.archive({ requestId: requestId(), taskId: older.taskId }, session);
+      yield* sql`UPDATE factory_tasks SET run_id = 'run-3' WHERE task_id = ${older.taskId}`;
+      yield* sql`UPDATE factory_task_events SET data_json = '{}' WHERE task_id = ${older.taskId} AND kind = 'task.archived'`;
+      const stored = Option.getOrThrow(yield* store.getTask(older.taskId));
+      const refused = yield* tasks
+        .move(
+          () => Effect.succeed(project),
+          {
+            requestId: requestId(),
+            taskId: older.taskId,
+            expectedRevision: stored.revision,
+            to: "backlog",
+          },
+          session,
+        )
+        .pipe(
+          Effect.as("restored"),
+          Effect.catchTags({ FactoryRequestError: (error) => Effect.succeed(error.reason) }),
+        );
+      assert.equal(refused, "move-refused");
+    }).pipe(Effect.provide(services));
+  }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
+);
+
 it.live(
   "turns a project's factory off and on at its revision, and refuses task changes while off",
   () =>

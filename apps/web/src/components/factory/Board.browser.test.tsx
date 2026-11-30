@@ -148,6 +148,16 @@ describe("FactoryBoard", () => {
     );
   });
 
+  it("shows a task held by a usage limit as paused until its reset", async () => {
+    await browserPage.viewport(2000, 900);
+    setup([
+      { ...card(3, "working"), stageLabel: "Build", waitingUntil: "2099-01-01T14:00:00.000Z" },
+    ]);
+    await using screen = await render(board());
+    const working = screen.getByTestId("factory-column-working");
+    await expect.element(working.getByText(/^Paused until /)).toBeVisible();
+  });
+
   it("refuses a running card's drop with the reason and sends nothing", async () => {
     await browserPage.viewport(2000, 900);
     setup([card(2, "working")]);

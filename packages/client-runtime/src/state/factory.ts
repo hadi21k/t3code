@@ -159,6 +159,24 @@ export function createFactoryAtoms<R, E>(
       label: "environment-data:factory:update-project",
       tag: FACTORY_WS_METHODS.projectUpdate,
     }),
+    cancelTask: createEnvironmentRpcCommand(runtime, {
+      label: "environment-data:factory:cancel-task",
+      tag: FACTORY_WS_METHODS.taskCancel,
+    }),
+    resumeTask: createEnvironmentRpcCommand(runtime, {
+      label: "environment-data:factory:resume-task",
+      tag: FACTORY_WS_METHODS.taskResume,
+    }),
+    answerApproval: createEnvironmentRpcCommand(runtime, {
+      label: "environment-data:factory:answer-approval",
+      tag: FACTORY_WS_METHODS.approvalAnswer,
+    }),
+    // Read when the Changes or Pull request tab opens: git and the forge are asked, so never polled.
+    taskChanges: createEnvironmentRpcQueryAtomFamily(runtime, {
+      label: "environment-data:factory:task-changes",
+      tag: FACTORY_WS_METHODS.taskChanges,
+      staleTimeMs: 0,
+    }),
     /** The `.factory/` folder as files, read from disk each time the setup page opens. */
     definition: createEnvironmentRpcQueryAtomFamily(runtime, {
       label: "environment-data:factory:definition",

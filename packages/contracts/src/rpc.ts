@@ -508,9 +508,13 @@ import {
   FactoryDefinitionSaveRpc,
   FactoryProjectEnableRpc,
   FactoryProjectUpdateRpc,
+  FactoryApprovalAnswerRpc,
   FactoryTaskArchiveRpc,
+  FactoryTaskCancelRpc,
+  FactoryTaskChangesRpc,
   FactoryTaskCreateRpc,
   FactoryTaskMoveRpc,
+  FactoryTaskResumeRpc,
   FactoryTaskSubscribeRpc,
   FactoryTaskUpdateRpc,
 } from "./factory.ts";
@@ -2867,4 +2871,8 @@ export const WsRpcGroup = RpcGroup.make(
   FactoryDefinitionSaveRpc,
   FactoryProjectEnableRpc,
   FactoryProjectUpdateRpc,
+  FactoryTaskCancelRpc,
+  FactoryTaskResumeRpc,
+  FactoryTaskChangesRpc,
+  FactoryApprovalAnswerRpc,
 ).middleware(RpcScopeAuthorization);

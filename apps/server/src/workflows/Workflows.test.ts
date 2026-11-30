@@ -368,6 +368,8 @@ const fix = workflow(
       environment: Schema.optional(Schema.String),
       // Lands with a model of its own, which a continued thread cannot take.
       reshape: Schema.optional(Schema.Boolean),
+      /** The step that also names a thread-shaping option, which its thread or environment refuses. */
+      shapes: Schema.optional(Schema.Literals(["write", "land"])),
       /** The address of the issue the fix is for. */
       issue: Schema.optional(Schema.String),
     }),
@@ -379,6 +381,7 @@ const fix = workflow(
         brief: "Write the fix.",
         project: payload.project,
         ...(payload.environment === undefined ? {} : { environment: payload.environment }),
+        ...(payload.shapes === "write" ? { agentProfile: { instructions: "Be brief." } } : {}),
         ...(payload.issue === undefined
           ? {}
           : { issue: { project: payload.project, url: payload.issue } }),
@@ -397,6 +400,7 @@ const fix = workflow(
         brief: "Land it.",
         thread: written.thread,
         ...(payload.reshape === true ? { model: { instanceId: "codex", model: "gpt" } } : {}),
+        ...(payload.shapes === "land" ? { toolOverrides: { mcpServers: { docs: false } } } : {}),
       });
       return `${written.value.branch}: ${landed.value}`;
     }),
@@ -2146,6 +2150,42 @@ it.effect("a continued thread keeps how it started", () =>
       }),
     );
   }).pipe(Effect.provide(NodeServices.layer), Effect.scoped),
+);
+
+it.effect(
+  "an agent step with an agent profile or tool overrides is refused beside an environment or a thread",
+  () =>
+    Effect.gen(function* () {
+      const { boot, agents } = yield* harness();
+      yield* boot(
+        Effect.gen(function* () {
+          const workflows = yield* Workflows.Workflows;
+          const inEnvironment = yield* workflows.start(
+            "fix",
+            { project: "/work/app", environment: "env-b", shapes: "write" },
+            { idempotencyKey: "p1" },
+          );
+          const refused = yield* workflows.waitFor(inEnvironment.runId, status("paused"));
+          assert.include(refused.detail ?? "", "takes no `agentProfile`");
+
+          const continued = yield* workflows.start(
+            "fix",
+            { project: "p1", shapes: "land" },
+            { idempotencyKey: "p2" },
+          );
+          yield* agents.started(continued.runId, "write/0");
+          yield* agents.end(continued.runId, "write/0", { output: { branch: "fix/1" } });
+          yield* workflows.waitFor(continued.runId, (current) => current.detail === "merge");
+          yield* workflows.signal(
+            { runId: continued.runId, wait: "merge" },
+            { choice: "Merge" },
+            { id: "m" },
+          );
+          const kept = yield* workflows.waitFor(continued.runId, status("paused"));
+          assert.include(kept.detail ?? "", "Drop `toolOverrides`");
+        }),
+      );
+    }).pipe(Effect.provide(NodeServices.layer), Effect.scoped),
 );
 
 it.effect("an agent step in a linked environment keeps its thread there", () =>

@@ -1,4 +1,10 @@
 import {
+  type FactoryApprovalAnswerInput,
+  type FactoryTaskCancelInput,
+  type FactoryTaskId,
+  type FactoryTaskChangesInput,
+  type FactoryTaskChangesResult,
+  type FactoryTaskResumeInput,
   type FactoryBoardStreamItem,
   type FactoryBoardSubscribeInput,
   type FactoryCommandAck,
@@ -37,6 +43,10 @@ import {
 import * as FactoryDefinitions from "./FactoryDefinitions.ts";
 import * as FactoryStore from "./FactoryStore.ts";
 import * as FactoryTasks from "./FactoryTasks.ts";
+import * as FactoryChanges from "./run/FactoryChanges.ts";
+import * as FactoryRuns from "./run/FactoryRuns.ts";
+import * as FactoryRunStore from "./run/FactoryRunStore.ts";
+import * as FactoryRunView from "./run/FactoryRunView.ts";
 
 /**
  * What the WebSocket handlers call. It checks the Labs switch, finds the project, answers a
@@ -85,6 +95,21 @@ export class FactoryRpc extends Context.Service<
       input: FactoryProjectUpdateInput,
       session: FactoryTasks.FactorySession,
     ) => Effect.Effect<FactoryCommandAck, FactoryRequestError>;
+    readonly cancelTask: (
+      input: FactoryTaskCancelInput,
+      session: FactoryTasks.FactorySession,
+    ) => Effect.Effect<FactoryCommandAck, FactoryRequestError>;
+    readonly resumeTask: (
+      input: FactoryTaskResumeInput,
+      session: FactoryTasks.FactorySession,
+    ) => Effect.Effect<FactoryCommandAck, FactoryRequestError>;
+    readonly answer: (
+      input: FactoryApprovalAnswerInput,
+      session: FactoryTasks.FactorySession,
+    ) => Effect.Effect<FactoryCommandAck, FactoryRequestError>;
+    readonly taskChanges: (
+      input: FactoryTaskChangesInput,
+    ) => Effect.Effect<FactoryTaskChangesResult, FactoryRequestError>;
   }
 >()("t3/factory/FactoryRpc") {}
 
@@ -104,6 +129,8 @@ const make = Effect.gen(function* () {
   const definitions = yield* FactoryDefinitions.FactoryDefinitions;
   const tasks = yield* FactoryTasks.FactoryTasks;
   const board = yield* FactoryBoard.FactoryBoard;
+  const runs = yield* FactoryRuns.FactoryRuns;
+  const changes = yield* FactoryChanges.FactoryChanges;
 
   // A storage failure is not the client's to handle; it surfaces as a defect in the server log.
   const orDieOnStore = <A, R>(
@@ -234,6 +261,52 @@ const make = Effect.gen(function* () {
     });
   };
 
+  /** A run command kept by its request id, so a retry after a lost reply answers the same. */
+  const runCommand = <E extends FactoryRequestError>(
+    method: string,
+    input: { readonly requestId: string; readonly taskId: FactoryTaskId },
+    session: FactoryTasks.FactorySession,
+    command: Effect.Effect<void, E>,
+  ) =>
+    once(
+      input.requestId,
+      input,
+      Effect.gen(function* () {
+        // The receipt follows the command, which may wait on the engine or be cut short; a retry
+        // meanwhile finds the task already moved, and the change it made answers for it.
+        const replayed = yield* command.pipe(
+          Effect.matchEffect({
+            onSuccess: () => Effect.succeed(false),
+            onFailure: (error) =>
+              store.lastTaskEvent(input.taskId, { dedupeKey: `cmd:${input.requestId}` }).pipe(
+                Effect.orDie,
+                Effect.flatMap((made) =>
+                  Option.isSome(made) ? Effect.succeed(true) : Effect.fail(error),
+                ),
+              ),
+          }),
+        );
+        const task = yield* orDieOnStore(store.getTask(input.taskId));
+        const ack = {
+          sequence: yield* orDieOnStore(store.highWater({ taskId: input.taskId })),
+          replayed,
+        };
+        if (Option.isSome(task)) {
+          yield* store.recordReceipt({
+            projectId: task.value.projectId,
+            receipt: {
+              requestId: input.requestId,
+              method,
+              sessionId: session.sessionId,
+              payload: input,
+            },
+            response: ack,
+          });
+        }
+        return ack;
+      }),
+    );
+
   return FactoryRpc.of({
     subscribeBoard: (input) =>
       viewStream(input.projectId, (context) => board.subscribeBoard(context, input.afterSequence)),
@@ -308,13 +381,65 @@ const make = Effect.gen(function* () {
         tasks.updateProject(project, input, session, factoryInstanceCap(state)),
       );
     }),
+    cancelTask: Effect.fn("FactoryRpc.cancelTask")(function* (input, session) {
+      yield* open();
+      return yield* runCommand(
+        "factory.task.cancel",
+        input,
+        session,
+        runs.cancel(input.taskId, session, input.requestId),
+      );
+    }),
+    resumeTask: Effect.fn("FactoryRpc.resumeTask")(function* (input, session) {
+      yield* open();
+      return yield* runCommand(
+        "factory.task.resume",
+        input,
+        session,
+        runs.resume(input.taskId, session, input.requestId),
+      );
+    }),
+    answer: Effect.fn("FactoryRpc.answer")(function* (input, session) {
+      yield* open();
+      return yield* runCommand(
+        "factory.approval.answer",
+        input,
+        session,
+        runs.answer({
+          taskId: input.taskId,
+          question: input.question,
+          decision: input.decision,
+          comment: input.comment ?? null,
+          session,
+          requestId: input.requestId,
+        }),
+      );
+    }),
+    taskChanges: Effect.fn("FactoryRpc.taskChanges")(function* (input) {
+      yield* open();
+      const project = yield* projectOf(input.projectId);
+      return yield* changes.read(project, input.number);
+    }),
   });
 });
 
+/** Starts the scheduler, the observer, the read-only guard and the startup reconcile. */
+const layerRunsStarted = Layer.effectDiscard(
+  Effect.gen(function* () {
+    yield* (yield* FactoryRuns.FactoryRuns).start;
+  }),
+);
+
+/** The same service over services the caller provides, for tests of its own rules. */
+export const layerForTest = Layer.effect(FactoryRpc, make);
+
 /** The factory module with its own services; the rest comes from the server. */
-export const layer = Layer.effect(FactoryRpc, make).pipe(
+export const layer = Layer.merge(Layer.effect(FactoryRpc, make), layerRunsStarted).pipe(
   Layer.provide(FactoryTasks.layer),
-  Layer.provide(FactoryBoard.layer),
+  Layer.provide(FactoryBoard.layer.pipe(Layer.provide(FactoryRunView.layer))),
+  Layer.provide(FactoryChanges.layer),
+  Layer.provideMerge(FactoryRuns.layer),
+  Layer.provideMerge(FactoryRunStore.layer),
   Layer.provideMerge(FactoryDefinitions.layer),
   Layer.provideMerge(FactoryStore.layer),
   Layer.provide(VcsProcess.layer),

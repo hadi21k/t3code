@@ -1,0 +1,49 @@
+import * as Effect from "effect/Effect";
+import type * as FileSystem from "effect/FileSystem";
+import * as Layer from "effect/Layer";
+import type * as Path from "effect/Path";
+
+import type * as GitManager from "../../git/GitManager.ts";
+import type * as GitWorkflow from "../../git/GitWorkflowService.ts";
+import type { ProcessRunner } from "../../processRunner.ts";
+import type * as PullRequests from "../../pullRequest/PullRequestService.ts";
+import { WorkflowBuiltIns } from "../../workflows/WorkflowRuntime.ts";
+import * as FactoryStore from "../FactoryStore.ts";
+import * as FactoryForge from "./FactoryForge.ts";
+import * as FactoryRunStore from "./FactoryRunStore.ts";
+import { FactoryStepPort } from "./FactoryStepPort.ts";
+import { factoryTask } from "./factoryTask.ts";
+import * as Port from "./port.ts";
+
+/**
+ * A file the fake forge keeps its pull requests in, for local walks and scenarios with no
+ * forge account. Unset, the factory opens real pull requests through T3's source control.
+ */
+const fakeForgeFile = process.env.T3CODE_FACTORY_FAKE_FORGE;
+
+const forgeLayer: Layer.Layer<
+  FactoryForge.FactoryForge,
+  never,
+  | GitManager.GitManager
+  | GitWorkflow.GitWorkflowService
+  | PullRequests.PullRequestService
+  | FileSystem.FileSystem
+  | Path.Path
+  | ProcessRunner
+> =
+  fakeForgeFile === undefined || fakeForgeFile.length === 0
+    ? FactoryForge.layer
+    : FactoryForge.layerFake(fakeForgeFile);
+
+/** The built-in `factory-task` workflow, handed to the engine at boot (tech-spec 5.1). */
+export const FactoryBuiltIns = Layer.effect(
+  WorkflowBuiltIns,
+  Effect.gen(function* () {
+    return [factoryTask(yield* FactoryStepPort)];
+  }),
+).pipe(
+  Layer.provide(Port.layer),
+  Layer.provide(forgeLayer),
+  Layer.provideMerge(FactoryRunStore.layer),
+  Layer.provideMerge(FactoryStore.layer),
+);

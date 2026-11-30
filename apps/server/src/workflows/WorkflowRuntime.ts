@@ -47,6 +47,14 @@ const RELOAD_SETTLE = "300 millis";
 const HELD_RETRY = "15 seconds";
 // A folder that could not be listed is looked at again, since no file event may follow.
 const LIST_RETRY = "30 seconds";
+/** Where definitions compiled into the server are listed, before any file's. */
+const BUILT_IN = "(built-in)";
+
+/** Definitions compiled into the server, registered whatever the workflows folder holds. */
+export class WorkflowBuiltIns extends Context.Service<
+  WorkflowBuiltIns,
+  ReadonlyArray<WorkflowDefinition>
+>()("t3/workflows/WorkflowRuntime/WorkflowBuiltIns") {}
 // A leading dot is how a file is kept out: a draft being checked, an editor's swap file.
 // One name in the folder, never a path: the name is also the key a save and a removal go by.
 const DEFINITION_FILE = /^[A-Za-z0-9_][\w.-]*\.(ts|mts|js|mjs)$/;
@@ -77,6 +85,27 @@ export class WorkflowDefinitions extends Context.Service<
     readonly remove: (name: string) => Effect.Effect<WorkflowDefinitionChangeResult>;
   }
 >()("t3/workflows/WorkflowRuntime/WorkflowDefinitions") {}
+
+/** Definitions that refuse every change and list no file, as Workflows is off. */
+const offDefinitionsOf = (directory: string, single: boolean) => {
+  const off = { message: Workflows.OFF };
+  return WorkflowDefinitions.of({
+    read: Effect.succeed({
+      directory,
+      single,
+      files: [],
+      problems: [off],
+      revision: 0,
+      problem: null,
+    }),
+    save: Effect.fn("WorkflowDefinitions.save")(function* () {
+      return yield* Effect.succeed({ changed: false, problems: [off] });
+    }),
+    remove: Effect.fn("WorkflowDefinitions.remove")(function* () {
+      return yield* Effect.succeed({ changed: false, problems: [off] });
+    }),
+  });
+};
 
 const isDefinition = (value: unknown): value is WorkflowDefinition =>
   typeof value === "object" &&
@@ -296,6 +325,8 @@ export const make = Effect.fn("WorkflowRuntime.make")(function* <E, R>(
   >,
   where: string,
   kept: Effect.Effect<boolean>,
+  builtIns: ReadonlyArray<WorkflowDefinition> = [],
+  files = true,
 ) {
   const fileSystem = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
@@ -316,6 +347,8 @@ export const make = Effect.fn("WorkflowRuntime.make")(function* <E, R>(
   const seen = new Map<string, string>();
   /** The last version of each file that loaded, which runs while a newer one does not. */
   const good = new Map<string, ReadonlyArray<WorkflowDefinition>>();
+  // Never a file, so never pending: a file defining the same workflow is the one held back.
+  if (builtIns.length > 0) good.set(BUILT_IN, builtIns);
   /** Files that loaded or went away since, kept apart until the change as a whole is taken. */
   const pending = new Map<string, ReadonlyArray<WorkflowDefinition> | null>();
   const broken = new Map<string, WorkflowDefinitionProblem>();
@@ -342,6 +375,7 @@ export const make = Effect.fn("WorkflowRuntime.make")(function* <E, R>(
 
   /** Every name in the folder, or the one file. */
   const entries = Effect.gen(function* () {
+    if (!files) return [];
     if (single) {
       return (yield* fileSystem.exists(target)) ? [path.basename(target)] : [];
     }
@@ -426,7 +460,9 @@ export const make = Effect.fn("WorkflowRuntime.make")(function* <E, R>(
   /** What would run with these files, in the folder's order. */
   const gathered = (files: ReadonlyMap<string, ReadonlyArray<WorkflowDefinition>>) =>
     [...files]
-      .toSorted(([left], [right]) => left.localeCompare(right))
+      .toSorted(([left], [right]) =>
+        left === BUILT_IN ? -1 : right === BUILT_IN ? 1 : left.localeCompare(right),
+      )
       .map(([name, definitions]) => ({ name, definitions }));
 
   // Set once `reload` exists, which it schedules again; the indirection keeps its type inferred.
@@ -558,7 +594,7 @@ export const make = Effect.fn("WorkflowRuntime.make")(function* <E, R>(
 
   yield* lock.withPermits(1)(reload());
   // No file defines anything yet, though runs kept from before may still be read.
-  if (!(yield* Deferred.isDone(ready))) yield* boot([]);
+  if (!(yield* Deferred.isDone(ready))) yield* boot(builtIns);
 
   // The folder, not a file: an editor that saves by renaming replaces the file it was watching.
   yield* fileSystem.watch(directory).pipe(
@@ -738,42 +774,50 @@ export const make = Effect.fn("WorkflowRuntime.make")(function* <E, R>(
     return yield* taken(name);
   });
 
+  const filesRead = Effect.gen(function* () {
+    const listed = yield* Effect.forEach(yield* Effect.orElseSucceed(names, () => []), (name) =>
+      fileSystem.readFileString(path.join(directory, name)).pipe(
+        Effect.orElseSucceed(() => ""),
+        Effect.map((source) => {
+          const problem = broken.get(name);
+          return {
+            name,
+            source,
+            workflows: (good.get(name) ?? []).map(engineTag),
+            problems: [...(problem === undefined ? [] : [problem]), ...(held.get(name) ?? [])],
+          };
+        }),
+      ),
+    );
+    const at = yield* SubscriptionRef.get(state);
+    // A file held back after it was deleted has no entry of its own to say so.
+    const gone = [...held]
+      .filter(([name]) => !listed.some((file) => file.name === name))
+      .flatMap(([, problems]) => problems);
+    return {
+      directory,
+      single,
+      files: listed,
+      problems: [...misnamed, ...between, ...gone],
+      ...at,
+    };
+  });
+  // With only the built-ins running, the folder is neither shown nor written.
+  const offDefinitions = offDefinitionsOf(directory, single);
   return Context.make(Workflows.Workflows, service).pipe(
     Context.add(
       WorkflowDefinitions,
       WorkflowDefinitions.of({
-        read: Effect.gen(function* () {
-          const files = yield* Effect.forEach(
-            yield* Effect.orElseSucceed(names, () => []),
-            (name) =>
-              fileSystem.readFileString(path.join(directory, name)).pipe(
-                Effect.orElseSucceed(() => ""),
-                Effect.map((source) => {
-                  const problem = broken.get(name);
-                  return {
-                    name,
-                    source,
-                    workflows: (good.get(name) ?? []).map(engineTag),
-                    problems: [
-                      ...(problem === undefined ? [] : [problem]),
-                      ...(held.get(name) ?? []),
-                    ],
-                  };
-                }),
-              ),
-          );
-          const at = yield* SubscriptionRef.get(state);
-          // A file held back after it was deleted has no entry of its own to say so.
-          const gone = [...held]
-            .filter(([name]) => !files.some((file) => file.name === name))
-            .flatMap(([, problems]) => problems);
-          return { directory, single, files, problems: [...misnamed, ...between, ...gone], ...at };
-        }),
+        read: Effect.suspend(() => (files ? filesRead : offDefinitions.read)),
         save: Effect.fn("WorkflowDefinitions.save")(function* (name, source) {
-          return yield* lock.withPermits(1)(save(name, source));
+          return yield* lock.withPermits(1)(
+            Effect.suspend(() => (files ? save(name, source) : offDefinitions.save(name, source))),
+          );
         }),
         remove: Effect.fn("WorkflowDefinitions.remove")(function* (name) {
-          return yield* lock.withPermits(1)(remove(name));
+          return yield* lock.withPermits(1)(
+            Effect.suspend(() => (files ? remove(name) : offDefinitions.remove(name))),
+          );
         }),
       }),
     ),
@@ -798,23 +842,7 @@ export const gate = Effect.fn("WorkflowRuntime.gate")(function* <E, R>(
   const services = yield* Effect.context<R>();
   const target = path.resolve(where);
   const single = DEFINITION_FILE.test(path.basename(target));
-  const off = { message: Workflows.OFF };
-  const offDefinitions = WorkflowDefinitions.of({
-    read: Effect.succeed({
-      directory: single ? path.dirname(target) : target,
-      single,
-      files: [],
-      problems: [off],
-      revision: 0,
-      problem: null,
-    }),
-    save: Effect.fn("WorkflowDefinitions.save")(function* () {
-      return yield* Effect.succeed({ changed: false, problems: [off] });
-    }),
-    remove: Effect.fn("WorkflowDefinitions.remove")(function* () {
-      return yield* Effect.succeed({ changed: false, problems: [off] });
-    }),
-  });
+  const offDefinitions = offDefinitionsOf(single ? path.dirname(target) : target, single);
   const offContext = Context.make(Workflows.Workflows, Workflows.off).pipe(
     Context.add(WorkflowDefinitions, offDefinitions),
   );
@@ -950,7 +978,8 @@ export const gate = Effect.fn("WorkflowRuntime.gate")(function* <E, R>(
 /**
  * The workflow service for this server, and its definition files: those in the `workflows`
  * folder of the T3 home, or wherever `T3CODE_WORKFLOWS` points instead. A file that does not
- * load is reported and never stops the server. Nothing runs until `workflowsEnabled` is on.
+ * load is reported and never stops the server. Nothing runs until `workflowsEnabled` is on;
+ * the factory switch alone runs the built-in workflows and none of the folder's files.
  */
 export const layer = Layer.effectContext(
   Effect.gen(function* () {
@@ -961,33 +990,50 @@ export const layer = Layer.effectContext(
     const settings = yield* ServerSettings.ServerSettingsService;
     const where = Option.getOrElse(override, () => config.workflowsDir);
     const changes = yield* settings.subscribeChanges;
+    const builtIns = Option.getOrElse(
+      yield* Effect.serviceOption(WorkflowBuiltIns),
+      (): ReadonlyArray<WorkflowDefinition> => [],
+    );
+    // The factory runs on the engine, so either switch turns it on; only Workflows loads files.
+    const modeOf = (current: { workflowsEnabled: boolean; factoryEnabled: boolean }) =>
+      current.workflowsEnabled ? "all" : current.factoryEnabled ? "built-ins" : "off";
+    let mode: ReturnType<typeof modeOf> = "off";
     const gated = yield* gate(
-      make(
-        Effect.map(
-          Effect.promise((): Promise<typeof WorkflowEngine> => import("./WorkflowEngine.ts")),
-          (engine) => (definitions) =>
-            engine
-              .layer(definitions)
-              .pipe(Layer.provide(WorkflowAgentThreads.layer), Layer.provide(forge)),
-        ),
-        where,
-        sql`SELECT 1 FROM workflow_runs LIMIT 1`.pipe(
-          Effect.map((rows) => rows.length > 0),
-          Effect.orElseSucceed(() => true),
+      Effect.suspend(() =>
+        make(
+          Effect.map(
+            Effect.promise((): Promise<typeof WorkflowEngine> => import("./WorkflowEngine.ts")),
+            (engine) => (definitions) =>
+              engine
+                .layer(definitions)
+                .pipe(Layer.provide(WorkflowAgentThreads.layer), Layer.provide(forge)),
+          ),
+          where,
+          sql`SELECT 1 FROM workflow_runs LIMIT 1`.pipe(
+            Effect.map((rows) => rows.length > 0),
+            Effect.orElseSucceed(() => true),
+          ),
+          builtIns,
+          // Read each time the engine starts; `apply` restarts it when the mode changes.
+          mode === "all",
         ),
       ),
       where,
     );
-    const enabled = yield* settings.getSettings.pipe(
-      Effect.map((current) => current.workflowsEnabled),
-      Effect.orElseSucceed(() => false),
+    // A change of mode restarts the engine; a factory run's journal carries it across.
+    const apply = Effect.fn("WorkflowRuntime.apply")(function* (next: typeof mode) {
+      if (next === mode) return;
+      if (mode !== "off") yield* gated.turn(false);
+      mode = next;
+      if (next !== "off") yield* gated.turn(true);
+    });
+    yield* apply(
+      yield* settings.getSettings.pipe(
+        Effect.map(modeOf),
+        Effect.orElseSucceed(() => "off" as const),
+      ),
     );
-    yield* gated.turn(enabled);
-    yield* changes.pipe(
-      Stream.map((current) => current.workflowsEnabled),
-      Stream.runForEach(gated.turn),
-      Effect.forkScoped,
-    );
+    yield* changes.pipe(Stream.map(modeOf), Stream.runForEach(apply), Effect.forkScoped);
     return gated.context;
   }),
 );

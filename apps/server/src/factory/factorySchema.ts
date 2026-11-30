@@ -201,8 +201,26 @@ const step001Factory = Effect.gen(function* () {
   yield* sql`CREATE INDEX factory_command_receipts_age ON factory_command_receipts (created_at)`;
 });
 
+const step002FactoryRuns = Effect.gen(function* () {
+  const sql = yield* SqlClient.SqlClient;
+  // The files of each version a task started under, so its run reads the agents' instructions
+  // and skills it started with whatever the folder holds later. Written at task start only.
+  yield* sql`
+    CREATE TABLE factory_definition_files (
+      project_id TEXT NOT NULL,
+      hash TEXT NOT NULL,
+      files_json TEXT NOT NULL CHECK (json_valid(files_json)),
+      created_at TEXT NOT NULL,
+      PRIMARY KEY (project_id, hash)
+    ) WITHOUT ROWID
+  `;
+});
+
 /** Applied in order, each in its own transaction; a name is never reused or renamed. */
-const factorySchemaSteps = [["001_Factory", step001Factory]] as const;
+const factorySchemaSteps = [
+  ["001_Factory", step001Factory],
+  ["002_FactoryRuns", step002FactoryRuns],
+] as const;
 
 /** Creates and fills the factory's ledger, applying the steps a database has not recorded. */
 export const ensureFactorySchema = Effect.fn("Factory.ensureSchema")(function* () {

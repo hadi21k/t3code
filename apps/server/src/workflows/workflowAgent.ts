@@ -82,6 +82,8 @@ const AGENT_OPTIONS = [
   "workspace",
   "runtimeMode",
   "interactionMode",
+  "toolOverrides",
+  "agentProfile",
 ];
 
 // What only shapes a new thread: a continued one keeps its project, machine, model and modes.
@@ -93,7 +95,11 @@ const NEW_THREAD_OPTIONS = [
   "workspace",
   "runtimeMode",
   "interactionMode",
+  "toolOverrides",
+  "agentProfile",
 ] as const;
+
+const LOCAL_THREAD_OPTIONS = ["toolOverrides", "agentProfile"] as const;
 
 /** What the engine needs to see one turn of an agent step through to its end. */
 export const TurnWatch = Schema.Struct({
@@ -193,6 +199,17 @@ const attempt = Effect.fn("workflow.agent")(function* <A, I>(
   onFailure: "pause" | "return",
 ): Effect.fn.Return<Attempt<A>, StepFailed, InRun> {
   checkOptions(`agent("${name}")`, options, AGENT_OPTIONS);
+  // A linked environment launches with its own settings, which carry neither.
+  if (options.environment !== undefined) {
+    const local = LOCAL_THREAD_OPTIONS.filter((key) => options[key] !== undefined);
+    if (local.length > 0) {
+      return yield* Effect.die(
+        new Error(
+          `agent("${name}") runs in \`environment\`, which takes no ${local.map((key) => `\`${key}\``).join(", ")}.`,
+        ),
+      );
+    }
+  }
   if (options.thread !== undefined) {
     const shaping = NEW_THREAD_OPTIONS.filter((key) => options[key] !== undefined);
     if (shaping.length > 0) {
@@ -226,12 +243,16 @@ const attempt = Effect.fn("workflow.agent")(function* <A, I>(
   const launch: AgentLaunch | undefined =
     options.workspace === undefined &&
     options.runtimeMode === undefined &&
-    options.interactionMode === undefined
+    options.interactionMode === undefined &&
+    options.toolOverrides === undefined &&
+    options.agentProfile === undefined
       ? undefined
       : {
           workspace: options.workspace,
           runtimeMode: options.runtimeMode,
           interactionMode: options.interactionMode,
+          toolOverrides: options.toolOverrides,
+          agentProfile: options.agentProfile,
         };
   // What the agent's thread touches, its issue and the pull requests it links, is this step's.
   const touches = stepReferences(run.store, run.runId, name);
