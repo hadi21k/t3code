@@ -95,11 +95,17 @@ export const layer = Layer.effect(
       detail: Effect.fn("FactoryRunView.detail")(function* (detail, task, prefix) {
         if (task.attempt === 0) return detail;
         const state = yield* stateOf(task);
-        const current = state.events.findLast((event) => event.kind === "stage.started");
+        const current = state.events.findLast((event) =>
+          ["stage.started", "pr.opened", "pr.pushed"].includes(event.kind),
+        );
+        // A pull request waited on is the pull request stage's time, whatever ran before it.
+        const prStage = detail.pipeline.find((step) => step.kind === "pr")?.stage ?? null;
         const currentStage =
-          task.state === "started"
-            ? ((current?.data as { readonly stage?: string } | undefined)?.stage ?? null)
-            : null;
+          task.state !== "started"
+            ? null
+            : current?.kind === "stage.started"
+              ? ((current.data as { readonly stage?: string }).stage ?? null)
+              : prStage;
         const titles = new Map(detail.pipeline.map((step) => [step.stage, step.title]));
         const stages: ReadonlyArray<FactoryStageResult> = state.results.map((result) => ({
           resultId: result.resultId,
