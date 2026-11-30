@@ -1280,8 +1280,14 @@ it.effect("a coordinator that cannot start counts as refused, and the run takes 
           const refused = yield* eventsOf("coordinator.refused");
           assert.isTrue(refused.every((event) => event.data.rule === "coordinator-failed"));
           assert.include(String(refused[0]!.data.detail), "supports agent profiles");
-          // Every decision fell back to its default; no coordinator thread was started.
-          assert.equal((yield* eventsOf("coordinator.defaulted")).length, 5);
+          // Every decision fell back to its default at once; no coordinator thread was started.
+          assert.equal(refused.length, 5);
+          const defaulted = yield* eventsOf("coordinator.defaulted");
+          assert.equal(defaulted.length, 5);
+          assert.include(
+            historyLine("coordinator.defaulted", defaulted[0]!.data) ?? "",
+            "The coordinator could not start",
+          );
           assert.isFalse(
             harness.agents.started.some((start) => start.key.includes("/coordinator:")),
           );

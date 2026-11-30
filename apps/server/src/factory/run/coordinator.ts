@@ -90,7 +90,8 @@ export function allowedMovesOf(
       return;
     }
     if (!allowed.has(name)) allowed.set(name, { stage: name, skipped });
-    if (stage.optional && stage.kind !== "gate") {
+    // A failed result goes to its fix, even when that stage is optional.
+    if (stage.optional && stage.kind !== "gate" && !situation.failed) {
       for (const next of stage.next) visit(next, [...skipped, name], inPath);
     }
   };

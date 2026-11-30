@@ -61,7 +61,10 @@ export function factoryRunEntryOf(
       return {
         ...base,
         tone: "warn",
-        text: `Three choices refused; taking the default next stage, ${str(data.title, str(data.stage))}`,
+        text:
+          str(data.blocked).length > 0
+            ? `The coordinator could not start (${str(data.blocked)}); taking the default next stage, ${str(data.title, str(data.stage))}`
+            : `Three choices refused; taking the default next stage, ${str(data.title, str(data.stage))}`,
       };
     case "stage.started": {
       const tries = num(data.iteration) ?? 1;

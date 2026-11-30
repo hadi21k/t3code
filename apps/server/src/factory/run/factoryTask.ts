@@ -311,7 +311,8 @@ export const factoryTask = (port: FactoryStepPort["Service"], version: 1 | 2 = 2
         bump(pos.grants, stage.name);
         continue;
       }
-      if (refused.length >= REFUSALS_BEFORE_DEFAULT) {
+      // A coordinator that cannot start will not start on a retry: the frozen definition decides.
+      if (launch.blocked !== null || refused.length >= REFUSALS_BEFORE_DEFAULT) {
         if (fallback === null) return yield* stop("no-next-stage");
         pos.note = null;
         yield* event(p, runId, `ev:defaulted:${t}`, {
@@ -321,6 +322,7 @@ export const factoryTask = (port: FactoryStepPort["Service"], version: 1 | 2 = 2
             iteration: t,
             stage: fallback,
             title: stageOf(definition, fallback)?.title ?? fallback,
+            blocked: launch.blocked,
           },
         });
         return fallback;

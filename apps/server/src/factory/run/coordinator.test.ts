@@ -100,6 +100,29 @@ describe("coordinator move checks", () => {
     assert.equal(got, expected);
   });
 
+  it("after a failure, an optional fix stage cannot be skipped", () => {
+    // Checks fail and go to Polish, which is optional: the pull request behind it is not open.
+    const optionalFix = freezeDefinition(
+      Object.entries({
+        "factory.yaml": "format: 1\nworkflow: default\ncoordinator:\n  agent: worker\n",
+        "workflows/default.yaml": [
+          "start: build",
+          "stages:",
+          "  build:\n    kind: agent\n    title: Build\n    agent: worker\n    next: [checks]",
+          "  checks:\n    kind: check\n    title: Checks\n    check: project\n    next: [polish, pr]\n    onFail: polish",
+          "  polish:\n    kind: agent\n    title: Polish\n    agent: worker\n    optional: true\n    next: [pr]",
+          "  pr:\n    kind: pr\n    title: Pull request\n    next: [build]",
+          "",
+        ].join("\n"),
+        "agents/worker.md": AGENT,
+        "checks/project.yaml": "commands:\n  - name: tests\n    run: npm test\n",
+      }).map(([path, text]) => ({ path, bytes: encoder.encode(text) })),
+    );
+    assert.deepEqual(allowedMovesOf(optionalFix, { after: "checks", failed: true }, []).allowed, [
+      { stage: "polish", skipped: [] },
+    ]);
+  });
+
   it("refuses a move into a stage whose retries are spent", () => {
     const result = check(after("checks", true), run("build"), { spent: ["build"] });
     assert.deepInclude(result, { _tag: "Refused", rule: "budget-spent" });
