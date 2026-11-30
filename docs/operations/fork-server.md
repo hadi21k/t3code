@@ -9,10 +9,10 @@ A server instance is this fork's server running in a container on a machine you 
 - `sha-<commit>`: one per commit, with the full 40-character commit hash (`git rev-parse <commit>`). Run these.
 - `main`: the newest build, for trying things. A server should not follow it, so a broken build never reaches running work.
 
-Keep the package private: after the first build, check its visibility under the package's settings on GitHub. The server pulls it with a token that can only read packages (`read:packages`):
+The package is public, like this repository, so the server pulls it without signing in. It carries T3 Code's name and logos and the Claude Code and Codex CLIs; to keep it to yourself, set it to Private under the package's settings on GitHub. The server then pulls it with a token that can only read packages (`read:packages`):
 
 ```sh
-docker login ghcr.io -u <github-user>   # paste the read-only token
+docker login ghcr.io -u <github-user>   # only for a private package; paste the read-only token
 ```
 
 The image is built for `linux/amd64` only, so the server needs an x86-64 machine. The same build runs locally: `docker build -f packaging/server/Dockerfile -t t3code-server .`
