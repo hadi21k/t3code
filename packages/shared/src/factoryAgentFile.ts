@@ -1,4 +1,4 @@
-import { Document, parse as parseYaml, visit } from "yaml";
+import { Document, isMap, isSeq, parse as parseYaml, parseDocument } from "yaml";
 
 /** One `.factory/agents/<name>.md` file as the setup screen edits it. */
 export interface FactoryAgentDraft {
@@ -83,18 +83,35 @@ export function readFactoryAgent(content: string): FactoryAgentDraft {
  */
 export function writeFactoryAgent(draft: FactoryAgentDraft, previous = ""): string {
   const { fields } = split(previous);
-  const next: Fields = { ...fields };
+  // Edits the previous front matter in place, so comments and untouched fields stay as written.
+  const match = FRONT_MATTER.exec(previous);
+  const parsed = match === null ? null : parseDocument(match[1] ?? "");
+  const document =
+    parsed !== null && parsed.errors.length === 0 && isMap(parsed.contents)
+      ? parsed
+      : new Document({});
   const set = (key: string, value: unknown, empty: boolean) => {
-    if (empty) delete next[key];
-    else next[key] = value;
+    if (empty) {
+      document.delete(key);
+      return;
+    }
+    // An unchanged value keeps its node, and with it its comments and quoting.
+    if (JSON.stringify(fields[key]) === JSON.stringify(value)) return;
+    const node = document.createNode(value);
+    // Lists stay on one line, as the format's examples write them, so a save's diff stays small.
+    if (isSeq(node)) node.flow = true;
+    document.set(key, node);
   };
   set("description", draft.description, false);
-  const oldModel = isObj(fields.model) ? fields.model : {};
-  set(
-    "model",
-    draft.model === null ? null : { ...oldModel, ...draft.model },
-    draft.model === null || (draft.model.instanceId === "" && draft.model.model === ""),
-  );
+  const model = draft.model;
+  if (model === null || (model.instanceId === "" && model.model === "")) {
+    document.delete("model");
+  } else if (isMap(document.get("model", true))) {
+    for (const key of ["instanceId", "model"] as const)
+      if (document.getIn(["model", key]) !== model[key]) document.setIn(["model", key], model[key]);
+  } else {
+    set("model", { instanceId: model.instanceId, model: model.model }, false);
+  }
   set("runtimeMode", draft.runtimeMode, draft.runtimeMode === "");
   set("interactionMode", draft.interactionMode, draft.interactionMode === "");
   set("timeout", draft.timeout, draft.timeout.trim() === "");
@@ -102,27 +119,6 @@ export function writeFactoryAgent(draft: FactoryAgentDraft, previous = ""): stri
   set("skills", [...draft.skills], draft.skills.length === 0);
   set("mcpServers", [...draft.mcpServers], draft.mcpServers.length === 0);
   set("canLaunch", [...draft.canLaunch], draft.canLaunch.length === 0);
-  const ordered: Fields = {};
-  for (const key of [
-    "description",
-    "model",
-    "runtimeMode",
-    "interactionMode",
-    "timeout",
-    "tools",
-    "skills",
-    "mcpServers",
-    "canLaunch",
-  ])
-    if (key in next) ordered[key] = next[key];
-  for (const [key, value] of Object.entries(next)) if (!(key in ordered)) ordered[key] = value;
-  // Lists stay on one line, as the format's examples write them, so a save's diff stays small.
-  const document = new Document(ordered);
-  visit(document, {
-    Seq(_key, node) {
-      node.flow = true;
-    },
-  });
   const front = document.toString({ flowCollectionPadding: false }).trimEnd();
   const body = draft.instructions.trimEnd();
   return `---\n${front}\n---\n\n${body}${body === "" ? "" : "\n"}`;

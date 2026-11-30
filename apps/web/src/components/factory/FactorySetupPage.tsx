@@ -97,6 +97,9 @@ function FactorySetup({
   });
   const [tab, setTab] = useState<SetupTab>("agents");
   const [conflict, setConflict] = useState(false);
+  // Kept here, above the panels a save remounts, so the same agent or file stays open.
+  const [chosenAgent, setChosenAgent] = useState<string | null>(null);
+  const [chosenFile, setChosenFile] = useState<string | null>(null);
 
   const target = {
     kind: "ready" as const,
@@ -264,12 +267,22 @@ function FactorySetup({
             // A save or a reload brings new files; the open editor starts over from them.
             key={data.diskHash}
             environmentId={environmentId}
+            folder={data.folder}
             files={data.files}
             readOnly={readOnly}
             save={save}
+            chosen={chosenAgent}
+            onChoose={setChosenAgent}
           />
         ) : tab === "files" ? (
-          <FactoryFilesPanel key={data.diskHash} data={data} readOnly={readOnly} save={save} />
+          <FactoryFilesPanel
+            key={data.diskHash}
+            data={data}
+            readOnly={readOnly}
+            save={save}
+            chosen={chosenFile}
+            onChoose={setChosenFile}
+          />
         ) : (
           <FactoryOverridesPanel
             key={`${data.revision}:${data.diskHash}`}
@@ -369,14 +382,19 @@ function FactoryFilesPanel({
   data,
   readOnly,
   save,
+  chosen,
+  onChoose,
 }: {
   readonly data: FactoryDefinitionReadResult;
   readonly readOnly: boolean;
   readonly save: FactorySave;
+  readonly chosen: string | null;
+  readonly onChoose: (path: string) => void;
 }) {
   const gt = useGT();
   const files = factoryTextFilesOf(data.files);
-  const [path, setPath] = useState(files[0]?.path ?? "");
+  const path = files.find((entry) => entry.path === chosen)?.path ?? files[0]?.path ?? "";
+  const setPath = onChoose;
   const [edits, setEdits] = useState<ReadonlyMap<string, string>>(new Map());
   const [problems, setProblems] = useState<ReadonlyArray<FactoryDefinitionProblem>>([]);
   const [busy, setBusy] = useState(false);
@@ -389,7 +407,12 @@ function FactoryFilesPanel({
     setBusy(true);
     const outcome = await save(changed.map(([at, content]) => ({ path: at, content })));
     setBusy(false);
-    setProblems(outcome.kind === "invalid" ? outcome.problems : []);
+    // Warnings never stop a save, so only errors are listed as why it was refused.
+    setProblems(
+      outcome.kind === "invalid"
+        ? outcome.problems.filter((problem) => problem.severity === "error")
+        : [],
+    );
   };
   return (
     <div className="grid gap-4 md:grid-cols-[16rem_minmax(0,1fr)]">

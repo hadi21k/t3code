@@ -193,8 +193,34 @@ it.live("an invalid save, a stale base and a path out of the folder write nothin
           changes: [{ path: "out/escaped.md", content: "x" }],
         }),
       );
+      yield* fileSystem.remove(path.join(root, ".factory", "out"));
 
-      const status = yield* git(root, "status", "--porcelain", "--", ".factory/agents");
+      // A README edited on disk after the page read the folder is someone else's change too.
+      const beforeReadme = (yield* definitions.read(location)).diskHash;
+      yield* fileSystem.writeFileString(path.join(root, ".factory", "README.md"), "Theirs.\n");
+      const readmeChanged = yield* reasonOf(
+        definitions.save(location, {
+          baseDiskHash: beforeReadme,
+          changes: [{ path: "README.md", content: "Mine.\n" }],
+        }),
+      );
+      yield* fileSystem.remove(path.join(root, ".factory", "README.md"));
+
+      // The second write fails (its parent is a file), so the first one is put back.
+      const failedWrite = yield* reasonOf(
+        definitions.save(location, {
+          baseDiskHash: (yield* definitions.read(location)).diskHash,
+          changes: [
+            { path: "agents/builder.md", content: "---\ndescription: Changed.\n---\n\nNew.\n" },
+            { path: "agents/builder.md/oops.md", content: "x" },
+          ],
+        }),
+      );
+      const builderAfter = yield* fileSystem.readFileString(
+        path.join(root, ".factory", "agents", "builder.md"),
+      );
+
+      const status = yield* git(root, "status", "--porcelain", "--", ".factory");
       assert.deepStrictEqual(
         {
           removedInUse: [removedInUse.written, removedInUse.problems.map((p) => p.message)],
@@ -202,6 +228,9 @@ it.live("an invalid save, a stale base and a path out of the folder write nothin
           stale,
           outside,
           throughLink,
+          readmeChanged,
+          failedWrite,
+          builderRestored: builderAfter === VALID["agents/builder.md"],
           status,
         },
         {
@@ -215,6 +244,9 @@ it.live("an invalid save, a stale base and a path out of the folder write nothin
           stale: "save-conflict",
           outside: "invalid-input",
           throughLink: "invalid-input",
+          readmeChanged: "save-conflict",
+          failedWrite: "setup-problem",
+          builderRestored: true,
           status: "",
         },
       );

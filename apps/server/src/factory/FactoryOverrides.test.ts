@@ -81,6 +81,23 @@ describe("layerFactoryOverrides", () => {
     ).not.toBe(plain.overridesHash);
   });
 
+  it("reads only the overrides' own names, so an agent named like an Object member gets none", () => {
+    const definition = content();
+    const withConstructor = {
+      ...definition,
+      files: {
+        ...definition.files,
+        "agents/constructor.md": { description: "Builds objects." },
+      },
+    };
+    const effective = layerFactoryOverrides(withConstructor, { models: { builder: HAIKU } });
+    expect(effective.agents.find((agent) => agent.name === "constructor")).toEqual({
+      name: "constructor",
+      model: null,
+      modelOverridden: false,
+    });
+  });
+
   it("lowers the permission cap and never raises it", () => {
     const definition = content();
     expect(

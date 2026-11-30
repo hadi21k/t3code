@@ -175,11 +175,10 @@ export function layerFactoryOverrides(
     models: {},
     gates: [],
   };
-  const modelFor = (agent: string) => {
-    const own = overrides.models?.[agent];
-    if (own !== undefined) return own;
-    return agent === facts.coordinator ? overrides.models?.coordinator : undefined;
-  };
+  // Own keys only: an agent may be named like an Object member, such as "constructor".
+  const models = new Map(Object.entries(overrides.models ?? {}));
+  const modelFor = (agent: string) =>
+    models.get(agent) ?? (agent === facts.coordinator ? models.get("coordinator") : undefined);
   for (const name of Object.keys(overrides.models ?? {}))
     if (!facts.agents.has(name) && !(name === "coordinator" && facts.coordinator !== null))
       ignored.push(`models.${name}`);
@@ -222,6 +221,7 @@ export function layerFactoryOverrides(
     agents,
     gates,
     maxRuntimeMode,
+    repositoryMaxRuntimeMode: content.maxRuntimeMode,
     ignored,
   };
 }

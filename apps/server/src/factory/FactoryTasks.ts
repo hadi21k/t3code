@@ -441,7 +441,7 @@ const make = Effect.gen(function* () {
           if (Option.isNone(version))
             return yield* new FactoryRequestError({
               reason: "setup-problem",
-              message: "Overrides need a working setup to check them against. Fix .factory/ first.",
+              message: `Overrides need a working setup to check them against. Fix ${row.value.folder}/ first.`,
             });
           const decision = decideFactoryOverrides(
             input.patch.overrides,

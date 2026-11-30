@@ -41,6 +41,7 @@ import {
   FACTORY_RUNTIME_MODES,
   type FactoryAgentSummary,
   factoryAgentsOf,
+  modeLabel,
   splitFactoryAgentProblems,
 } from "./factorySetup.logic";
 import { type FactorySave, FactoryProblemList } from "./FactoryProblemList";
@@ -49,19 +50,30 @@ const NEW_AGENT = "\0new";
 
 export function FactoryAgentsPanel({
   environmentId,
+  folder,
   files,
   readOnly,
   save,
+  chosen,
+  onChoose,
 }: {
   readonly environmentId: EnvironmentId;
+  readonly folder: string;
   readonly files: ReadonlyArray<FactoryDefinitionFile>;
   readonly readOnly: boolean;
   readonly save: FactorySave;
+  /** Held by the page, so a save that reloads the files keeps the same agent open. */
+  readonly chosen: string | null;
+  readonly onChoose: (name: string | null) => void;
 }) {
   const gt = useGT();
   const agents = factoryAgentsOf(files);
   const uses = factoryAgentUses(files);
-  const [selected, setSelected] = useState(agents[0]?.name ?? NEW_AGENT);
+  const selected =
+    chosen === NEW_AGENT || agents.some((entry) => entry.name === chosen)
+      ? (chosen ?? NEW_AGENT)
+      : (agents[0]?.name ?? NEW_AGENT);
+  const setSelected = onChoose;
   const agent = agents.find((entry) => entry.name === selected) ?? null;
   const instanceServers = Object.keys(
     useServerConfigs().get(environmentId)?.settings.mcpServers ?? {},
@@ -118,13 +130,24 @@ export function FactoryAgentsPanel({
         uses={selected === NEW_AGENT ? [] : (uses.get(selected) ?? [])}
         skills={factorySkillNames(files)}
         instanceServers={instanceServers}
+        folder={folder}
         readOnly={readOnly}
         save={save}
-        onSaved={(name) => setSelected(name)}
+        onSaved={setSelected}
       />
     </div>
   );
 }
+
+/** Each use as a label of its own ("Runs Build", "Coordinator"), shown as a list. */
+const labelsOfUses = (uses: ReadonlyArray<FactoryAgentUse>, gt: ReturnType<typeof useGT>) =>
+  uses.map((use) =>
+    use.kind === "stage"
+      ? gt("Runs {stage}", { stage: use.by })
+      : use.kind === "coordinator"
+        ? gt("Coordinator")
+        : gt("Helper of {agent}", { agent: use.by }),
+  );
 
 function UseLine({ uses }: { readonly uses: ReadonlyArray<FactoryAgentUse> }) {
   const gt = useGT();
@@ -135,30 +158,9 @@ function UseLine({ uses }: { readonly uses: ReadonlyArray<FactoryAgentUse> }) {
       </span>
     );
   return (
-    <span className="text-muted-foreground text-xs">
-      {uses
-        .map((use) =>
-          use.kind === "stage"
-            ? gt("Runs {stage}", { stage: use.by })
-            : use.kind === "coordinator"
-              ? gt("Coordinator")
-              : gt("Helper of {agent}", { agent: use.by }),
-        )
-        .join(" · ")}
-    </span>
+    <span className="text-muted-foreground text-xs">{labelsOfUses(uses, gt).join(" · ")}</span>
   );
 }
-
-const usesText = (uses: ReadonlyArray<FactoryAgentUse>, gt: ReturnType<typeof useGT>): string =>
-  uses
-    .map((use) =>
-      use.kind === "stage"
-        ? gt("the {stage} stage", { stage: use.by })
-        : use.kind === "coordinator"
-          ? gt("the coordinator")
-          : gt("the agent {agent}, as a helper", { agent: use.by }),
-    )
-    .join(", ");
 
 function AgentEditor({
   agent,
@@ -166,6 +168,7 @@ function AgentEditor({
   uses,
   skills,
   instanceServers,
+  folder,
   readOnly,
   save,
   onSaved,
@@ -175,9 +178,10 @@ function AgentEditor({
   readonly uses: ReadonlyArray<FactoryAgentUse>;
   readonly skills: ReadonlyArray<string>;
   readonly instanceServers: ReadonlyArray<string>;
+  readonly folder: string;
   readonly readOnly: boolean;
   readonly save: FactorySave;
-  readonly onSaved: (name: string) => void;
+  readonly onSaved: (name: string | null) => void;
 }) {
   const gt = useGT();
   const resolve = useMessages();
@@ -203,15 +207,11 @@ function AgentEditor({
       type: "error",
       title:
         action === "remove"
-          ? gt("{agent} can't be removed while {uses} use it.", {
-              agent: agent?.name ?? "",
-              uses: usesText(uses, gt),
-            })
-          : gt("{agent} can't be renamed while {uses} use it.", {
-              agent: agent?.name ?? "",
-              uses: usesText(uses, gt),
-            }),
-      description: gt("Point them at another agent first, then try again."),
+          ? gt("{agent} is still in use, so it can't be removed.", { agent: agent?.name ?? "" })
+          : gt("{agent} is still in use, so it can't be renamed.", { agent: agent?.name ?? "" }),
+      description: gt("Used by: {uses}. Point them at another agent first.", {
+        uses: labelsOfUses(uses, gt).join(", "),
+      }),
     });
   };
 
@@ -248,9 +248,13 @@ function AgentEditor({
     const outcome = await save([{ path: agent.path, content: null }]);
     setBusy(false);
     if (outcome.kind === "invalid") setProblems(outcome.problems);
+    else if (outcome.kind === "written") onSaved(null);
   };
 
   const others = agents.filter((entry) => entry.name !== agent?.name);
+  // Names the file lists but the folder lacks stay visible, so they can be unticked.
+  const skillOptions = [...new Set([...skills, ...draft.skills])];
+  const helperOptions = [...new Set([...others.map((entry) => entry.name), ...draft.canLaunch])];
   const servers = [...new Set([...instanceServers, ...draft.mcpServers])].toSorted();
   const extraTools = draft.tools.filter(
     (tool) => !(FACTORY_BUILT_IN_TOOLS as ReadonlyArray<string>).includes(tool),
@@ -274,7 +278,7 @@ function AgentEditor({
             <T>
               Saved as{" "}
               <code className="font-mono">
-                <Var>{`.factory/${path}`}</Var>
+                <Var>{`${folder}/${path}`}</Var>
               </code>
             </T>
           </p>
@@ -379,10 +383,7 @@ function AgentEditor({
               <SelectValue>
                 {draft.runtimeMode === ""
                   ? gt("The project's default")
-                  : resolve(
-                      FACTORY_RUNTIME_MODES.find((mode) => mode.id === draft.runtimeMode)?.label ??
-                        FACTORY_RUNTIME_MODES[2].label,
-                    )}
+                  : modeLabel(draft.runtimeMode, resolve)}
               </SelectValue>
             </SelectTrigger>
             <SelectPopup>
@@ -456,7 +457,8 @@ function AgentEditor({
           id="agent-skills"
           label={gt("Skills")}
           hint={skills.length === 0 ? gt("No skills in .factory/skills/ yet") : undefined}
-          options={skills}
+          options={skillOptions}
+          warn={(skill) => (skills.includes(skill) ? null : gt("Not in the skills folder"))}
           picked={draft.skills}
           readOnly={readOnly}
           problems={byField.get("skills")}
@@ -505,7 +507,10 @@ function AgentEditor({
           id="agent-helpers"
           label={gt("Helpers it may launch")}
           hint={others.length === 0 ? gt("No other agents yet") : gt("None by default")}
-          options={others.map((entry) => entry.name)}
+          options={helperOptions}
+          warn={(helper) =>
+            others.some((entry) => entry.name === helper) ? null : gt("No such agent")
+          }
           picked={draft.canLaunch}
           readOnly={readOnly}
           problems={byField.get("canLaunch")}

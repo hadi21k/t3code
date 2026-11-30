@@ -22,6 +22,7 @@ import * as VcsProcess from "../vcs/VcsProcess.ts";
 import {
   checkFactoryDefinition,
   factoryDefinitionHash,
+  factoryFolderHash,
   type FactoryDefinitionCheck,
   type FactoryFile,
 } from "./FactoryDefinition.ts";
@@ -277,11 +278,27 @@ const make = Effect.gen(function* () {
     }
 
     const { files, check: before } = yield* inspect(location);
-    if (before.hash !== input.baseDiskHash)
+    const beforeHash = factoryFolderHash(files);
+    if (beforeHash !== input.baseDiskHash)
       return yield* new FactoryRequestError({
         reason: "save-conflict",
         message: `The ${location.folder}/ folder changed on disk since this page loaded it. Reload to see the changes, then edit again.`,
       });
+    const { version: currentVersion } = yield* currentOf(location.projectId);
+    const refused = Effect.fn("FactoryDefinitions.refused")(function* (
+      problems: ReadonlyArray<FactoryDefinitionProblem>,
+    ) {
+      return {
+        written: false,
+        problems,
+        current: Option.match(currentVersion, { onNone: () => null, onSome: summaryOf }),
+        diskHash: beforeHash,
+        uncommitted: (yield* uncommittedOf(location)) ?? [],
+      };
+    });
+    // Only part of an over-large folder was read, so no edit of it can be checked as a whole.
+    if (before.problems.some((problem) => problem.code === "folder-too-large"))
+      return yield* refused(before.problems);
 
     const next = new Map(files.map((file) => [file.path, file.bytes]));
     for (const change of input.changes) {
@@ -297,43 +314,58 @@ const make = Effect.gen(function* () {
             problems: [tooLarge(location.folder)],
           }
         : checkFactoryDefinition(nextFiles);
-    if (!check.valid) {
-      const { version } = yield* currentOf(location.projectId);
-      return {
-        written: false,
-        problems: check.problems,
-        current: Option.match(version, { onNone: () => null, onSome: summaryOf }),
-        diskHash: before.hash,
-        uncommitted: (yield* uncommittedOf(location)) ?? [],
-      };
-    }
+    if (!check.valid) return yield* refused(check.problems);
 
-    // Writes the files and stops there: the owner reviews and commits them (D19).
-    for (const change of input.changes) {
-      const target = path.join(root, change.path);
-      if (change.content === null) {
-        yield* fileSystem.remove(target).pipe(Effect.ignore);
-        continue;
-      }
-      const content = change.content;
-      yield* fileSystem.makeDirectory(path.dirname(target), { recursive: true }).pipe(
-        Effect.andThen(fileSystem.writeFileString(target, content)),
-        Effect.mapError(
-          (cause) =>
-            new FactoryRequestError({
-              reason: "setup-problem",
-              message: `Could not write ${location.folder}/${change.path}: ${cause.message}`,
-            }),
-        ),
-      );
-    }
+    // Writes the files and stops there: the owner reviews and commits them (D19). New content goes
+    // first and deletions last, so a failed write never leaves a rename with neither file; on any
+    // failure the files already touched get their old bytes back.
+    const original = new Map(files.map((file) => [file.path, file.bytes]));
+    const ordered = [
+      ...input.changes.filter((change) => change.content !== null),
+      ...input.changes.filter((change) => change.content === null),
+    ];
+    const touched: Array<string> = [];
+    const restore = Effect.forEach(
+      touched,
+      (relative) => {
+        const target = path.join(root, relative);
+        const bytes = original.get(relative);
+        return (
+          bytes === undefined ? fileSystem.remove(target) : fileSystem.writeFile(target, bytes)
+        ).pipe(Effect.ignore);
+      },
+      { discard: true },
+    );
+    yield* Effect.forEach(
+      ordered,
+      (change) => {
+        const target = path.join(root, change.path);
+        const write =
+          change.content === null
+            ? fileSystem.remove(target)
+            : fileSystem
+                .makeDirectory(path.dirname(target), { recursive: true })
+                .pipe(Effect.andThen(fileSystem.writeFileString(target, change.content)));
+        return Effect.sync(() => touched.push(change.path)).pipe(
+          Effect.andThen(write),
+          Effect.mapError(
+            (cause) =>
+              new FactoryRequestError({
+                reason: "setup-problem",
+                message: `Could not write ${location.folder}/${change.path}, so nothing was saved: ${cause.message}`,
+              }),
+          ),
+        );
+      },
+      { discard: true },
+    ).pipe(Effect.tapError(() => restore.pipe(Effect.andThen(load(location)))));
     const loaded = yield* load(location);
     const { version } = yield* currentOf(location.projectId);
     return {
       written: true,
       problems: loaded.check.problems,
       current: Option.match(version, { onNone: () => null, onSome: summaryOf }),
-      diskHash: loaded.check.hash,
+      diskHash: factoryFolderHash(loaded.files),
       uncommitted: loaded.uncommitted,
     };
   });
@@ -354,7 +386,7 @@ const make = Effect.gen(function* () {
         folder: location.folder,
         exists,
         files: files.map((file) => ({ path: file.path, content: decoder.decode(file.bytes) })),
-        diskHash: check.hash,
+        diskHash: factoryFolderHash(files),
         current: Option.match(version, { onNone: () => null, onSome: summaryOf }),
         problems: check.problems,
         uncommitted,
