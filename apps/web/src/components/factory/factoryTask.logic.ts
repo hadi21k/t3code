@@ -8,12 +8,19 @@ import type {
   ThreadId,
 } from "@t3tools/contracts";
 
-/** The thread whose permission request waits, and its stage's title, from the newest ask. */
+/** The thread whose permission request waits, and its stage's title: the newest ask still open. */
 export function factoryPermissionThread(
   timeline: ReadonlyArray<FactoryTimelineEntry>,
   pipeline: ReadonlyArray<FactoryPipelineStep>,
 ): { readonly threadId: ThreadId; readonly title: string } | null {
-  const asked = timeline.findLast((entry) => entry.kind === "permission.asked");
+  const requestOf = (entry: FactoryTimelineEntry) =>
+    (entry.data as { readonly requestId?: string } | null)?.requestId;
+  const answered = new Set(
+    timeline.filter((entry) => entry.kind === "permission.answered").map(requestOf),
+  );
+  const asked = timeline.findLast(
+    (entry) => entry.kind === "permission.asked" && !answered.has(requestOf(entry)),
+  );
   const threadId = asked?.link?.threadId;
   if (threadId === undefined) return null;
   const stage = (asked?.data as { readonly stage?: string } | null)?.stage;

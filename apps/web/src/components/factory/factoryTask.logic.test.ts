@@ -103,7 +103,7 @@ describe("factoryQuestionSource", () => {
 });
 
 describe("factoryPermissionThread", () => {
-  const entry = (kind: string, threadId: string | null, stage: string) => ({
+  const entry = (kind: string, threadId: string | null, stage: string, requestId = "r-1") => ({
     sequence: 1,
     at: "2026-01-01T00:00:00.000Z",
     kind,
@@ -111,7 +111,7 @@ describe("factoryPermissionThread", () => {
     tone: "warn" as const,
     text: "",
     link: threadId === null ? null : { threadId: ThreadId.make(threadId) },
-    data: { stage },
+    data: { stage, requestId },
   });
   const pipeline = [
     {
@@ -131,5 +131,18 @@ describe("factoryPermissionThread", () => {
       ),
     ).toEqual({ threadId: "t-1", title: "Build" });
     expect(factoryPermissionThread([entry("stage.started", "t-2", "build")], pipeline)).toBeNull();
+  });
+
+  it("skips an ask already answered, for the one still open", () => {
+    expect(
+      factoryPermissionThread(
+        [
+          entry("permission.asked", "t-1", "build", "r-1"),
+          entry("permission.asked", "t-2", "build", "r-2"),
+          entry("permission.answered", "t-2", "build", "r-2"),
+        ],
+        pipeline,
+      )?.threadId,
+    ).toBe("t-1");
   });
 });

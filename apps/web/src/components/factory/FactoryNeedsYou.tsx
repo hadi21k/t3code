@@ -1,4 +1,5 @@
 import { useAtomValue } from "@effect/atom-react";
+import { Link } from "@tanstack/react-router";
 import type {
   EnvironmentId,
   FactoryAnswerDecision,
@@ -23,6 +24,7 @@ import { RelativeTime } from "~/components/RelativeTime";
 import { requestConfirmDialog } from "~/confirmDialog";
 import { factory } from "~/state/factory";
 import { environmentThreadDetails } from "~/state/threads";
+import { buildThreadRouteParams } from "~/threadRoutes";
 import { useAtomCommand } from "~/state/use-atom-command";
 
 import { factoryFailureMessage, newFactoryRequestId } from "./factoryBoard.logic";
@@ -372,15 +374,34 @@ export function FactoryStagePermission({
   environmentId,
   threadId,
   title,
+  attention,
 }: {
   readonly environmentId: EnvironmentId;
   readonly threadId: ThreadId;
   readonly title: string;
+  readonly attention: NonNullable<FactoryCard["attention"]>;
 }) {
   const thread = { environmentId, threadId };
   const pending = useAtomValue(environmentThreadDetails.pendingRequestsAtom(thread));
   const approvals = pending?.approvals ?? [];
-  if (approvals.length === 0) return null;
+  // A question or another request the approval card does not show is answered in the chat.
+  if (approvals.length === 0)
+    return (
+      <Alert variant="warning" aria-label={attention.title}>
+        <TriangleAlertIcon aria-hidden />
+        <AlertTitle>{attention.title}</AlertTitle>
+        <AlertDescription className="whitespace-pre-line">{attention.detail}</AlertDescription>
+        <AlertAction>
+          <Button
+            size="sm"
+            variant="outline"
+            render={<Link to="/$environmentId/$threadId" params={buildThreadRouteParams(thread)} />}
+          >
+            <T>Answer in the chat</T>
+          </Button>
+        </AlertAction>
+      </Alert>
+    );
   return (
     <div className="flex flex-col gap-2">
       {approvals.map((approval) => (

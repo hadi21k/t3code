@@ -325,7 +325,9 @@ function FactoryTask({
         title:
           to === "ready"
             ? gt("{key} is Ready.", { key: card.key })
-            : gt("{key} is back in Backlog.", { key: card.key }),
+            : result.value.column === "done"
+              ? gt("{key} is back in Done.", { key: card.key })
+              : gt("{key} is back in Backlog.", { key: card.key }),
       });
   };
 
@@ -403,7 +405,7 @@ function FactoryTask({
               disabled={offline || !canOperate}
               onClick={() => void moveTo("backlog")}
             >
-              <T>Restore to Backlog</T>
+              <T context="brings an archived task back where it was">Restore</T>
             </Button>
           ) : card.column === "backlog" ? (
             <Button
@@ -484,6 +486,7 @@ function FactoryTask({
               environmentId={environmentId}
               threadId={permissionThread.threadId}
               title={permissionThread.title}
+              attention={card.attention}
             />
           ) : card.attention !== null ? (
             <FactoryRunStopped attention={card.attention} controls={controls} />
