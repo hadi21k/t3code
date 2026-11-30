@@ -21,6 +21,8 @@ import {
   AuthTerminalOperateScope,
   CommandId,
   FACTORY_WS_METHODS,
+  type EnvironmentAuthorizationError,
+  type FactoryRequestError,
   FactoryRequestId,
   FactoryTaskId,
   MessageId,
@@ -262,24 +264,34 @@ it.effect(
         RpcTest.makeClient(group).pipe(
           Effect.provide(Layer.merge(handlers, RpcAuthorization.layer(scopes))),
         );
-      const commands = (client: Effect.Success<ReturnType<typeof clientWith>>) => [
-        client[FACTORY_WS_METHODS.taskCreate]({
-          requestId,
-          projectId: ProjectId.make("web"),
-          title: "Export",
-        }),
-        client[FACTORY_WS_METHODS.taskUpdate]({
-          requestId,
-          taskId,
-          expectedRevision: 0,
-          patch: { title: "Export orders" },
-        }),
-        client[FACTORY_WS_METHODS.taskMove]({
-          requestId,
-          taskId,
-          expectedRevision: 0,
-          to: "ready",
-        }),
+      const commands = (
+        client: Effect.Success<ReturnType<typeof clientWith>>,
+      ): ReadonlyArray<
+        Effect.Effect<void, EnvironmentAuthorizationError | FactoryRequestError>
+      > => [
+        Effect.asVoid(
+          client[FACTORY_WS_METHODS.taskCreate]({
+            requestId,
+            projectId: ProjectId.make("web"),
+            title: "Export",
+          }),
+        ),
+        Effect.asVoid(
+          client[FACTORY_WS_METHODS.taskUpdate]({
+            requestId,
+            taskId,
+            expectedRevision: 0,
+            patch: { title: "Export orders" },
+          }),
+        ),
+        Effect.asVoid(
+          client[FACTORY_WS_METHODS.taskMove]({
+            requestId,
+            taskId,
+            expectedRevision: 0,
+            to: "ready",
+          }),
+        ),
       ];
 
       const reader = yield* clientWith([AuthOrchestrationReadScope]);
