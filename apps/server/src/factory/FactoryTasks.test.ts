@@ -312,7 +312,7 @@ it.live("keeps criterion ids the task's own, never reused, and archives only a t
             session,
           )
           .pipe(
-            Effect.map(() => "ok"),
+            Effect.as("ok"),
             Effect.catchTags({ FactoryRequestError: (error) => Effect.succeed(error.reason) }),
           );
       const refused = [
@@ -347,7 +347,25 @@ it.live("keeps criterion ids the task's own, never reused, and archives only a t
       const backlog = yield* create(tasks, project, "Not needed");
       yield* tasks.archive({ requestId: requestId(), taskId: backlog.taskId }, session);
       const board = (yield* store.listBoardTasks(project.projectId)).map((task) => task.title);
-      assert.deepStrictEqual([archiveReady, board], ["move-refused", ["Export"]]);
+      // Archive's way back: the archived task returns to Backlog.
+      const archived = Option.getOrThrow(yield* store.getTask(backlog.taskId));
+      yield* tasks.move(
+        () => Effect.succeed(project),
+        {
+          requestId: requestId(),
+          taskId: backlog.taskId,
+          expectedRevision: archived.revision,
+          to: "backlog",
+        },
+        session,
+      );
+      const restored = (yield* store.listBoardTasks(project.projectId)).map(
+        (task) => `${task.title}:${task.state}`,
+      );
+      assert.deepStrictEqual(
+        [archiveReady, board, restored],
+        ["move-refused", ["Export"], ["Not needed:backlog", "Export:ready"]],
+      );
     }).pipe(Effect.provide(services));
   }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
 );

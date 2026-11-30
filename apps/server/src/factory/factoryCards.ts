@@ -1,12 +1,13 @@
-import type {
-  FactoryCard,
-  FactoryColumn,
-  FactoryDefinitionVersion,
-  FactoryProjectState,
-  FactoryTaskDetail,
-  FactoryTimelineEntry,
-  ProjectId,
-  RuntimeMode,
+import {
+  type FactoryCard,
+  type FactoryColumn,
+  type FactoryDefinitionVersion,
+  type FactoryProjectState,
+  FactoryRequestError,
+  type FactoryTaskDetail,
+  type FactoryTimelineEntry,
+  type ProjectId,
+  type RuntimeMode,
 } from "@t3tools/contracts";
 
 import type {
@@ -178,6 +179,8 @@ export function factoryTimelineEntryOf(event: FactoryEventRow): FactoryTimelineE
       return { ...base, tone: "muted", text: "Task created" };
     case "task.archived":
       return { ...base, tone: "muted", text: "Archived" };
+    case "task.restored":
+      return { ...base, tone: "muted", text: "Restored to Backlog" };
     case "task.updated": {
       const fields = Array.isArray(data.fields) ? (data.fields as ReadonlyArray<string>) : [];
       return {
@@ -198,6 +201,18 @@ export function factoryTimelineEntryOf(event: FactoryEventRow): FactoryTimelineE
       return { ...base, tone: "muted", text: event.kind };
   }
 }
+
+/** Why a project has no board: never turned on here, or turned off with its tasks kept. */
+export const factoryProjectUnavailable = (turnedOff: boolean) =>
+  turnedOff
+    ? new FactoryRequestError({
+        reason: "project-off",
+        message: "The factory is off for this project. Its tasks are kept.",
+      })
+    : new FactoryRequestError({
+        reason: "project-not-enabled",
+        message: "This project has no factory on this instance yet.",
+      });
 
 /** A prefix from the project's name: its first two letters in capitals. */
 export function defaultTaskPrefix(title: string): string {

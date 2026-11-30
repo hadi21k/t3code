@@ -4,13 +4,11 @@ import type {
   ProjectId,
 } from "@t3tools/contracts";
 import * as Context from "effect/Context";
-import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Path from "effect/Path";
-import * as Schedule from "effect/Schedule";
 import * as Stream from "effect/Stream";
 
 import * as VcsProcess from "../vcs/VcsProcess.ts";
@@ -199,17 +197,23 @@ const make = Effect.gen(function* () {
     changes: (location) => {
       const folder = path.join(location.workspaceRoot, location.folder);
       // The checkout's top level says when the folder appears or goes; inside it, every edit.
-      // A folder that is missing, or removed by a branch switch, is watched again once it is back.
+      // A watch on a deleted folder stays silent once it is created again (Linux), so each time
+      // the folder comes or goes the inside watch starts over.
       const appearing = fileSystem.watch(location.workspaceRoot).pipe(
         Stream.filter((event) => path.basename(event.path) === location.folder),
         Stream.catch(() => Stream.empty),
       );
-      const inside = fileSystem.watch(folder, { recursive: true }).pipe(
-        Stream.retry(Schedule.spaced(Duration.seconds(2))),
-        Stream.repeat(Schedule.spaced(Duration.seconds(2))),
-        Stream.catch(() => Stream.empty),
+      return Stream.concat(Stream.make(undefined), appearing).pipe(
+        Stream.switchMap((reason) =>
+          Stream.concat(
+            reason === undefined ? Stream.empty : Stream.make(undefined),
+            fileSystem.watch(folder, { recursive: true }).pipe(
+              Stream.as(undefined),
+              Stream.catch(() => Stream.empty),
+            ),
+          ),
+        ),
       );
-      return Stream.merge(appearing, inside).pipe(Stream.as(undefined));
     },
   });
 });

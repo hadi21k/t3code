@@ -13308,6 +13308,9 @@
   "15fb4484d85d3a74": "Carregando o quadro…",
   "9ca24dd81205ae4f": "Todas as prioridades",
   "e8d9d7d08d5846d8": "Desativar a fábrica neste projeto",
+  "4469302b475a5d8e": "A fábrica está desativada neste projeto",
+  "d6ac83847c78350d": "As tarefas e o histórico dela são mantidos. Ative-a de novo para ver o quadro.",
+  "016fc4a26ac153e4": "Ativar a fábrica de novo",
   "589b9a36bab44752": "Este projeto ainda não tem fábrica",
   "58315368c19241fa": [
     "Ligue a fábrica para manter um quadro de tarefas de ",
@@ -13373,6 +13376,7 @@
     ". As tarefas continuam rodando lá; o quadro se atualiza quando a conexão voltar."
   ],
   "ba587f714f925d10": "Este projeto não está em nenhum ambiente conectado.",
+  "980eb1943c211a0b": "{key} voltou para o backlog.",
   "4e182ca017f1a9e5": "Visão geral",
   "947915dab3275e17": "Atividade",
   "9ce8799fcfeaa3e1": "Mudanças",
@@ -13391,6 +13395,8 @@
   "220de592e400b4bd": "Esta tarefa não existe neste projeto.",
   "ba4f61d54be0e36c": "Voltar ao quadro",
   "41dea357f53ffc2e": "Não foi possível carregar a tarefa",
+  "6b3dfda6728cbeec": "Arquivada",
+  "51c3f520aa3ad36c": "Devolver ao backlog",
   "6fed84a5e21aed17": "Iniciar tarefa",
   "9f0b26f1e65e95b9": "não iniciada",
   "492d4217cee63d42": [

@@ -159,11 +159,18 @@ export class FactoryStore extends Context.Service<
       readonly taskPrefix: string;
       readonly receipt: FactoryReceipt;
     }) => Effect.Effect<{ readonly created: boolean }, FactoryStoreError>;
-    /** Hides the project's board on this instance; its tasks and history stay for a turn back on. */
-    readonly disableProject: (input: {
+    /**
+     * Turns a project's factory off (its board hidden, its tasks and history kept) or back on,
+     * only at `expectedRevision`.
+     */
+    readonly setProjectEnabled: (input: {
       readonly projectId: ProjectId;
+      readonly enabled: boolean;
+      readonly expectedRevision: number;
       readonly receipt: FactoryReceipt;
-    }) => Effect.Effect<{ readonly changed: boolean }, FactoryStoreError>;
+    }) => Effect.Effect<{ readonly applied: boolean }, FactoryStoreError>;
+    /** The highest acceptance criterion number ever given to the task. */
+    readonly criteriaIssued: (taskId: FactoryTaskId) => Effect.Effect<number, FactoryStoreError>;
     /**
      * Records a check of the folder: a valid one becomes the current version (stored once per
      * hash); an invalid one keeps the current version and stores its problems.
@@ -441,20 +448,31 @@ const make = Effect.gen(function* () {
         }),
       );
     }),
-    disableProject: Effect.fn("FactoryStore.disableProject")(function* (input) {
+    setProjectEnabled: Effect.fn("FactoryStore.setProjectEnabled")(function* (input) {
       return yield* commit(
-        "turn the factory off for a project",
-        ({ changed }) => (changed ? { projectId: input.projectId, taskId: null } : null),
+        "turn the factory on or off for a project",
+        ({ applied }) => (applied ? { projectId: input.projectId, taskId: null } : null),
         Effect.gen(function* () {
           const at = yield* nowIso;
           const updated = yield* sql<{ readonly project_id: string }>`
-            UPDATE factory_projects SET enabled = 0, revision = revision + 1, updated_at = ${at}
-            WHERE project_id = ${input.projectId} AND enabled = 1
+            UPDATE factory_projects
+            SET enabled = ${input.enabled ? 1 : 0}, revision = revision + 1, updated_at = ${at}
+            WHERE project_id = ${input.projectId} AND revision = ${input.expectedRevision}
             RETURNING project_id
           `;
+          if (updated.length === 0) return { applied: false };
           yield* insertReceipt(input.receipt, input.projectId, null, { sequence: 0 }, at);
-          return { changed: updated.length > 0 };
+          return { applied: true };
         }),
+      );
+    }),
+    criteriaIssued: Effect.fn("FactoryStore.criteriaIssued")(function* (taskId) {
+      return yield* read(
+        "read a task's history",
+        sql<{ readonly issued: number | null }>`
+          SELECT max(json_extract(data_json, '$.criteriaIssued')) AS issued
+          FROM factory_task_events WHERE task_id = ${taskId}
+        `.pipe(Effect.map((rows) => rows[0]?.issued ?? 0)),
       );
     }),
     recordDefinition: Effect.fn("FactoryStore.recordDefinition")(function* (input) {

@@ -13308,6 +13308,9 @@
   "15fb4484d85d3a74": "Chargement du tableau…",
   "9ca24dd81205ae4f": "Toutes les priorités",
   "e8d9d7d08d5846d8": "Désactiver la factory pour ce projet",
+  "4469302b475a5d8e": "La factory est désactivée dans ce projet",
+  "d6ac83847c78350d": "Ses tâches et son historique sont conservés. Réactivez-la pour revoir le tableau.",
+  "016fc4a26ac153e4": "Réactiver la factory",
   "589b9a36bab44752": "Pas encore de factory dans ce projet",
   "58315368c19241fa": [
     "Active la factory pour tenir un tableau de tâches pour ",
@@ -13373,6 +13376,7 @@
     ". Les tâches continuent de s'y exécuter ; le tableau se met à jour au retour de la connexion."
   ],
   "ba587f714f925d10": "Ce projet n'est sur aucun environnement connecté.",
+  "980eb1943c211a0b": "{key} est de retour dans le backlog.",
   "4e182ca017f1a9e5": "Aperçu",
   "947915dab3275e17": "Activité",
   "9ce8799fcfeaa3e1": "Modifications",
@@ -13391,6 +13395,8 @@
   "220de592e400b4bd": "Cette tâche n'existe pas dans ce projet.",
   "ba4f61d54be0e36c": "Retour au tableau",
   "41dea357f53ffc2e": "Impossible de charger la tâche",
+  "6b3dfda6728cbeec": "Archivée",
+  "51c3f520aa3ad36c": "Remettre dans le backlog",
   "6fed84a5e21aed17": "Démarrer la tâche",
   "9f0b26f1e65e95b9": "non démarrée",
   "492d4217cee63d42": [

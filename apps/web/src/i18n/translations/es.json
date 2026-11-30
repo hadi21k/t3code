@@ -13303,6 +13303,9 @@
   "15fb4484d85d3a74": "Cargando el tablero…",
   "9ca24dd81205ae4f": "Todas las prioridades",
   "e8d9d7d08d5846d8": "Desactivar la factoría en este proyecto",
+  "4469302b475a5d8e": "La factoría está desactivada en este proyecto",
+  "d6ac83847c78350d": "Sus tareas y su historial se conservan. Vuelve a activarla para ver el tablero.",
+  "016fc4a26ac153e4": "Volver a activar la factoría",
   "589b9a36bab44752": "Aún no hay factoría en este proyecto",
   "58315368c19241fa": [
     "Activa la factoría para llevar un tablero de tareas de ",
@@ -13368,6 +13371,7 @@
     ". Las tareas siguen ejecutándose allí; el tablero se pone al día cuando vuelva la conexión."
   ],
   "ba587f714f925d10": "Este proyecto no está en ningún entorno conectado.",
+  "980eb1943c211a0b": "{key} vuelve a estar en el backlog.",
   "4e182ca017f1a9e5": "Resumen",
   "947915dab3275e17": "Actividad",
   "9ce8799fcfeaa3e1": "Cambios",
@@ -13386,6 +13390,8 @@
   "220de592e400b4bd": "Esta tarea no existe en este proyecto.",
   "ba4f61d54be0e36c": "Volver al tablero",
   "41dea357f53ffc2e": "No se pudo cargar la tarea",
+  "6b3dfda6728cbeec": "Archivada",
+  "51c3f520aa3ad36c": "Devolver al backlog",
   "6fed84a5e21aed17": "Iniciar tarea",
   "9f0b26f1e65e95b9": "sin empezar",
   "492d4217cee63d42": [

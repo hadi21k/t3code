@@ -19,6 +19,7 @@ import { rpcInitialItems } from "../rpcInitialItems.ts";
 import {
   factoryCardOf,
   factoryProjectStateOf,
+  factoryProjectUnavailable,
   factoryTaskDetailOf,
   factoryTimelineEntryOf,
   type FactoryInstanceState,
@@ -80,12 +81,6 @@ const make = Effect.gen(function* () {
   const store = yield* FactoryStore.FactoryStore;
   const definitions = yield* FactoryDefinitions.FactoryDefinitions;
 
-  const notEnabled = () =>
-    new FactoryRequestError({
-      reason: "project-not-enabled",
-      message: "This project has no factory on this instance yet.",
-    });
-
   const location = (context: FactoryViewContext, folder: string) => ({
     projectId: context.project.projectId,
     workspaceRoot: context.project.workspaceRoot,
@@ -96,7 +91,8 @@ const make = Effect.gen(function* () {
     context: FactoryViewContext,
   ) {
     const project = yield* store.getProject(context.project.projectId);
-    if (Option.isNone(project) || !project.value.enabled) return yield* notEnabled();
+    if (Option.isNone(project) || !project.value.enabled)
+      return yield* factoryProjectUnavailable(Option.isSome(project));
     const current =
       project.value.currentDefinitionHash === null
         ? Option.none()

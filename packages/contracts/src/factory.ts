@@ -194,6 +194,8 @@ export class FactoryRequestError extends Schema.TaggedError<FactoryRequestError>
     reason: Schema.Literals([
       "factory-disabled",
       "project-not-enabled",
+      // The project's factory was turned off on this instance; its tasks are kept.
+      "project-off",
       "not-found",
       "invalid-input",
       "stale",

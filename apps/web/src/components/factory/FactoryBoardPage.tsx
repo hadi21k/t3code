@@ -272,7 +272,8 @@ export function FactoryBoard({
   };
 
   const turnOff = async () => {
-    if (offline || board.data === null) return sayOffline();
+    if (offline) return sayOffline();
+    if (board.data === null) return;
     const result = await updateProject({
       environmentId,
       input: {
@@ -292,10 +293,13 @@ export function FactoryBoard({
 
   const failure = board.failure as { readonly _tag?: string; readonly reason?: string } | null;
   const state = board.data;
+  const turnedOff =
+    state === null && failure?._tag === "FactoryRequestError" && failure.reason === "project-off";
   const notEnabled =
-    state === null &&
-    failure?._tag === "FactoryRequestError" &&
-    failure.reason === "project-not-enabled";
+    turnedOff ||
+    (state === null &&
+      failure?._tag === "FactoryRequestError" &&
+      failure.reason === "project-not-enabled");
 
   const header = (
     <div className="flex flex-wrap items-center gap-2">
@@ -358,7 +362,25 @@ export function FactoryBoard({
   );
 
   let body: React.ReactNode;
-  if (state === null && notEnabled) {
+  if (state === null && turnedOff) {
+    body = (
+      <Empty>
+        <EmptyHeader>
+          <EmptyTitle>
+            <T>The factory is off in this project</T>
+          </EmptyTitle>
+          <EmptyDescription>
+            <T>Its tasks and history are kept. Turn it back on to see the board again.</T>
+          </EmptyDescription>
+        </EmptyHeader>
+        <EmptyContent>
+          <Button disabled={offline || !canEnable} onClick={() => void enable()}>
+            <T>Turn the factory back on</T>
+          </Button>
+        </EmptyContent>
+      </Empty>
+    );
+  } else if (state === null && notEnabled) {
     body = (
       <Empty>
         <EmptyHeader>

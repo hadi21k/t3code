@@ -13316,6 +13316,9 @@
   "15fb4484d85d3a74": "Wczytywanie tablicy…",
   "9ca24dd81205ae4f": "Wszystkie priorytety",
   "e8d9d7d08d5846d8": "Wyłącz fabrykę dla tego projektu",
+  "4469302b475a5d8e": "Fabryka jest wyłączona w tym projekcie",
+  "d6ac83847c78350d": "Jej zadania i historia zostają zachowane. Włącz ją ponownie, aby znów zobaczyć tablicę.",
+  "016fc4a26ac153e4": "Włącz fabrykę ponownie",
   "589b9a36bab44752": "Ten projekt nie ma jeszcze fabryki",
   "58315368c19241fa": [
     "Włącz fabrykę, aby prowadzić tablicę zadań dla projektu ",
@@ -13381,6 +13384,7 @@
     ". Zadania nadal tam działają; tablica nadrobi zaległości po powrocie połączenia."
   ],
   "ba587f714f925d10": "Tego projektu nie ma w żadnym połączonym środowisku.",
+  "980eb1943c211a0b": "{key} wróciło do backlogu.",
   "4e182ca017f1a9e5": "Przegląd",
   "947915dab3275e17": "Aktywność",
   "9ce8799fcfeaa3e1": "Zmiany",
@@ -13399,6 +13403,8 @@
   "220de592e400b4bd": "Tego zadania nie ma w tym projekcie.",
   "ba4f61d54be0e36c": "Wróć do tablicy",
   "41dea357f53ffc2e": "Nie udało się wczytać zadania",
+  "6b3dfda6728cbeec": "Zarchiwizowane",
+  "51c3f520aa3ad36c": "Przywróć do backlogu",
   "6fed84a5e21aed17": "Rozpocznij zadanie",
   "9f0b26f1e65e95b9": "nierozpoczęte",
   "492d4217cee63d42": [

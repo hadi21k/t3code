@@ -13315,6 +13315,9 @@
   "15fb4484d85d3a74": "Läser in tavlan…",
   "9ca24dd81205ae4f": "Alla prioriteter",
   "e8d9d7d08d5846d8": "Stäng av fabriken för det här projektet",
+  "4469302b475a5d8e": "Fabriken är avstängd i det här projektet",
+  "d6ac83847c78350d": "Dess uppgifter och historik finns kvar. Slå på den igen för att se tavlan.",
+  "016fc4a26ac153e4": "Slå på fabriken igen",
   "589b9a36bab44752": "Ingen fabrik i det här projektet ännu",
   "58315368c19241fa": [
     "Slå på fabriken för att ha en tavla med uppgifter för ",
@@ -13380,6 +13383,7 @@
     ". Uppgifterna fortsätter köra där; tavlan hinner ikapp när anslutningen är tillbaka."
   ],
   "ba587f714f925d10": "Det här projektet finns inte i någon ansluten miljö.",
+  "980eb1943c211a0b": "{key} är tillbaka i backloggen.",
   "4e182ca017f1a9e5": "Översikt",
   "947915dab3275e17": "Aktivitet",
   "9ce8799fcfeaa3e1": "Ändringar",
@@ -13398,6 +13402,8 @@
   "220de592e400b4bd": "Den här uppgiften finns inte i det här projektet.",
   "ba4f61d54be0e36c": "Tillbaka till tavlan",
   "41dea357f53ffc2e": "Uppgiften kunde inte läsas in",
+  "6b3dfda6728cbeec": "Arkiverad",
+  "51c3f520aa3ad36c": "Återställ till backloggen",
   "6fed84a5e21aed17": "Starta uppgift",
   "9f0b26f1e65e95b9": "inte startad",
   "492d4217cee63d42": [

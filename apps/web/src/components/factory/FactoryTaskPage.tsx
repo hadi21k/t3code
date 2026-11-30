@@ -199,7 +199,8 @@ function FactoryTask({
   const column = FACTORY_COLUMNS.find((entry) => entry.id === card.column)!;
   const priority = FACTORY_PRIORITIES.find((entry) => entry.id === card.priority)!;
 
-  const start = async () => {
+  /** Start sends a Backlog task to Ready; Restore brings an archived task back to Backlog. */
+  const moveTo = async (to: "ready" | "backlog") => {
     if (offline) {
       toastManager.add({
         type: "info",
@@ -213,12 +214,19 @@ function FactoryTask({
         requestId: newFactoryRequestId(),
         taskId: card.taskId,
         expectedRevision: card.revision,
-        to: "ready",
+        to,
       },
     });
     if (result._tag === "Failure")
       toastManager.add({ type: "error", title: factoryFailureMessage(result) });
-    else toastManager.add({ type: "info", title: gt("{key} is Ready.", { key: card.key }) });
+    else
+      toastManager.add({
+        type: "info",
+        title:
+          to === "ready"
+            ? gt("{key} is Ready.", { key: card.key })
+            : gt("{key} is back in Backlog.", { key: card.key }),
+      });
   };
 
   const tabLabels: Record<FactoryTaskTab, string> = {
@@ -266,14 +274,28 @@ function FactoryTask({
                   : "secondary"
             }
           >
-            {resolve(column.name)}
+            {task.archived ? (
+              <T context="task state: hidden from the board">Archived</T>
+            ) : (
+              resolve(column.name)
+            )}
           </Badge>
-          {card.column === "backlog" ? (
+          {task.archived ? (
+            <Button
+              size="sm"
+              variant="outline"
+              className="ms-auto"
+              disabled={offline || !canOperate}
+              onClick={() => void moveTo("backlog")}
+            >
+              <T>Restore to Backlog</T>
+            </Button>
+          ) : card.column === "backlog" ? (
             <Button
               size="sm"
               className="ms-auto"
               disabled={offline || !canOperate}
-              onClick={() => void start()}
+              onClick={() => void moveTo("ready")}
             >
               <T>Start task</T>
             </Button>
