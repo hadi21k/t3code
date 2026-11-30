@@ -17,6 +17,7 @@ import { Button, InlineButton } from "~/components/ui/button";
 import { Label } from "~/components/ui/label";
 import { Textarea } from "~/components/ui/textarea";
 import { toastManager } from "~/components/ui/toast";
+import { factoryFailureToast } from "./factoryToast";
 import { RelativeTime } from "~/components/RelativeTime";
 import { requestConfirmDialog } from "~/confirmDialog";
 import { factory } from "~/state/factory";
@@ -73,7 +74,10 @@ export function useFactoryRunControls(
     const result = await (action === "cancel" ? cancelTask(input) : resumeTask(input));
     setBusy(false);
     if (result._tag === "Failure") {
-      toastManager.add({ type: "error", title: factoryFailureMessage(result) });
+      factoryFailureToast(
+        action === "cancel" ? gt("Could not cancel the run") : gt("Could not resume the run"),
+        factoryFailureMessage(result),
+      );
       return;
     }
     toastManager.add({
@@ -226,7 +230,7 @@ export function FactoryNeedsYou({
     });
     setBusy(false);
     if (result._tag === "Failure") {
-      toastManager.add({ type: "error", title: factoryFailureMessage(result) });
+      factoryFailureToast(gt("Could not send your decision"), factoryFailureMessage(result));
       return;
     }
     setComment("");

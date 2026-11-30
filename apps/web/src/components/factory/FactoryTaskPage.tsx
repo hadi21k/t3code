@@ -9,18 +9,24 @@ import {
   ThreadId,
 } from "@t3tools/contracts";
 import { Link, useNavigate, useParams, useSearch } from "@tanstack/react-router";
-import { ChevronLeftIcon, ExternalLinkIcon, MessageSquareTextIcon } from "lucide-react";
+import { ExternalLinkIcon, FactoryIcon, MessageSquareTextIcon } from "lucide-react";
 import { msg, T, useGT, useMessages, Var } from "gt-react";
 
-import {
-  WorkspaceBreadcrumbItem,
-  WorkspaceBreadcrumbSeparator,
-} from "~/components/WorkspaceBreadcrumb";
+import { WorkspaceBreadcrumbText } from "~/components/WorkspaceBreadcrumb";
 import { Badge } from "~/components/ui/badge";
 import { Button, InlineButton } from "~/components/ui/button";
-import { Empty, EmptyContent, EmptyHeader, EmptyTitle } from "~/components/ui/empty";
+import {
+  Empty,
+  EmptyContent,
+  EmptyDescription,
+  EmptyHeader,
+  EmptyMedia,
+  EmptyTitle,
+} from "~/components/ui/empty";
+import { RefreshIcon } from "~/components/ui/refresh-icon";
 import { Skeleton } from "~/components/ui/skeleton";
 import { toastManager } from "~/components/ui/toast";
+import { ToggleGroup, ToggleGroupItem } from "~/components/ui/toggle-group";
 import { useClientSettings } from "~/hooks/useSettings";
 import { m } from "~/i18n/messages";
 import { cn } from "~/lib/utils";
@@ -41,6 +47,7 @@ import { FactoryNeedsYou, FactoryRunStopped, useFactoryRunControls } from "./Fac
 import { FactoryPage, useFactoryPageTarget } from "./FactoryPage";
 import { FactoryStageThread } from "./FactoryStageThread";
 import { FactoryTaskChanges, FactoryTaskPullRequest } from "./FactoryTaskChanges";
+import { factoryFailureToast } from "./factoryToast";
 
 export const FACTORY_TASK_TABS = ["overview", "activity", "changes", "pr"] as const;
 export type FactoryTaskTab = (typeof FACTORY_TASK_TABS)[number];
@@ -177,28 +184,10 @@ function FactoryTask({
     reportFailure: false,
   });
   const controls = useFactoryRunControls(environmentId, page.data?.task ?? null, offline);
-  const board = { projectKey, env: environmentId };
-
-  const crumbs = (
-    <>
-      <WorkspaceBreadcrumbItem>
-        <Link
-          to="/projects/$projectKey/factory"
-          params={{ projectKey: board.projectKey }}
-          search={{ env: board.env }}
-          className="inline-flex items-center gap-1 text-muted-foreground hover:text-foreground"
-        >
-          <ChevronLeftIcon aria-hidden className="size-3.5" />
-          <T context="link back to the factory board">Factory</T>
-        </Link>
-      </WorkspaceBreadcrumbItem>
-      <WorkspaceBreadcrumbSeparator />
-      <WorkspaceBreadcrumbItem current>
-        <span className="font-mono text-muted-foreground text-xs">
-          {page.data?.task.card.key ?? `#${number}`}
-        </span>
-      </WorkspaceBreadcrumbItem>
-    </>
+  const crumb = (
+    <WorkspaceBreadcrumbText className="font-mono">
+      {page.data?.task.card.key ?? `#${number}`}
+    </WorkspaceBreadcrumbText>
   );
   const target = {
     kind: "ready" as const,
@@ -218,9 +207,12 @@ function FactoryTask({
       failure?._tag === "FactoryRequestError" &&
       (failure.reason === "project-off" || failure.reason === "project-not-enabled");
     return (
-      <FactoryPage target={target} crumbs={crumbs}>
+      <FactoryPage target={target} page={crumb} width="expanded">
         {turnedOff ? (
           <Empty>
+            <EmptyMedia variant="icon">
+              <FactoryIcon />
+            </EmptyMedia>
             <EmptyHeader>
               <EmptyTitle>
                 <T>The factory is off in this project</T>
@@ -243,6 +235,9 @@ function FactoryTask({
           </Empty>
         ) : notFound ? (
           <Empty>
+            <EmptyMedia variant="icon">
+              <FactoryIcon />
+            </EmptyMedia>
             <EmptyHeader>
               <EmptyTitle>
                 <T>This task does not exist in this project.</T>
@@ -265,14 +260,18 @@ function FactoryTask({
           </Empty>
         ) : page.error !== null ? (
           <Empty role="alert">
+            <EmptyMedia variant="icon">
+              <FactoryIcon />
+            </EmptyMedia>
             <EmptyHeader>
               <EmptyTitle>
                 <T>The task could not be loaded</T>
               </EmptyTitle>
+              <EmptyDescription>{page.error}</EmptyDescription>
             </EmptyHeader>
-            <p className="text-muted-foreground text-sm">{page.error}</p>
             <EmptyContent>
-              <Button variant="outline" onClick={() => page.refresh()}>
+              <Button size="sm" variant="outline" onClick={() => page.refresh()}>
+                <RefreshIcon size="sm" />
                 <T>Try again</T>
               </Button>
             </EmptyContent>
@@ -307,7 +306,12 @@ function FactoryTask({
       },
     });
     if (result._tag === "Failure")
-      toastManager.add({ type: "error", title: factoryFailureMessage(result) });
+      factoryFailureToast(
+        to === "ready"
+          ? gt("Could not move {key} to Ready", { key: card.key })
+          : gt("Could not move {key} back to Backlog", { key: card.key }),
+        factoryFailureMessage(result),
+      );
     else
       toastManager.add({
         type: "info",
@@ -365,8 +369,8 @@ function FactoryTask({
   ];
 
   return (
-    <FactoryPage target={target} crumbs={crumbs}>
-      <div className="flex flex-col gap-3 border-b pb-0">
+    <FactoryPage target={target} page={crumb} width="expanded">
+      <div className="flex flex-col gap-3">
         <div className="flex flex-wrap items-center gap-2.5">
           <h1 className="text-balance font-semibold text-lg leading-snug">{card.title}</h1>
           <Badge
@@ -435,29 +439,24 @@ function FactoryTask({
             ))}
           </ol>
         ) : null}
-        <div role="tablist" aria-label={gt("Task sections")} className="flex gap-0.5">
+        <ToggleGroup
+          aria-label={gt("Task sections")}
+          className="self-start"
+          value={[tab]}
+          onValueChange={(value) => {
+            const next = FACTORY_TASK_TABS.find((entry) => entry === value[0]);
+            if (next !== undefined) pickTab(next);
+          }}
+        >
           {FACTORY_TASK_TABS.map((entry) => (
-            <button
-              key={entry}
-              type="button"
-              role="tab"
-              aria-selected={tab === entry}
-              onClick={() => pickTab(entry)}
-              className={cn(
-                "h-8.5 border-b-2 px-3 font-medium text-sm",
-                tab === entry
-                  ? "border-foreground text-foreground"
-                  : "border-transparent text-muted-foreground hover:text-foreground",
-              )}
-            >
+            <ToggleGroupItem key={entry} value={entry}>
               {tabLabels[entry]}
-            </button>
+            </ToggleGroupItem>
           ))}
-        </div>
+        </ToggleGroup>
       </div>
       <div className="flex flex-wrap items-start gap-6">
-        <div
-          role="tabpanel"
+        <section
           aria-label={tabLabels[tab]}
           className="flex min-w-0 max-w-3xl flex-[999_1_520px] flex-col gap-4 text-sm"
         >
@@ -645,20 +644,22 @@ function FactoryTask({
               number={number}
             />
           )}
-        </div>
+        </section>
         <aside
           aria-label={gt("Details")}
-          className="flex max-w-75 flex-[1_1_240px] flex-col rounded-xl border bg-card text-sm"
+          className="max-w-75 flex-[1_1_240px] rounded-xl border bg-card text-sm"
         >
-          {details.map(([key, value]) => (
-            <div
-              key={key}
-              className="grid grid-cols-[6rem_minmax(0,1fr)] gap-2 border-b px-3 py-2 last:border-b-0"
-            >
-              <span className="text-muted-foreground">{key}</span>
-              <span className="wrap-anywhere">{value}</span>
-            </div>
-          ))}
+          <dl className="flex flex-col">
+            {details.map(([key, value]) => (
+              <div
+                key={key}
+                className="grid grid-cols-[6rem_minmax(0,1fr)] gap-2 border-b px-3 py-2 last:border-b-0"
+              >
+                <dt className="text-muted-foreground">{key}</dt>
+                <dd className="wrap-anywhere">{value}</dd>
+              </div>
+            ))}
+          </dl>
         </aside>
       </div>
     </FactoryPage>
