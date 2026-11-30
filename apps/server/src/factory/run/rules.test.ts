@@ -5,6 +5,7 @@ import { serversOf, skillsOf, stageLaunchOf } from "./agentProfile.ts";
 import { holdsSlot } from "./FactoryRuns.ts";
 import { lowerMode, resolveStage } from "./factoryTask.ts";
 import { checkFactoryDefinition } from "../FactoryDefinition.ts";
+import { diffRangeOf } from "./FactoryChanges.ts";
 import { layerFactoryOverrides } from "../FactoryOverrides.ts";
 import { applyRunOverrides, freezeDefinition, runOverridesOf } from "./frozen.ts";
 import { gateResultsOf, pipelineOf, runOverlayOf, type RunOverlayInput } from "./runView.ts";
@@ -316,6 +317,13 @@ describe("factory run rules", () => {
       pipelineOf(steps, rejected, null, false).map((step) => step.state),
       ["failed", "todo"],
     );
+  });
+
+  it("diffs only against a base that is a plain branch name", () => {
+    assert.equal(diffRangeOf("main", "factory/sh-1-a1"), "main...factory/sh-1-a1");
+    assert.equal(diffRangeOf("release/2.0", "factory/sh-1-a1"), "release/2.0...factory/sh-1-a1");
+    assert.isNull(diffRangeOf("--output=/tmp/x", "factory/sh-1-a1"));
+    assert.isNull(diffRangeOf("main..other", "factory/sh-1-a1"));
   });
 
   it("puts no log text on a card, whatever the run's events hold", () => {

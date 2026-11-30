@@ -59,7 +59,7 @@ export const layer = Layer.effect(
           task.value.attempt === 0
             ? null
             : taskBranch(`${row.value.taskPrefix}-${task.value.number}`, task.value.attempt);
-        const range = branch === null ? null : `${task.value.baseBranch}...${branch}`;
+        const range = branch === null ? null : diffRangeOf(task.value.baseBranch, branch);
         const numstat =
           range === null ? null : yield* git(project.workspaceRoot, ["diff", "--numstat", range]);
         const patch = range === null ? null : yield* git(project.workspaceRoot, ["diff", range]);
@@ -129,3 +129,8 @@ export const layer = Layer.effect(
     });
   }),
 );
+
+/** The task's diff range, or null when the base is not a plain branch name. */
+export function diffRangeOf(base: string, branch: string): string | null {
+  return /^[\w./][\w./-]*$/.test(base) && !base.includes("..") ? `${base}...${branch}` : null;
+}
