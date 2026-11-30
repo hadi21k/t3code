@@ -2,8 +2,23 @@ import type {
   FactoryAnswerDecision,
   FactoryCard,
   FactoryOpenQuestion,
+  FactoryPipelineStep,
   FactoryStageResult,
+  FactoryTimelineEntry,
+  ThreadId,
 } from "@t3tools/contracts";
+
+/** The thread whose permission request waits, and its stage's title, from the newest ask. */
+export function factoryPermissionThread(
+  timeline: ReadonlyArray<FactoryTimelineEntry>,
+  pipeline: ReadonlyArray<FactoryPipelineStep>,
+): { readonly threadId: ThreadId; readonly title: string } | null {
+  const asked = timeline.findLast((entry) => entry.kind === "permission.asked");
+  const threadId = asked?.link?.threadId;
+  if (threadId === undefined) return null;
+  const stage = (asked?.data as { readonly stage?: string } | null)?.stage;
+  return { threadId, title: pipeline.find((step) => step.stage === stage)?.title ?? stage ?? "" };
+}
 
 /**
  * Whether the page offers Cancel: a run that exists and has not ended can be cancelled until its

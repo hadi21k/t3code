@@ -12,6 +12,7 @@ import { ClockIcon, TriangleAlertIcon } from "lucide-react";
 import { useRef, useState } from "react";
 
 import { ApprovalText } from "~/components/chat/ApprovalText";
+import { ChildApproval } from "~/components/chat/ChildThreadApprovals";
 import { Alert, AlertAction, AlertDescription, AlertTitle } from "~/components/ui/alert";
 import { Button, InlineButton } from "~/components/ui/button";
 import { Label } from "~/components/ui/label";
@@ -21,6 +22,7 @@ import { factoryFailureToast } from "./factoryToast";
 import { RelativeTime } from "~/components/RelativeTime";
 import { requestConfirmDialog } from "~/confirmDialog";
 import { factory } from "~/state/factory";
+import { environmentThreadDetails } from "~/state/threads";
 import { useAtomCommand } from "~/state/use-atom-command";
 
 import { factoryFailureMessage, newFactoryRequestId } from "./factoryBoard.logic";
@@ -362,5 +364,28 @@ export function FactoryNeedsYou({
         </div>
       </div>
     </section>
+  );
+}
+
+/** A write stage's permission request, answered with the chat's own approval card. */
+export function FactoryStagePermission({
+  environmentId,
+  threadId,
+  title,
+}: {
+  readonly environmentId: EnvironmentId;
+  readonly threadId: ThreadId;
+  readonly title: string;
+}) {
+  const thread = { environmentId, threadId };
+  const pending = useAtomValue(environmentThreadDetails.pendingRequestsAtom(thread));
+  const approvals = pending?.approvals ?? [];
+  if (approvals.length === 0) return null;
+  return (
+    <div className="flex flex-col gap-2">
+      {approvals.map((approval) => (
+        <ChildApproval key={approval.requestId} entry={{ thread, title, approval }} />
+      ))}
+    </div>
   );
 }

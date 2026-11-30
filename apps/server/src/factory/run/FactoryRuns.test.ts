@@ -7,6 +7,7 @@ import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Path from "effect/Path";
+import * as PubSub from "effect/PubSub";
 import * as Queue from "effect/Queue";
 import * as SqlClient from "effect/sql/SqlClient";
 import * as Stream from "effect/Stream";
@@ -16,6 +17,7 @@ import * as ProjectionStore from "../../orchestration-v2/ProjectionStore.ts";
 import * as ProjectStore from "../../orchestration-v2/ProjectStore.ts";
 import * as ServerSettings from "../../serverSettings.ts";
 import * as Workflows from "../../workflows/Workflows.ts";
+import { factoryTaskDetailOf } from "../factoryCards.ts";
 import { checkFactoryDefinition } from "../FactoryDefinition.ts";
 import * as FactoryDefinitions from "../FactoryDefinitions.ts";
 import * as FactoryStore from "../FactoryStore.ts";
@@ -23,6 +25,7 @@ import { FACTORY_WORKFLOW } from "./factoryTask.ts";
 import * as FactoryRunStore from "./FactoryRunStore.ts";
 import * as FactoryRuns from "./FactoryRuns.ts";
 import { holdsSlot } from "./FactoryRuns.ts";
+import * as FactoryRunView from "./FactoryRunView.ts";
 
 const encoder = new TextEncoder();
 const AT = "2026-01-01T00:00:00.000Z";
@@ -40,6 +43,8 @@ const checked = checkFactoryDefinition(
 interface FakeRun {
   status: string;
   detail: string | null;
+  endedAt?: string | null;
+  steps?: ReadonlyArray<{ kind: string; status: string; threadId: string | null }>;
 }
 
 /** `FactoryRuns` over a real factory database, with the engine, settings and projections played. */
@@ -64,6 +69,12 @@ const setup = Effect.fn("setup")(function* () {
   const domainEvents = yield* Queue.unbounded<unknown>();
   const shells = new Map<string, unknown>();
   const requests = new Map<string, unknown>();
+  const records = new Map<string, ReadonlyArray<unknown>>();
+  const questions: Array<unknown> = [];
+  const cancelled: Array<string> = [];
+  const answered: Array<string> = [];
+  const engineReads = { get: 0, questions: 0 };
+  const watch = yield* Queue.unbounded<unknown>();
 
   const fakes = Layer.mergeAll(
     Layer.succeed(ServerSettings.ServerSettingsService, {
@@ -95,14 +106,19 @@ const setup = Effect.fn("setup")(function* () {
       getThreadShell: (threadId: string) => Effect.succeed(shells.get(threadId) ?? null),
       getRuntimeRequest: (threadId: string, requestId: string) =>
         Effect.succeed(requests.get(`${threadId}:${requestId}`) ?? null),
-      getThreadRecords: () => Effect.succeed({ runtimeRequests: [] }),
+      getThreadRecords: (threadId: string) =>
+        Effect.succeed({ runtimeRequests: records.get(threadId) ?? [] }),
     } as never),
     Layer.succeed(Workflows.Workflows, {
       get: (runId: string) => {
+        engineReads.get += 1;
         const run = engineRuns.get(runId);
         return run === undefined
           ? Effect.fail("no such run" as const)
-          : Effect.succeed({ run: { ...run, endedAt: null }, steps: [] });
+          : Effect.succeed({
+              run: { status: run.status, detail: run.detail, endedAt: run.endedAt ?? null },
+              steps: run.steps ?? [],
+            });
       },
       start: () =>
         Effect.sync(() => {
@@ -111,14 +127,20 @@ const setup = Effect.fn("setup")(function* () {
           engineRuns.set(runId, { status: "running", detail: null });
           return { runId };
         }),
-      questions: Effect.succeed([]),
-      watch: Stream.empty,
-      cancel: () => Effect.void,
-      answer: () => Effect.void,
+      questions: Effect.sync(() => {
+        engineReads.questions += 1;
+        return questions;
+      }),
+      watch: Stream.fromQueue(watch),
+      cancel: (runId: string) => Effect.sync(() => void cancelled.push(runId)),
+      answer: (_runId: string, question: string) => Effect.sync(() => void answered.push(question)),
       resume: () => Effect.void,
     } as never),
   );
-  const services = FactoryRuns.layer.pipe(Layer.provideMerge(stores), Layer.provide(fakes));
+  const services = Layer.mergeAll(FactoryRuns.layer, FactoryRunView.layer).pipe(
+    Layer.provideMerge(stores),
+    Layer.provide(fakes),
+  );
 
   /** A project with the setup as its current version, and its tasks (`state`, `priority`). */
   const seed = Effect.fn("seed")(function* (
@@ -126,8 +148,10 @@ const setup = Effect.fn("setup")(function* () {
     tasks: ReadonlyArray<{
       readonly id: string;
       readonly priority: string;
-      readonly state: "ready" | "started";
+      readonly state: "ready" | "started" | "backlog";
       readonly runId?: string;
+      readonly attempt?: number;
+      readonly finishedAt?: string;
     }>,
   ) {
     const sql = yield* SqlClient.SqlClient;
@@ -137,9 +161,23 @@ const setup = Effect.fn("setup")(function* () {
     yield* sql`INSERT INTO factory_projects (project_id, task_prefix, current_definition_hash, created_at, updated_at) VALUES (${projectId}, 'SF', ${checked.hash}, ${AT}, ${AT})`;
     yield* sql`INSERT INTO factory_definition_versions (project_id, hash, ordinal, format, dirty, content_json, commands_hash, created_at) VALUES (${projectId}, ${checked.hash}, 1, 1, 0, ${content}, ${checked.commandsHash}, ${AT})`;
     for (const [index, task] of tasks.entries()) {
-      yield* sql`INSERT INTO factory_tasks (task_id, project_id, number, title, priority, repository, base_branch, state, run_id, attempt, definition_hash, started_at, ready_at, created_at, updated_at) VALUES (${task.id}, ${projectId}, ${index + 1}, 'Export', ${task.priority}, 'shop', 'main', ${task.state}, ${task.runId ?? null}, ${task.state === "started" ? 1 : 0}, ${task.state === "started" ? checked.hash : null}, ${task.state === "started" ? AT : null}, ${AT}, ${AT}, ${AT})`;
+      const ran = task.runId !== undefined || task.state === "started";
+      yield* sql`INSERT INTO factory_tasks (task_id, project_id, number, title, priority, repository, base_branch, state, run_id, attempt, definition_hash, started_at, finished_at, ready_at, created_at, updated_at) VALUES (${task.id}, ${projectId}, ${index + 1}, 'Export', ${task.priority}, 'shop', 'main', ${task.state}, ${task.runId ?? null}, ${task.attempt ?? (ran ? 1 : 0)}, ${ran ? checked.hash : null}, ${ran ? AT : null}, ${task.finishedAt ?? null}, ${AT}, ${AT}, ${AT})`;
     }
   });
+
+  /** A task event as a past run left it. */
+  const event = (taskId: string, runId: string | null, kind: string, data: unknown = {}) =>
+    Effect.gen(function* () {
+      const sql = yield* SqlClient.SqlClient;
+      const [row] = yield* sql<{
+        readonly project_id: string;
+      }>`SELECT project_id FROM factory_tasks WHERE task_id = ${taskId}`;
+      const [count] = yield* sql<{
+        readonly n: number;
+      }>`SELECT count(*) AS n FROM factory_task_events WHERE task_id = ${taskId}`;
+      yield* sql`INSERT INTO factory_task_events (project_id, task_id, run_id, dedupe_key, kind, actor, data_json, at) VALUES (${row!.project_id}, ${taskId}, ${runId}, ${`seed:${count!.n}`}, ${kind}, 'engine', ${JSON.stringify(data)}, ${AT})`;
+    });
 
   const eventKinds = (taskId: string) =>
     Effect.gen(function* () {
@@ -170,7 +208,14 @@ const setup = Effect.fn("setup")(function* () {
     domainEvents,
     shells,
     requests,
+    records,
+    questions,
+    cancelled,
+    answered,
+    engineReads,
+    watch,
     seed,
+    event,
     eventKinds,
     stateOf,
   };

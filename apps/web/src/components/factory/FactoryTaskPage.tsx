@@ -43,7 +43,13 @@ import {
 } from "./factoryBoard.logic";
 import { runtimeModeConfig } from "~/components/chat/runtimeModeConfig";
 
-import { FactoryNeedsYou, FactoryRunStopped, useFactoryRunControls } from "./FactoryNeedsYou";
+import { factoryPermissionThread } from "./factoryTask.logic";
+import {
+  FactoryNeedsYou,
+  FactoryRunStopped,
+  FactoryStagePermission,
+  useFactoryRunControls,
+} from "./FactoryNeedsYou";
 import { FactoryPage, useFactoryPageTarget } from "./FactoryPage";
 import { FactoryStageThread } from "./FactoryStageThread";
 import { FactoryTaskChanges, FactoryTaskPullRequest } from "./FactoryTaskChanges";
@@ -285,6 +291,7 @@ function FactoryTask({
 
   const { task, timeline } = page.data;
   const card = task.card;
+  const permissionThread = factoryPermissionThread(timeline, task.pipeline);
   const column = FACTORY_COLUMNS.find((entry) => entry.id === card.column)!;
   const priority = FACTORY_PRIORITIES.find((entry) => entry.id === card.priority)!;
 
@@ -471,6 +478,12 @@ function FactoryTask({
               offline={offline}
               controls={controls}
               onOpenThread={openThread}
+            />
+          ) : card.attention?.kind === "permission" && permissionThread !== null ? (
+            <FactoryStagePermission
+              environmentId={environmentId}
+              threadId={permissionThread.threadId}
+              title={permissionThread.title}
             />
           ) : card.attention !== null ? (
             <FactoryRunStopped attention={card.attention} controls={controls} />

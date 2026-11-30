@@ -82,6 +82,8 @@ apps/server/src/workflows/WorkflowRuntime.ts
 apps/server/src/orchestration-v2/runtimeLayer.ts
 # Check commands run with the filtered environment alone (an opt-out of extending the server's)
 apps/server/src/processRunner.ts
+# A write stage's permission request is answered on the task page with the chat's approval card
+apps/web/src/components/chat/ChildThreadApprovals.tsx
 
 # Software Factory setup screens: the agent-file reader and writer is a shared subpath export
 packages/shared/package.json

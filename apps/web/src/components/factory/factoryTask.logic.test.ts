@@ -4,6 +4,7 @@ import { describe, expect, it } from "vite-plus/test";
 import {
   factoryAnswerNeedsComment,
   factoryCancelState,
+  factoryPermissionThread,
   factoryQuestionChoices,
   factoryQuestionSource,
 } from "./factoryTask.logic";
@@ -98,5 +99,37 @@ describe("factoryQuestionSource", () => {
     // Checks failing after Build asks on behalf of Checks, which has no thread.
     expect(factoryQuestionSource([stage(1, "t-1"), stage(2, "t-2"), stage(3, null)])).toBeNull();
     expect(factoryQuestionSource([stage(1, null)])).toBeNull();
+  });
+});
+
+describe("factoryPermissionThread", () => {
+  const entry = (kind: string, threadId: string | null, stage: string) => ({
+    sequence: 1,
+    at: "2026-01-01T00:00:00.000Z",
+    kind,
+    actor: "agent" as const,
+    tone: "warn" as const,
+    text: "",
+    link: threadId === null ? null : { threadId: ThreadId.make(threadId) },
+    data: { stage },
+  });
+  const pipeline = [
+    {
+      stage: "build",
+      title: "Build",
+      kind: "agent" as const,
+      state: "now" as const,
+      iterations: 1,
+    },
+  ];
+
+  it("is the newest asking stage's thread, named by its pipeline title", () => {
+    expect(
+      factoryPermissionThread(
+        [entry("permission.asked", "t-1", "build"), entry("stage.started", "t-2", "build")],
+        pipeline,
+      ),
+    ).toEqual({ threadId: "t-1", title: "Build" });
+    expect(factoryPermissionThread([entry("stage.started", "t-2", "build")], pipeline)).toBeNull();
   });
 });
