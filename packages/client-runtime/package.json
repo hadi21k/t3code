@@ -355,6 +355,10 @@
       "types": "./src/state/issues.ts",
       "default": "./src/state/issues.ts"
     },
+    "./state/factory": {
+      "types": "./src/state/factory.ts",
+      "default": "./src/state/factory.ts"
+    },
     "./state/pull-requests": {
       "types": "./src/state/pullRequests.ts",
       "default": "./src/state/pullRequests.ts"

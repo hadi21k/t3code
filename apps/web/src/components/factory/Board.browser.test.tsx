@@ -1,0 +1,166 @@
+import { Atom } from "effect/reactivity";
+import {
+  EnvironmentId,
+  type FactoryCard as FactoryCardData,
+  type FactoryProjectState,
+  FactoryTaskId,
+  ProjectId,
+} from "@t3tools/contracts";
+import type { FactoryBoardState } from "@t3tools/client-runtime/state/factory";
+import type { ReactNode } from "react";
+import { describe, expect, it, vi } from "vite-plus/test";
+import { commands, page as browserPage, userEvent } from "vite-plus/test/browser";
+
+import "~/index.css";
+import { render } from "../../../test/render";
+import { FactoryBoard } from "./FactoryBoardPage";
+
+const environmentId = EnvironmentId.make("host");
+const projectId = ProjectId.make("shop");
+
+const project: FactoryProjectState = {
+  projectId,
+  title: "shop",
+  taskPrefix: "SH",
+  enabled: true,
+  definition: { current: null, problems: [], checkedAt: null },
+  runs: { autoStart: true, backlogToReady: false, running: 0 },
+  permissionCap: "auto",
+  permissionRequested: "auto",
+  instance: { label: "host", sealed: false, maxConcurrentRuns: 1, running: 0 },
+  revision: 0,
+};
+const card = (number: number, column: FactoryCardData["column"]): FactoryCardData => ({
+  taskId: FactoryTaskId.make(`task-${number}`),
+  projectId,
+  number,
+  key: `SH-${number}`,
+  title: `Task ${number}`,
+  priority: "normal",
+  labels: [],
+  column,
+  stageLabel: null,
+  queuePosition: null,
+  attention: null,
+  failed: false,
+  criteria: { passed: 0, total: 0 },
+  pullRequest: null,
+  waitingUntil: null,
+  revision: 3,
+  updatedAt: "2026-01-01T00:00:00.000Z",
+});
+
+const state = vi.hoisted(() => ({
+  board: null as FactoryBoardState | null,
+  moves: [] as Array<unknown>,
+  said: [] as Array<string>,
+}));
+const allowed = Atom.make(true);
+
+vi.mock(import("~/state/factory"), () => ({
+  factory: {
+    board: (() => "board") as never,
+    moveTask: { permissionAtom: () => allowed } as never,
+    enableProject: { permissionAtom: () => allowed } as never,
+    createTask: { permissionAtom: () => allowed } as never,
+  } as never,
+}));
+vi.mock(import("~/state/query"), async (original) => ({
+  ...(await original()),
+  useEnvironmentQuery: (() => ({
+    data: state.board,
+    error: null,
+    failure: null,
+    isPending: false,
+    refresh: vi.fn(),
+  })) as never,
+}));
+vi.mock(import("~/state/use-atom-command"), async (original) => ({
+  ...(await original()),
+  useAtomCommand: (() => (value: { readonly input: unknown }) => {
+    state.moves.push(value.input);
+    return Promise.resolve({ _tag: "Success", value: { sequence: 1 } });
+  }) as never,
+}));
+vi.mock(import("~/components/ui/toast"), async (original) => ({
+  ...(await original()),
+  toastManager: {
+    add: (toast: { readonly title: string }) => {
+      state.said.push(toast.title);
+      return "toast";
+    },
+  } as never,
+}));
+// The board is under test, not the page frame around it.
+vi.mock(import("./FactoryPage"), async (original) => ({
+  ...(await original()),
+  FactoryPage: (({ toolbar, children }: { toolbar?: ReactNode; children?: ReactNode }) => (
+    <div>
+      {toolbar}
+      {children}
+    </div>
+  )) as never,
+}));
+
+function setup(cards: ReadonlyArray<FactoryCardData>) {
+  state.board = { project, cards, lastSequence: 1, live: true };
+  state.moves = [];
+  state.said = [];
+}
+
+/** A real pointer drag: press on the card, move in steps so dnd-kit picks it up, release on the column. */
+async function drag(from: string, toColumn: string) {
+  const card = browserPage.getByTestId(`factory-card-${from}`);
+  const column = browserPage.getByTestId(`factory-column-${toColumn}`);
+  await userEvent.hover(card);
+  await commands.pointerDown();
+  try {
+    await userEvent.hover(card, { position: { x: 4, y: 4 } });
+    await userEvent.hover(column, { force: true });
+    await userEvent.hover(column, { position: { x: 40, y: 200 }, force: true });
+  } finally {
+    await commands.pointerUp();
+  }
+}
+
+const board = () => (
+  <FactoryBoard
+    environmentId={environmentId}
+    projectId={projectId}
+    projectKey="shop"
+    title="shop"
+    offline={false}
+    instanceLabel="host"
+  />
+);
+
+describe("FactoryBoard", () => {
+  it("sends a Backlog card dropped on Ready as a move to Ready", async () => {
+    await browserPage.viewport(2000, 900);
+    setup([card(1, "backlog")]);
+    await using screen = await render(board());
+    await expect.element(screen.getByText("Task 1")).toBeVisible();
+    await drag("SH-1", "ready");
+    await vi.waitFor(() =>
+      expect(state.moves).toEqual([
+        expect.objectContaining({ taskId: "task-1", expectedRevision: 3, to: "ready" }),
+      ]),
+    );
+  });
+
+  it("refuses a running card's drop with the reason and sends nothing", async () => {
+    await browserPage.viewport(2000, 900);
+    setup([card(2, "working")]);
+    await using screen = await render(board());
+    await expect.element(screen.getByText("Task 2")).toBeVisible();
+    await drag("SH-2", "done");
+    await vi.waitFor(() =>
+      expect(state.said).toEqual([
+        "SH-2 moves on its own while the factory works. To stop it, open the task and cancel the run.",
+      ]),
+    );
+    expect(state.moves).toEqual([]);
+    const working = screen.getByTestId("factory-column-working");
+    await expect.element(working.getByText("Task 2")).toBeVisible();
+  });
+});

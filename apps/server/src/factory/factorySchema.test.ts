@@ -1,0 +1,54 @@
+import * as NodeServices from "@effect/platform-node/NodeServices";
+import { assert, it } from "@effect/vitest";
+import * as NodeSqliteClient from "@t3tools/shared/nodeSqliteClient";
+import * as Effect from "effect/Effect";
+import * as FileSystem from "effect/FileSystem";
+import * as Path from "effect/Path";
+import * as SqlClient from "effect/sql/SqlClient";
+
+import { migrationManifest, runMigrations } from "../persistence/Migrations.ts";
+import { ensureFactorySchema } from "./factorySchema.ts";
+
+it.effect(
+  "adds its tables beside T3 Code's migrations once, and leaves T3 Code's history alone",
+  () =>
+    Effect.gen(function* () {
+      const fileSystem = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const home = yield* fileSystem.makeTempDirectoryScoped({ prefix: "t3-factory-schema-" });
+      yield* Effect.gen(function* () {
+        const sql = yield* SqlClient.SqlClient;
+        yield* runMigrations();
+        const before = yield* sql<{ readonly id: number }>`
+        SELECT max(migration_id) AS id FROM effect_sql_migrations
+      `;
+
+        assert.deepStrictEqual(yield* ensureFactorySchema(), ["001_Factory"]);
+        assert.deepStrictEqual(yield* ensureFactorySchema(), []);
+
+        const tables = yield* sql<{ readonly name: string }>`
+        SELECT name FROM sqlite_master WHERE type = 'table' AND name LIKE 'factory_%' ORDER BY name
+      `;
+        assert.deepStrictEqual(
+          tables.map((table) => table.name),
+          [
+            "factory_approvals",
+            "factory_command_receipts",
+            "factory_definition_versions",
+            "factory_projects",
+            "factory_schema_migrations",
+            "factory_stage_results",
+            "factory_task_events",
+            "factory_tasks",
+          ],
+        );
+        const after = yield* sql<{ readonly id: number }>`
+        SELECT max(migration_id) AS id FROM effect_sql_migrations
+      `;
+        assert.strictEqual(after[0]?.id, before[0]?.id);
+        assert.strictEqual(before[0]?.id, Math.max(...migrationManifest.map(([id]) => id)));
+      }).pipe(
+        Effect.provide(NodeSqliteClient.layer({ filename: path.join(home, "state.sqlite") })),
+      );
+    }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
+);

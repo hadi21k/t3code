@@ -30,6 +30,7 @@ import {
   AuthTerminalReadScope,
   type AuthEnvironmentScope,
   EnvironmentAuthorizationError,
+  FACTORY_WS_METHODS,
   RpcScopeAuthorization,
   WS_METHODS,
   WsRpcGroup,
@@ -258,6 +259,9 @@ export const RPC_REQUIRED_SCOPES = {
   [WS_METHODS.subscribeServerConfig]: AuthOrchestrationReadScope,
   [WS_METHODS.subscribeServerLifecycle]: AuthOrchestrationReadScope,
   [WS_METHODS.subscribeAuthAccess]: AuthAccessReadScope,
+  [FACTORY_WS_METHODS.boardSubscribe]: AuthOrchestrationReadScope,
+  [FACTORY_WS_METHODS.taskSubscribe]: AuthOrchestrationReadScope,
+  [FACTORY_WS_METHODS.definitionRead]: AuthFilesystemReadScope,
 } as const satisfies Readonly<Record<WsRpcMethod, AuthEnvironmentScope>>;
 
 export function requiredScopeForRpcMethod(method: string): AuthEnvironmentScope {

@@ -1,0 +1,270 @@
+import {
+  type FactoryBoardStreamItem,
+  type FactoryBoardSubscribeInput,
+  type FactoryCommandAck,
+  type FactoryDefinitionReadResult,
+  type FactoryProjectEnableInput,
+  type FactoryProjectUpdateInput,
+  FactoryRequestError,
+  type FactoryTaskArchiveInput,
+  type FactoryTaskCreateInput,
+  type FactoryTaskCreateResult,
+  type FactoryTaskMoveInput,
+  type FactoryTaskMoveResult,
+  type FactoryTaskStreamItem,
+  type FactoryTaskSubscribeInput,
+  type FactoryTaskUpdateInput,
+  type ProjectId,
+} from "@t3tools/contracts";
+import * as Context from "effect/Context";
+import * as Effect from "effect/Effect";
+import * as Layer from "effect/Layer";
+import * as Option from "effect/Option";
+import * as Stream from "effect/Stream";
+
+import * as ServerEnvironment from "../environment/ServerEnvironment.ts";
+import * as ProjectStore from "../orchestration-v2/ProjectStore.ts";
+import * as ServerSettings from "../serverSettings.ts";
+import * as VcsProcess from "../vcs/VcsProcess.ts";
+import * as FactoryBoard from "./FactoryBoard.ts";
+import type { FactoryInstanceState } from "./factoryCards.ts";
+import * as FactoryDefinitions from "./FactoryDefinitions.ts";
+import * as FactoryStore from "./FactoryStore.ts";
+import * as FactoryTasks from "./FactoryTasks.ts";
+
+/**
+ * What the WebSocket handlers call. It checks the Labs switch, finds the project, answers a
+ * retried command from its receipt, and maps errors; the rules live in the services behind it.
+ */
+export class FactoryRpc extends Context.Service<
+  FactoryRpc,
+  {
+    readonly subscribeBoard: (
+      input: FactoryBoardSubscribeInput,
+    ) => Stream.Stream<FactoryBoardStreamItem, FactoryRequestError>;
+    readonly subscribeTask: (
+      input: FactoryTaskSubscribeInput,
+    ) => Stream.Stream<FactoryTaskStreamItem, FactoryRequestError>;
+    readonly createTask: (
+      input: FactoryTaskCreateInput,
+      session: FactoryTasks.FactorySession,
+    ) => Effect.Effect<FactoryTaskCreateResult, FactoryRequestError>;
+    readonly updateTask: (
+      input: FactoryTaskUpdateInput,
+      session: FactoryTasks.FactorySession,
+    ) => Effect.Effect<
+      { readonly sequence: number; readonly replayed: boolean; readonly revision: number },
+      FactoryRequestError
+    >;
+    readonly moveTask: (
+      input: FactoryTaskMoveInput,
+      session: FactoryTasks.FactorySession,
+    ) => Effect.Effect<FactoryTaskMoveResult, FactoryRequestError>;
+    readonly readDefinition: (input: {
+      readonly projectId: ProjectId;
+    }) => Effect.Effect<FactoryDefinitionReadResult, FactoryRequestError>;
+    readonly enableProject: (
+      input: FactoryProjectEnableInput,
+      session: FactoryTasks.FactorySession,
+    ) => Effect.Effect<FactoryCommandAck, FactoryRequestError>;
+    readonly archiveTask: (
+      input: FactoryTaskArchiveInput,
+      session: FactoryTasks.FactorySession,
+    ) => Effect.Effect<FactoryCommandAck, FactoryRequestError>;
+    readonly updateProject: (
+      input: FactoryProjectUpdateInput,
+      session: FactoryTasks.FactorySession,
+    ) => Effect.Effect<FactoryCommandAck, FactoryRequestError>;
+  }
+>()("t3/factory/FactoryRpc") {}
+
+const jsonText = (value: unknown): string => JSON.stringify(value) ?? "null";
+
+const disabled = () =>
+  new FactoryRequestError({
+    reason: "factory-disabled",
+    message: "The Software Factory is off on this instance. Turn it on in Settings, Labs.",
+  });
+
+const make = Effect.gen(function* () {
+  const settings = yield* ServerSettings.ServerSettingsService;
+  const projects = yield* ProjectStore.ProjectStoreV2;
+  const environment = yield* ServerEnvironment.ServerEnvironment;
+  const store = yield* FactoryStore.FactoryStore;
+  const definitions = yield* FactoryDefinitions.FactoryDefinitions;
+  const tasks = yield* FactoryTasks.FactoryTasks;
+  const board = yield* FactoryBoard.FactoryBoard;
+
+  // A storage failure is not the client's to handle; it surfaces as a defect in the server log.
+  const orDieOnStore = <A, R>(
+    effect: Effect.Effect<A, FactoryStore.FactoryStoreError | FactoryRequestError, R>,
+  ) =>
+    effect.pipe(
+      Effect.catchTags({ FactoryStoreError: (error) => Effect.die(error) }),
+    ) as Effect.Effect<A, FactoryRequestError, R>;
+
+  /** The Labs switch: off, every factory method refuses and does nothing. */
+  const instance: Effect.Effect<FactoryInstanceState, FactoryRequestError> = Effect.gen(
+    function* () {
+      const current = yield* settings.getSettings.pipe(Effect.orDie);
+      if (!current.factoryEnabled) return yield* disabled();
+      const descriptor = yield* environment.getDescriptor;
+      return {
+        label: descriptor.label,
+        sealed: current.factorySealedInstance,
+        maxConcurrentRuns: current.factoryMaxConcurrentRuns,
+      };
+    },
+  );
+
+  const projectOf = Effect.fn("FactoryRpc.project")(function* (projectId: ProjectId) {
+    const row = yield* projects.get(projectId).pipe(Effect.orDie);
+    if (Option.isNone(row))
+      return yield* new FactoryRequestError({
+        reason: "not-found",
+        message: "This project does not exist on this instance.",
+      });
+    return {
+      projectId,
+      title: row.value.title,
+      workspaceRoot: row.value.workspaceRoot,
+    };
+  });
+
+  const open = Effect.fn("FactoryRpc.open")(function* () {
+    const state = yield* instance;
+    yield* orDieOnStore(store.ready);
+    return state;
+  });
+
+  /** Ends a factory stream when the Labs switch turns off. */
+  const untilDisabled = <A, E>(stream: Stream.Stream<A, E>) =>
+    stream.pipe(
+      Stream.interruptWhen(
+        settings.streamChanges.pipe(
+          Stream.filter((next) => !next.factoryEnabled),
+          Stream.take(1),
+          Stream.runDrain,
+        ),
+      ),
+    );
+
+  const viewStream = <A>(
+    projectId: ProjectId,
+    view: (
+      context: FactoryBoard.FactoryViewContext,
+    ) => Stream.Stream<A, FactoryStore.FactoryStoreError | FactoryRequestError>,
+  ) =>
+    untilDisabled(
+      Stream.unwrap(
+        Effect.gen(function* () {
+          const state = yield* open();
+          const project = yield* projectOf(projectId);
+          return view({ project, instance: state });
+        }),
+      ).pipe(
+        Stream.catchTags({ FactoryStoreError: (error) => Stream.die(error) }),
+      ) as Stream.Stream<A, FactoryRequestError>,
+    );
+
+  /** A retried command answers what it answered the first time and changes nothing. */
+  const once = <A>(
+    requestId: string,
+    payload: unknown,
+    run: Effect.Effect<A, FactoryStore.FactoryStoreError | FactoryRequestError>,
+  ): Effect.Effect<A, FactoryRequestError> => {
+    const replay = Effect.gen(function* () {
+      const receipt = yield* orDieOnStore(store.getReceipt(requestId));
+      if (Option.isNone(receipt)) return Option.none<A>();
+      if (jsonText(receipt.value.payload) !== jsonText(payload))
+        return yield* new FactoryRequestError({
+          reason: "request-reused",
+          message: "This request id was already used for a different change.",
+        });
+      return Option.some({ ...(receipt.value.response as object), replayed: true } as A);
+    });
+    return Effect.gen(function* () {
+      const first = yield* replay;
+      if (Option.isSome(first)) return first.value;
+      // Two sends of one request can race. The loser fails on the receipt insert, or sees the
+      // winner's revision as stale; either way it answers with the winner's receipt.
+      return yield* run.pipe(
+        Effect.catchTags({
+          FactoryStoreError: (error) =>
+            replay.pipe(
+              Effect.flatMap((answer) =>
+                Option.isSome(answer) ? Effect.succeed(answer.value) : Effect.die(error),
+              ),
+            ),
+          // Only the refusals a winning duplicate causes (stale; not found once it archived the
+          // task) are answered from its receipt; any other refusal stands.
+          FactoryRequestError: (error) =>
+            error.reason !== "stale" && error.reason !== "not-found"
+              ? Effect.fail(error)
+              : replay.pipe(
+                  Effect.flatMap((answer) =>
+                    Effect.fromOption(answer).pipe(Effect.mapError(() => error)),
+                  ),
+                ),
+        }),
+      );
+    });
+  };
+
+  return FactoryRpc.of({
+    subscribeBoard: (input) =>
+      viewStream(input.projectId, (context) => board.subscribeBoard(context, input.afterSequence)),
+    subscribeTask: (input) =>
+      viewStream(input.projectId, (context) =>
+        board.subscribeTask(context, input.number, input.afterSequence),
+      ),
+    createTask: Effect.fn("FactoryRpc.createTask")(function* (input, session) {
+      yield* open();
+      const project = yield* projectOf(input.projectId);
+      return yield* once(input.requestId, input, tasks.create(project, input, session));
+    }),
+    updateTask: Effect.fn("FactoryRpc.updateTask")(function* (input, session) {
+      yield* open();
+      return yield* once(input.requestId, input, tasks.update(input, session));
+    }),
+    moveTask: Effect.fn("FactoryRpc.moveTask")(function* (input, session) {
+      yield* open();
+      return yield* once(input.requestId, input, tasks.move(projectOf, input, session));
+    }),
+    readDefinition: Effect.fn("FactoryRpc.readDefinition")(function* (input) {
+      yield* open();
+      const project = yield* projectOf(input.projectId);
+      const row = yield* orDieOnStore(store.getProject(input.projectId));
+      return yield* orDieOnStore(
+        definitions.read({
+          projectId: input.projectId,
+          workspaceRoot: project.workspaceRoot,
+          folder: Option.match(row, { onNone: () => ".factory", onSome: (value) => value.folder }),
+        }),
+      );
+    }),
+    enableProject: Effect.fn("FactoryRpc.enableProject")(function* (input, session) {
+      yield* open();
+      const project = yield* projectOf(input.projectId);
+      return yield* once(input.requestId, input, tasks.enableProject(project, input, session));
+    }),
+    archiveTask: Effect.fn("FactoryRpc.archiveTask")(function* (input, session) {
+      yield* open();
+      return yield* once(input.requestId, input, tasks.archive(input, session));
+    }),
+    updateProject: Effect.fn("FactoryRpc.updateProject")(function* (input, session) {
+      yield* open();
+      const project = yield* projectOf(input.projectId);
+      return yield* once(input.requestId, input, tasks.updateProject(project, input, session));
+    }),
+  });
+});
+
+/** The factory module with its own services; the rest comes from the server. */
+export const layer = Layer.effect(FactoryRpc, make).pipe(
+  Layer.provide(FactoryTasks.layer),
+  Layer.provide(FactoryBoard.layer),
+  Layer.provideMerge(FactoryDefinitions.layer),
+  Layer.provideMerge(FactoryStore.layer),
+  Layer.provide(VcsProcess.layer),
+);

@@ -1,0 +1,162 @@
+import {
+  FACTORY_WS_METHODS,
+  type FactoryBoardStreamItem,
+  type FactoryCard,
+  type FactoryProjectState,
+  type FactoryTaskDetail,
+  type FactoryTaskStreamItem,
+  type FactoryTimelineEntry,
+} from "@t3tools/contracts";
+import * as Stream from "effect/Stream";
+import type { Atom } from "effect/reactivity";
+
+import type * as EnvironmentRegistry from "../connection/registry.ts";
+import {
+  createEnvironmentRpcCommand,
+  createEnvironmentRpcSubscriptionAtomFamily,
+} from "./runtime.ts";
+
+/** One project's board as the client holds it: replaced by a snapshot, patched by items. */
+export interface FactoryBoardState {
+  readonly project: FactoryProjectState;
+  /** Newest task first, as a new card lands at the top of its column. */
+  readonly cards: ReadonlyArray<FactoryCard>;
+  /** The highest sequence applied; an item at or below it is already shown. */
+  readonly lastSequence: number;
+  /** False from a snapshot until the server says the catch-up is complete. */
+  readonly live: boolean;
+}
+
+const byNewest = (a: FactoryCard, b: FactoryCard) => b.number - a.number;
+
+/** Applies one board stream item. Applying an item twice leaves the same board. */
+export function applyFactoryBoardItem(
+  state: FactoryBoardState | undefined,
+  item: FactoryBoardStreamItem,
+): FactoryBoardState | undefined {
+  switch (item.kind) {
+    case "snapshot":
+      return {
+        project: item.project,
+        cards: [...item.cards].sort(byNewest),
+        lastSequence: item.snapshotSequence,
+        live: false,
+      };
+    case "synchronized":
+      return state === undefined ? state : { ...state, live: true };
+    case "project.updated":
+      return state === undefined ? state : { ...state, project: item.project };
+    case "card.upserted": {
+      if (state === undefined || item.sequence <= state.lastSequence) return state;
+      const others = state.cards.filter((card) => card.taskId !== item.card.taskId);
+      return {
+        ...state,
+        cards: [...others, item.card].sort(byNewest),
+        lastSequence: item.sequence,
+      };
+    }
+    case "card.removed": {
+      if (state === undefined || item.sequence <= state.lastSequence) return state;
+      return {
+        ...state,
+        cards: state.cards.filter((card) => card.taskId !== item.taskId),
+        lastSequence: item.sequence,
+      };
+    }
+    default:
+      // A kind this client does not know is skipped.
+      return state;
+  }
+}
+
+export interface FactoryTaskState {
+  readonly task: FactoryTaskDetail;
+  /** Oldest first, as the server sends it. */
+  readonly timeline: ReadonlyArray<FactoryTimelineEntry>;
+  readonly lastSequence: number;
+  readonly live: boolean;
+}
+
+/** Applies one task stream item. Applying an item twice leaves the same page. */
+function applyFactoryTaskItem(
+  state: FactoryTaskState | undefined,
+  item: FactoryTaskStreamItem,
+): FactoryTaskState | undefined {
+  switch (item.kind) {
+    case "snapshot":
+      return {
+        task: item.task,
+        timeline: item.timeline,
+        lastSequence: item.snapshotSequence,
+        live: false,
+      };
+    case "synchronized":
+      return state === undefined ? state : { ...state, live: true };
+    case "timeline.appended":
+      if (state === undefined || item.sequence <= state.lastSequence) return state;
+      return {
+        ...state,
+        timeline: [...state.timeline, item.entry],
+        lastSequence: item.sequence,
+      };
+    case "task.updated":
+      if (state === undefined || item.sequence < state.lastSequence) return state;
+      return { ...state, task: item.task, lastSequence: item.sequence };
+    default:
+      return state;
+  }
+}
+
+const accumulate =
+  <S, I>(apply: (state: S | undefined, item: I) => S | undefined) =>
+  <E, R>(stream: Stream.Stream<I, E, R>) =>
+    stream.pipe(
+      Stream.mapAccum(
+        (): S | undefined => undefined,
+        (state, item) => {
+          const next = apply(state, item);
+          return [next, next === undefined || next === state ? [] : [next]] as const;
+        },
+      ),
+    );
+
+export function createFactoryAtoms<R, E>(
+  runtime: Atom.AtomRuntime<EnvironmentRegistry.EnvironmentRegistry | R, E>,
+) {
+  return {
+    board: createEnvironmentRpcSubscriptionAtomFamily(runtime, {
+      label: "environment-data:factory:board",
+      tag: FACTORY_WS_METHODS.boardSubscribe,
+      transform: accumulate(applyFactoryBoardItem),
+    }),
+    task: createEnvironmentRpcSubscriptionAtomFamily(runtime, {
+      label: "environment-data:factory:task",
+      tag: FACTORY_WS_METHODS.taskSubscribe,
+      transform: accumulate(applyFactoryTaskItem),
+    }),
+    createTask: createEnvironmentRpcCommand(runtime, {
+      label: "environment-data:factory:create-task",
+      tag: FACTORY_WS_METHODS.taskCreate,
+    }),
+    updateTask: createEnvironmentRpcCommand(runtime, {
+      label: "environment-data:factory:update-task",
+      tag: FACTORY_WS_METHODS.taskUpdate,
+    }),
+    moveTask: createEnvironmentRpcCommand(runtime, {
+      label: "environment-data:factory:move-task",
+      tag: FACTORY_WS_METHODS.taskMove,
+    }),
+    enableProject: createEnvironmentRpcCommand(runtime, {
+      label: "environment-data:factory:enable-project",
+      tag: FACTORY_WS_METHODS.projectEnable,
+    }),
+    archiveTask: createEnvironmentRpcCommand(runtime, {
+      label: "environment-data:factory:archive-task",
+      tag: FACTORY_WS_METHODS.taskArchive,
+    }),
+    updateProject: createEnvironmentRpcCommand(runtime, {
+      label: "environment-data:factory:update-project",
+      tag: FACTORY_WS_METHODS.projectUpdate,
+    }),
+  };
+}
