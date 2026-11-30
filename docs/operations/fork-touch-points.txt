@@ -88,3 +88,7 @@ apps/web/src/components/chat/ChildThreadApprovals.tsx
 
 # Software Factory setup screens: the agent-file reader and writer is a shared subpath export
 packages/shared/package.json
+
+# Software Factory coordinator eval: its script and its row in the evals table
+evals/package.json
+evals/README.md

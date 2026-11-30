@@ -1,6 +1,57 @@
 import { assert, describe, it } from "@effect/vitest";
 
-import { scriptedResult, stageTitleOf, t3McpTarget } from "./factory-replay-agent.ts";
+import { coordinatorBrief } from "../src/factory/run/coordinator.ts";
+import { freezeDefinition } from "../src/factory/run/frozen.ts";
+import {
+  isCoordinatorBrief,
+  scriptedMove,
+  scriptedResult,
+  stageTitleOf,
+  t3McpTarget,
+} from "./factory-replay-agent.ts";
+
+const encoder = new TextEncoder();
+const coordinatorDefinition = freezeDefinition(
+  Object.entries({
+    "factory.yaml": "format: 1\nworkflow: default\ncoordinator:\n  agent: worker\n",
+    "workflows/default.yaml":
+      "start: specification\nstages:\n  specification:\n    kind: agent\n    title: Specification\n    agent: worker\n    optional: true\n    next: [build]\n  build:\n    kind: agent\n    title: Build\n    agent: worker\n    next: [pr]\n  pr:\n    kind: pr\n    title: Pull request\n    next: [build]\n",
+    "agents/worker.md": "---\ndescription: Works.\n---\n\nWork.\n",
+  }).map(([path, text]) => ({ path, bytes: encoder.encode(text) })),
+);
+
+/** The server's own coordinator brief at the start of a run, with `description` as the task. */
+const coordinatorTurn = (description: string, results = false) =>
+  coordinatorBrief({
+    definition: coordinatorDefinition,
+    setup: { key: "SF-1", title: "Export", description, criteria: [] },
+    event: { kind: "started" },
+    results: results
+      ? [
+          {
+            stage: "build",
+            kind: "agent",
+            iteration: 1,
+            outcome: "pass",
+            summary: "Done.",
+            findings: [],
+            criteria: [],
+            question: null,
+            threadId: null,
+            requestedRuntimeMode: null,
+            runtimeMode: null,
+            output: null,
+          },
+        ]
+      : [],
+    answers: [],
+    refused: [],
+    allowed: [
+      { stage: "specification", skipped: [] },
+      { stage: "build", skipped: ["specification"] },
+    ],
+    fallback: "specification",
+  });
 
 const brief = (stage: string, extra = "") =>
   `## Task SF-1: Export\n\nAcceptance criteria:\n- AC1: downloads\n- AC2: names the file\n${extra}\n## Your result\n\nYou are the ${stage} stage of this task.`;
@@ -34,6 +85,34 @@ describe("factory replay agent", () => {
       [...verdicts],
     );
     assert.equal(result.question !== null, outcome === "blocked");
+  });
+
+  it.each([
+    ["takes the default next stage", "Add a button.", false, ["run", "specification"]],
+    ["skips on request", "Fix a typo. [replay:skip]", false, ["run", "build"]],
+    ["asks on request", "[replay:question:Which currency?]", false, ["ask", null]],
+    [
+      "asks only on the first decision",
+      "[replay:question:Which currency?]",
+      true,
+      ["run", "specification"],
+    ],
+    [
+      "names a stage that does not exist on request",
+      "[replay:wrong-move]",
+      false,
+      ["run", "replay-unknown-stage"],
+    ],
+  ] as const)("coordinator turn: %s", (_label, description, later, [kind, stage]) => {
+    const text = coordinatorTurn(description, later);
+    assert.isTrue(isCoordinatorBrief(text));
+    const move = scriptedMove(text);
+    assert.equal(move.kind, kind);
+    assert.equal(move.stage, stage);
+  });
+
+  it("tells a stage brief from a coordinator brief", () => {
+    assert.isFalse(isCoordinatorBrief(brief("Build")));
   });
 
   it("reads the stage title and T3's MCP endpoint", () => {
