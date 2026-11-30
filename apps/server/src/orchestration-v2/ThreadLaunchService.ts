@@ -16,6 +16,7 @@ import {
   type OrchestrationV2ThreadProjection,
   type ProviderDriverKind,
   type ProviderInteractionMode,
+  type AgentProfile,
   type ThreadToolOverrides,
   ProjectId,
   type RunId,
@@ -115,6 +116,8 @@ export interface ThreadLaunchInput {
   readonly runtimeMode: RuntimeMode;
   readonly interactionMode: ProviderInteractionMode;
   readonly toolOverrides?: ThreadToolOverrides;
+  /** Refused by `thread.create` for a provider without `supportsAgentProfiles`. */
+  readonly agentProfile?: AgentProfile;
   readonly workspaceStrategy: ThreadLaunchWorkspaceStrategy;
   readonly initialMessage?: ThreadLaunchInitialMessage;
   readonly importedNativeThread?: {
@@ -1596,6 +1599,7 @@ const make = Effect.gen(function* () {
                 ...(input.toolOverrides === undefined
                   ? {}
                   : { toolOverrides: input.toolOverrides }),
+                ...(input.agentProfile === undefined ? {} : { agentProfile: input.agentProfile }),
                 ...(input.importedNativeThread === undefined
                   ? {}
                   : { importedNativeThread: input.importedNativeThread }),

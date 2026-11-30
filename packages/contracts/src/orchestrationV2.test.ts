@@ -339,6 +339,7 @@ describe("orchestration V2 contracts", () => {
 
     const decoded = decodeOrchestrationV2ProviderCapabilities(legacyCapabilities);
     expect(decoded.runtimePolicy).toEqual({ enforcement: "client-boundary" });
+    expect(decoded.tools.supportsAgentProfiles).toBeUndefined();
 
     const explicit = decodeOrchestrationV2ProviderCapabilities({
       ...legacyCapabilities,

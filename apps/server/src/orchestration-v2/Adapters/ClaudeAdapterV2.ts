@@ -5,6 +5,7 @@ import {
   toolOutputImages,
 } from "@t3tools/shared/toolOutput";
 import { makeProviderTextDeltaCoalescer } from "./ProviderTextDeltaCoalescer.ts";
+import { applyClaudeAgentProfile } from "./ClaudeAgentProfile.ts";
 import { claudeTaskOutputRoot, tailClaudeTaskOutput } from "./ClaudeTaskOutputTail.ts";
 import {
   dynamicToolTitle,
@@ -106,6 +107,7 @@ import {
   parseGoalCommand,
   type MessageId,
   mcpServerVariableRecord,
+  type AgentProfile,
   type ModelSelection,
   type OrchestrationV2ConversationMessage,
   type OrchestrationV2ExecutionNode,
@@ -714,6 +716,7 @@ export const ClaudeProviderCapabilitiesV2 = {
     supportsMcpTools: true,
     supportsDynamicToolCallbacks: true,
     supportsBackgroundWait: true,
+    supportsAgentProfiles: true,
   },
   approvals: {
     supportsCommandApproval: true,
@@ -2633,6 +2636,8 @@ export function makeClaudeQueryOptions(input: {
   readonly appendSystemPromptFileText?: string;
   // Flag settings, because a user's settings.json env beats the process env in Claude Code.
   readonly toolSearchOverride?: "true";
+  /** The thread's own instructions and tools, applied last (ClaudeAgentProfile.ts). */
+  readonly agentProfile?: AgentProfile | undefined;
 }): ClaudeAgentSdkQueryOptions {
   const compiledSelection = compileClaudeModelSelection(input.modelSelection, input.modelCatalog);
   const {
@@ -2814,8 +2819,15 @@ export function makeClaudeQueryOptions(input: {
     ...(input.attachmentsDir === undefined ? [] : [input.attachmentsDir]),
     ...claudeLaunchArgDirectories(input.settings?.launchArgs),
   ];
+  const profiled = applyClaudeAgentProfile(
+    options,
+    input.agentProfile,
+    (model) =>
+      compileClaudeModelSelection({ ...input.modelSelection, model }, input.modelCatalog)
+        .apiModelId,
+  );
   const withDirectories =
-    additionalDirectories.length === 0 ? options : { ...options, additionalDirectories };
+    additionalDirectories.length === 0 ? profiled : { ...profiled, additionalDirectories };
   return input.cwd === null ? withDirectories : { ...withDirectories, cwd: input.cwd };
 }
 
@@ -14484,6 +14496,7 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
             mcpOverrides.sdkSettings,
           );
           const queryOptions = makeClaudeQueryOptions({
+            agentProfile: turnInput.appThread.agentProfile,
             agentFeedback: turnInput.agentFeedback ?? "off",
             modelSelection: turnInput.modelSelection,
             modelCatalog: catalog,

@@ -217,6 +217,12 @@ const make = Effect.gen(function* () {
           runtimeMode: input.launch?.runtimeMode ?? defaults.defaultRuntimeMode,
           interactionMode: input.launch?.interactionMode ?? "default",
           workspaceStrategy: input.launch?.workspace ?? { type: "root" },
+          ...(input.launch?.toolOverrides === undefined
+            ? {}
+            : { toolOverrides: input.launch.toolOverrides }),
+          ...(input.launch?.agentProfile === undefined
+            ? {}
+            : { agentProfile: input.launch.agentProfile }),
           initialMessage: { messageId, text: input.prompt, attachments: [], ...outputSchema },
           createdBy: "system",
           creationSource: "server",

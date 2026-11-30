@@ -127,6 +127,38 @@ export const ThreadToolOverrides = Schema.Struct({
 });
 export type ThreadToolOverrides = typeof ThreadToolOverrides.Type;
 
+/** A helper subagent a thread's agent may launch, by name. */
+export const AgentProfileHelper = Schema.Struct({
+  description: TrimmedNonEmptyString,
+  prompt: Schema.String,
+  tools: Schema.optional(Schema.Array(TrimmedNonEmptyString)),
+  /** A model slug on the thread's own provider instance; absent inherits the thread's. */
+  model: Schema.optional(TrimmedNonEmptyString),
+  effort: Schema.optional(TrimmedNonEmptyString),
+  skills: Schema.optional(Schema.Array(TrimmedNonEmptyString)),
+  /** Servers the thread already has; a helper never brings its own. */
+  mcpServers: Schema.optional(Schema.Array(McpServerName)),
+});
+export type AgentProfileHelper = typeof AgentProfileHelper.Type;
+
+/**
+ * One agent thread's own instructions and tools, fixed at launch. Only the server sets it, and
+ * only for a provider whose capabilities report `supportsAgentProfiles`.
+ */
+export const AgentProfile = Schema.Struct({
+  instructions: Schema.String.check(Schema.isMaxLength(100_000)),
+  /** Built-in tools the thread is offered. Absent: the provider's default set. */
+  tools: Schema.optional(Schema.Array(TrimmedNonEmptyString)),
+  /** Tools removed from the thread, whatever its permission mode. */
+  deniedTools: Schema.optional(Schema.Array(TrimmedNonEmptyString)),
+  /** Absolute plugin folders loaded into this thread only. */
+  pluginDirs: Schema.optional(Schema.Array(TrimmedNonEmptyString)),
+  /** Helpers the agent may launch. Absent or empty: it launches none. */
+  helpers: Schema.optional(Schema.Record(TrimmedNonEmptyString, AgentProfileHelper)),
+  maxHelpers: Schema.optional(Schema.Int.check(Schema.isBetween({ minimum: 1, maximum: 8 }))),
+});
+export type AgentProfile = typeof AgentProfile.Type;
+
 /** An MCP server as a provider session receives it: secrets materialized, enabled only. */
 export interface ResolvedMcpServer {
   readonly name: McpServerName;
