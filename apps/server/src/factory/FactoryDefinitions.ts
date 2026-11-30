@@ -333,11 +333,18 @@ const make = Effect.gen(function* () {
     ];
     const touched: Array<string> = [];
     // True when every touched file got its old bytes back.
+    // A path that cannot even be looked up (its parent is a file) holds nothing to remove.
+    const removeIfThere = (target: string) =>
+      fileSystem.exists(target).pipe(
+        Effect.orElseSucceed(() => false),
+        Effect.flatMap((exists) => (exists ? fileSystem.remove(target) : Effect.void)),
+      );
     const restore = Effect.forEach(touched, (relative) => {
       const target = path.join(root, relative);
       const bytes = original.get(relative);
+      // A new file that was never created is already restored.
       return (
-        bytes === undefined ? fileSystem.remove(target) : fileSystem.writeFile(target, bytes)
+        bytes === undefined ? removeIfThere(target) : fileSystem.writeFile(target, bytes)
       ).pipe(
         Effect.as(true),
         Effect.orElseSucceed(() => false),
@@ -345,7 +352,8 @@ const make = Effect.gen(function* () {
     }).pipe(Effect.map((results) => results.every(Boolean)));
     const failed = (change: { readonly path: string }, cause: { readonly message: string }) =>
       restore.pipe(
-        Effect.tap(() => load(location)),
+        // The reload only refreshes the stored state; the client must still get this refusal.
+        Effect.tap(() => load(location).pipe(Effect.ignore)),
         Effect.flatMap((restored) =>
           Effect.fail(
             new FactoryRequestError({
@@ -357,43 +365,42 @@ const make = Effect.gen(function* () {
           ),
         ),
       );
-    // Uninterruptible: a client that disconnects mid-save never leaves the folder half written.
-    yield* Effect.uninterruptible(
-      Effect.forEach(
-        ordered,
-        (change) => {
-          const target = path.join(root, change.path);
-          const write =
-            change.content === null
-              ? // Already gone is what a deletion wants.
-                fileSystem
-                  .exists(target)
-                  .pipe(
-                    Effect.flatMap((exists) => (exists ? fileSystem.remove(target) : Effect.void)),
-                  )
-              : fileSystem
-                  .makeDirectory(path.dirname(target), { recursive: true })
-                  .pipe(Effect.andThen(fileSystem.writeFileString(target, change.content)));
-          return Effect.sync(() => touched.push(change.path)).pipe(
-            Effect.andThen(write),
-            Effect.catch((cause) => failed(change, cause)),
-          );
-        },
-        { discard: true },
-      ),
+    // Uninterruptible from the first write to the kept answer: a client that disconnects mid-save
+    // never leaves the folder half written, unrecorded, or without the answer its retry needs.
+    return yield* Effect.uninterruptible(
+      Effect.gen(function* () {
+        yield* Effect.forEach(
+          ordered,
+          (change) => {
+            const target = path.join(root, change.path);
+            const write =
+              change.content === null
+                ? // Already gone is what a deletion wants.
+                  removeIfThere(target)
+                : fileSystem
+                    .makeDirectory(path.dirname(target), { recursive: true })
+                    .pipe(Effect.andThen(fileSystem.writeFileString(target, change.content)));
+            return Effect.sync(() => touched.push(change.path)).pipe(
+              Effect.andThen(write),
+              Effect.catch((cause) => failed(change, cause)),
+            );
+          },
+          { discard: true },
+        );
+        const loaded = yield* load(location);
+        const { version } = yield* currentOf(location.projectId);
+        const result = {
+          written: true,
+          problems: loaded.check.problems,
+          current: Option.match(version, { onNone: () => null, onSome: summaryOf }),
+          diskHash: factoryFolderHash(loaded.files),
+          uncommitted: loaded.uncommitted,
+        };
+        // Still under the save lock, so a duplicate of this request finds the answer kept.
+        if (afterWrite !== undefined) yield* afterWrite(result);
+        return result;
+      }),
     );
-    const loaded = yield* load(location);
-    const { version } = yield* currentOf(location.projectId);
-    const result = {
-      written: true,
-      problems: loaded.check.problems,
-      current: Option.match(version, { onNone: () => null, onSome: summaryOf }),
-      diskHash: factoryFolderHash(loaded.files),
-      uncommitted: loaded.uncommitted,
-    };
-    // Still under the save lock, so a duplicate of this request finds the answer kept.
-    if (afterWrite !== undefined) yield* afterWrite(result);
-    return result;
   });
 
   const decoder = new TextDecoder();

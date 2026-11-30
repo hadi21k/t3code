@@ -5927,6 +5927,7 @@
   "ee21093e663e6315": "Setup",
   "03ba083307022f0c": "Turn it on from the board to set it up.",
   "3a834554ccca5223": "The factory setup could not be read.",
+  "bbe8a29f9960c15c": "The setup could not be read again. What is shown may be out of date.",
   "ab4cc4acc3ac805f": "Files changed on disk",
   "cc0bc1c6a434ca01": [
     "Someone changed ",

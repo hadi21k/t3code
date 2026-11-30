@@ -476,7 +476,8 @@ const agentShape: Shape = {
   },
 };
 
-const FRONT_MATTER = /^---\r?\n([\s\S]*?)\r?\n---(?:\r?\n([\s\S]*))?$/;
+// The same pattern as the setup screen's agent-file reader, so both agree on an empty block.
+const FRONT_MATTER = /^---\r?\n(?:([\s\S]*?)\r?\n)?---(?:\r?\n([\s\S]*))?$/;
 
 const decoder = new TextDecoder();
 

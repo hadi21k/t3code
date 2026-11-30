@@ -206,14 +206,30 @@ it.live("an invalid save, a stale base and a path out of the folder write nothin
       );
       yield* fileSystem.remove(path.join(root, ".factory", "README.md"));
 
-      // The second write fails (its parent is a file), so the first one is put back.
-      const failedWrite = yield* reasonOf(
-        definitions.save(location, {
+      // The second write fails (its parent is a file), so the first one is put back, and the
+      // never-created second file counts as restored.
+      const failedWrite = yield* definitions
+        .save(location, {
           baseDiskHash: (yield* definitions.read(location)).diskHash,
           changes: [
             { path: "agents/builder.md", content: "---\ndescription: Changed.\n---\n\nNew.\n" },
             { path: "agents/builder.md/oops.md", content: "x" },
           ],
+        })
+        .pipe(
+          Effect.as("written"),
+          Effect.catchTags({
+            FactoryRequestError: (error) =>
+              Effect.succeed(
+                `${error.reason}: ${error.message.includes("so nothing was saved") ? "restored" : error.message}`,
+              ),
+          }),
+        );
+      // Deleting a file that is already gone is what the deletion wanted.
+      const alreadyGone = yield* reasonOf(
+        definitions.save(location, {
+          baseDiskHash: (yield* definitions.read(location)).diskHash,
+          changes: [{ path: "agents/never-there.md", content: null }],
         }),
       );
       const builderAfter = yield* fileSystem.readFileString(
@@ -230,6 +246,7 @@ it.live("an invalid save, a stale base and a path out of the folder write nothin
           throughLink,
           readmeChanged,
           failedWrite,
+          alreadyGone,
           builderRestored: builderAfter === VALID["agents/builder.md"],
           status,
         },
@@ -245,7 +262,8 @@ it.live("an invalid save, a stale base and a path out of the folder write nothin
           outside: "invalid-input",
           throughLink: "invalid-input",
           readmeChanged: "save-conflict",
-          failedWrite: "setup-problem",
+          failedWrite: "setup-problem: restored",
+          alreadyGone: "written",
           builderRestored: true,
           status: "",
         },
