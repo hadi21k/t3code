@@ -41,8 +41,6 @@ const markersOf = (
  * and reports each edit; the parent keys it by file so another file starts fresh.
  */
 type FactoryFileEditorProps = {
-  /** Keeps the shared highlight cache apart from other projects' files of the same path. */
-  readonly scope: string;
   readonly path: string;
   readonly text: string;
   readonly readOnly: boolean;
@@ -62,7 +60,6 @@ export default function FactoryFileEditor(props: FactoryFileEditorProps) {
 }
 
 function Surface({
-  scope,
   path,
   text,
   readOnly,
@@ -75,7 +72,8 @@ function Surface({
   const [shown] = useState<FileContents>(() => ({
     name: path,
     contents: text,
-    cacheKey: `factory-setup:${projectFileCacheKey(scope, path, text)}`,
+    // The content hash keeps two versions of a file apart in the app-wide highlight cache.
+    cacheKey: `factory-setup:${projectFileCacheKey("", path, text)}`,
   }));
   const { ready: editable, onPostRender } = useEditableAfterHighlight(shown);
   const editorRef = useRef<SetupFileEditor | null>(null);

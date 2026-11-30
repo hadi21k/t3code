@@ -500,11 +500,10 @@ function FactoryFilesPanel({
         >
           <FactoryFileEditor
             key={`${path}:${discards}`}
-            scope={data.folder}
             path={path}
             text={text}
             readOnly={readOnly || refreshing}
-            dirty={dirty}
+            dirty={!refreshing && edits.has(path) && edits.get(path) !== file?.content}
             problems={[...problems, ...data.problems.filter((problem) => problem.file === path)]}
             onChange={(next) => setEdits(new Map(edits).set(path, next))}
             onSave={() => {
