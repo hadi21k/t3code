@@ -86,6 +86,36 @@ export class WorkflowDefinitions extends Context.Service<
   }
 >()("t3/workflows/WorkflowRuntime/WorkflowDefinitions") {}
 
+/**
+ * Whether the folder's files load beside the built-ins. Switched in place, so the engine restarts
+ * only when the set of definitions it runs changes, as for any change to the folder.
+ */
+export class WorkflowFiles extends Context.Service<
+  WorkflowFiles,
+  { readonly load: (on: boolean) => Effect.Effect<void> }
+>()("t3/workflows/WorkflowRuntime/WorkflowFiles") {}
+
+/** Definitions that refuse every change and list no file, as Workflows is off. */
+const offDefinitionsOf = (directory: string, single: boolean) => {
+  const off = { message: Workflows.OFF };
+  return WorkflowDefinitions.of({
+    read: Effect.succeed({
+      directory,
+      single,
+      files: [],
+      problems: [off],
+      revision: 0,
+      problem: null,
+    }),
+    save: Effect.fn("WorkflowDefinitions.save")(function* () {
+      return yield* Effect.succeed({ changed: false, problems: [off] });
+    }),
+    remove: Effect.fn("WorkflowDefinitions.remove")(function* () {
+      return yield* Effect.succeed({ changed: false, problems: [off] });
+    }),
+  });
+};
+
 const isDefinition = (value: unknown): value is WorkflowDefinition =>
   typeof value === "object" &&
   value !== null &&
@@ -305,8 +335,9 @@ export const make = Effect.fn("WorkflowRuntime.make")(function* <E, R>(
   where: string,
   kept: Effect.Effect<boolean>,
   builtIns: ReadonlyArray<WorkflowDefinition> = [],
-  files = true,
+  loadFiles = true,
 ) {
+  let files = loadFiles;
   const fileSystem = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
   const target = path.resolve(where);
@@ -753,42 +784,64 @@ export const make = Effect.fn("WorkflowRuntime.make")(function* <E, R>(
     return yield* taken(name);
   });
 
+  const filesRead = Effect.gen(function* () {
+    const listed = yield* Effect.forEach(yield* Effect.orElseSucceed(names, () => []), (name) =>
+      fileSystem.readFileString(path.join(directory, name)).pipe(
+        Effect.orElseSucceed(() => ""),
+        Effect.map((source) => {
+          const problem = broken.get(name);
+          return {
+            name,
+            source,
+            workflows: (good.get(name) ?? []).map(engineTag),
+            problems: [...(problem === undefined ? [] : [problem]), ...(held.get(name) ?? [])],
+          };
+        }),
+      ),
+    );
+    const at = yield* SubscriptionRef.get(state);
+    // A file held back after it was deleted has no entry of its own to say so.
+    const gone = [...held]
+      .filter(([name]) => !listed.some((file) => file.name === name))
+      .flatMap(([, problems]) => problems);
+    return {
+      directory,
+      single,
+      files: listed,
+      problems: [...misnamed, ...between, ...gone],
+      ...at,
+    };
+  });
+  // With only the built-ins running, the folder is neither shown nor written.
+  const offDefinitions = offDefinitionsOf(directory, single);
   return Context.make(Workflows.Workflows, service).pipe(
+    Context.add(
+      WorkflowFiles,
+      WorkflowFiles.of({
+        load: Effect.fn("WorkflowFiles.load")(function* (on) {
+          yield* lock.withPermits(1)(
+            Effect.suspend(() => {
+              if (files === on) return Effect.void;
+              files = on;
+              return Effect.asVoid(reload());
+            }),
+          );
+        }),
+      }),
+    ),
     Context.add(
       WorkflowDefinitions,
       WorkflowDefinitions.of({
-        read: Effect.gen(function* () {
-          const files = yield* Effect.forEach(
-            yield* Effect.orElseSucceed(names, () => []),
-            (name) =>
-              fileSystem.readFileString(path.join(directory, name)).pipe(
-                Effect.orElseSucceed(() => ""),
-                Effect.map((source) => {
-                  const problem = broken.get(name);
-                  return {
-                    name,
-                    source,
-                    workflows: (good.get(name) ?? []).map(engineTag),
-                    problems: [
-                      ...(problem === undefined ? [] : [problem]),
-                      ...(held.get(name) ?? []),
-                    ],
-                  };
-                }),
-              ),
-          );
-          const at = yield* SubscriptionRef.get(state);
-          // A file held back after it was deleted has no entry of its own to say so.
-          const gone = [...held]
-            .filter(([name]) => !files.some((file) => file.name === name))
-            .flatMap(([, problems]) => problems);
-          return { directory, single, files, problems: [...misnamed, ...between, ...gone], ...at };
-        }),
+        read: Effect.suspend(() => (files ? filesRead : offDefinitions.read)),
         save: Effect.fn("WorkflowDefinitions.save")(function* (name, source) {
-          return yield* lock.withPermits(1)(save(name, source));
+          return yield* lock.withPermits(1)(
+            Effect.suspend(() => (files ? save(name, source) : offDefinitions.save(name, source))),
+          );
         }),
         remove: Effect.fn("WorkflowDefinitions.remove")(function* (name) {
-          return yield* lock.withPermits(1)(remove(name));
+          return yield* lock.withPermits(1)(
+            Effect.suspend(() => (files ? remove(name) : offDefinitions.remove(name))),
+          );
         }),
       }),
     ),
@@ -813,23 +866,7 @@ export const gate = Effect.fn("WorkflowRuntime.gate")(function* <E, R>(
   const services = yield* Effect.context<R>();
   const target = path.resolve(where);
   const single = DEFINITION_FILE.test(path.basename(target));
-  const off = { message: Workflows.OFF };
-  const offDefinitions = WorkflowDefinitions.of({
-    read: Effect.succeed({
-      directory: single ? path.dirname(target) : target,
-      single,
-      files: [],
-      problems: [off],
-      revision: 0,
-      problem: null,
-    }),
-    save: Effect.fn("WorkflowDefinitions.save")(function* () {
-      return yield* Effect.succeed({ changed: false, problems: [off] });
-    }),
-    remove: Effect.fn("WorkflowDefinitions.remove")(function* () {
-      return yield* Effect.succeed({ changed: false, problems: [off] });
-    }),
-  });
+  const offDefinitions = offDefinitionsOf(single ? path.dirname(target) : target, single);
   const offContext = Context.make(Workflows.Workflows, Workflows.off).pipe(
     Context.add(WorkflowDefinitions, offDefinitions),
   );
@@ -943,8 +980,18 @@ export const gate = Effect.fn("WorkflowRuntime.gate")(function* <E, R>(
     sweep: Effect.flatMap(current, (service) => service.sweep),
   });
 
+  /** Switches the running runtime's file set in place; off, there is none to switch. */
+  const loadFiles = (on: boolean) =>
+    Effect.flatMap(live, (context) =>
+      Option.match(Context.getOption(context, WorkflowFiles), {
+        onNone: () => Effect.void,
+        onSome: (files) => files.load(on),
+      }),
+    );
+
   return {
     turn,
+    loadFiles,
     context: Context.make(Workflows.Workflows, service).pipe(
       Context.add(
         WorkflowDefinitions,
@@ -1001,17 +1048,19 @@ export const layer = Layer.effectContext(
             Effect.orElseSucceed(() => true),
           ),
           builtIns,
-          // Read each time the engine starts; `apply` restarts it when the mode changes.
+          // Read each time workflows turn on; `apply` switches it in place while they are on.
           mode === "all",
         ),
       ),
       where,
     );
+    // Between "all" and "built-ins" the engine keeps running, so factory runs are not cut off.
     const apply = Effect.fn("WorkflowRuntime.apply")(function* (next: typeof mode) {
       if (next === mode) return;
-      if (mode !== "off") yield* gated.turn(false);
+      const was = mode;
       mode = next;
-      if (next !== "off") yield* gated.turn(true);
+      if (next === "off" || was === "off") return yield* gated.turn(next !== "off");
+      yield* gated.loadFiles(next === "all");
     });
     yield* apply(
       yield* settings.getSettings.pipe(

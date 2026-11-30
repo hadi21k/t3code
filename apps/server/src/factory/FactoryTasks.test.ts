@@ -394,6 +394,11 @@ it.live("archives a task whose run ended, and restores each task where it was ar
       `;
       const restore = Effect.fn("restore")(function* (taskId: typeof merged.taskId) {
         yield* tasks.archive({ requestId: requestId(), taskId }, session);
+        // A run's late events (its end, a permission answered) still land after the archive.
+        yield* sql`
+          INSERT INTO factory_task_events (project_id, task_id, dedupe_key, kind, actor, data_json, at)
+          VALUES (${project.projectId}, ${taskId}, ${`late:${taskId}`}, 'run.ended', 'engine', '{}', '2026-01-01T02:00:00Z')
+        `;
         const archived = Option.getOrThrow(yield* store.getTask(taskId));
         const moved = yield* tasks.move(
           () => Effect.succeed(project),
@@ -406,6 +411,28 @@ it.live("archives a task whose run ended, and restores each task where it was ar
         [yield* restore(merged.taskId), yield* restore(cancelled.taskId)],
         ["done:started", "backlog:backlog"],
       );
+      // An archive written before it noted where from: a task that has run stays archived.
+      const older = yield* create(tasks, project, "Older");
+      yield* tasks.archive({ requestId: requestId(), taskId: older.taskId }, session);
+      yield* sql`UPDATE factory_tasks SET run_id = 'run-3' WHERE task_id = ${older.taskId}`;
+      yield* sql`UPDATE factory_task_events SET data_json = '{}' WHERE task_id = ${older.taskId} AND kind = 'task.archived'`;
+      const stored = Option.getOrThrow(yield* store.getTask(older.taskId));
+      const refused = yield* tasks
+        .move(
+          () => Effect.succeed(project),
+          {
+            requestId: requestId(),
+            taskId: older.taskId,
+            expectedRevision: stored.revision,
+            to: "backlog",
+          },
+          session,
+        )
+        .pipe(
+          Effect.as("restored"),
+          Effect.catchTags({ FactoryRequestError: (error) => Effect.succeed(error.reason) }),
+        );
+      assert.equal(refused, "move-refused");
     }).pipe(Effect.provide(services));
   }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
 );

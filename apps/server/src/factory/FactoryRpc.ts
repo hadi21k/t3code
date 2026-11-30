@@ -272,11 +272,24 @@ const make = Effect.gen(function* () {
       input.requestId,
       input,
       Effect.gen(function* () {
-        yield* command;
+        // The receipt follows the command, which may wait on the engine or be cut short; a retry
+        // meanwhile finds the task already moved, and the change it made answers for it.
+        const replayed = yield* command.pipe(
+          Effect.matchEffect({
+            onSuccess: () => Effect.succeed(false),
+            onFailure: (error) =>
+              store.lastTaskEvent(input.taskId, { dedupeKey: `cmd:${input.requestId}` }).pipe(
+                Effect.orDie,
+                Effect.flatMap((made) =>
+                  Option.isSome(made) ? Effect.succeed(true) : Effect.fail(error),
+                ),
+              ),
+          }),
+        );
         const task = yield* orDieOnStore(store.getTask(input.taskId));
         const ack = {
           sequence: yield* orDieOnStore(store.highWater({ taskId: input.taskId })),
-          replayed: false,
+          replayed,
         };
         if (Option.isSome(task)) {
           yield* store.recordReceipt({

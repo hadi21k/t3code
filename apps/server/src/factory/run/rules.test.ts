@@ -1,11 +1,13 @@
 import { assert, describe, it } from "@effect/vitest";
 import type { RuntimeMode } from "@t3tools/contracts";
+import * as Effect from "effect/Effect";
+import * as Path from "effect/Path";
 
 import { serversOf, skillsOf, stageLaunchOf } from "./agentProfile.ts";
 import { holdsSlot } from "./FactoryRuns.ts";
 import { lowerMode, resolveStage } from "./factoryTask.ts";
 import { checkFactoryDefinition } from "../FactoryDefinition.ts";
-import { diffRangeOf } from "./FactoryChanges.ts";
+import { diffRangeOf, worktreePathOf } from "./FactoryChanges.ts";
 import { layerFactoryOverrides } from "../FactoryOverrides.ts";
 import { applyRunOverrides, freezeDefinition, runOverridesOf } from "./frozen.ts";
 import { gateResultsOf, pipelineOf, runOverlayOf, type RunOverlayInput } from "./runView.ts";
@@ -354,6 +356,24 @@ describe("factory run rules", () => {
     assert.isNull(diffRangeOf("--output=/tmp/x", "factory/sh-1-a1"));
     assert.isNull(diffRangeOf("main..other", "factory/sh-1-a1"));
   });
+
+  it.effect(
+    "names a task's worktree folder with a short hash of the project id, safe on any filesystem",
+    () =>
+      Effect.gen(function* () {
+        const path = yield* Path.Path;
+        const folderOf = (projectId: string) =>
+          path.basename(
+            path.dirname(
+              worktreePathOf(path, "/w", { root: "/src/shop", projectId, branch: "a/b" }),
+            ),
+          );
+        const first = folderOf("mcp:0b5e6f1c-aaaa");
+        const second = folderOf("mcp:0b5e6f1c-bbbb");
+        assert.match(first, /^shop-[0-9a-f]{8}$/);
+        assert.notEqual(first, second);
+      }).pipe(Effect.provide(Path.layer)),
+  );
 
   it("puts no log text on a card, whatever the run's events hold", () => {
     const log = "FAIL src/export.test.ts\n  expected 3 rows, got 2";

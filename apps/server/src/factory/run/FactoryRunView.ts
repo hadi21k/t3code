@@ -51,7 +51,13 @@ export const layer = Layer.effect(
       const events = yield* runs.runEvents(task.taskId).pipe(Effect.orElseSucceed(() => []));
       const results = yield* runs.stageResults(task.taskId).pipe(Effect.orElseSucceed(() => []));
       // An ended run is read from its recorded end: the engine has nothing more to say about it.
-      const end = events.findLast((event) => event.kind === "run.ended");
+      // A cancelled attempt's end can land after the next attempt began, so only this run's counts.
+      const end = events.findLast(
+        (event) =>
+          event.kind === "run.ended" &&
+          task.runId !== null &&
+          (event.data as { readonly runId?: string }).runId === task.runId,
+      );
       const ended = task.finishedAt !== null && end !== undefined;
       const found =
         task.runId === null || ended
@@ -88,6 +94,7 @@ export const layer = Layer.effect(
       const criteria = criteriaOf(task.criteria, ofRun);
       return {
         events,
+        end,
         results,
         ofRun,
         question,
@@ -127,7 +134,7 @@ export const layer = Layer.effect(
                 ?.stage ?? null)
             : null;
         const merged = state.events.some((event) => event.kind === "pr.merged");
-        const ended = state.events.some((event) => event.kind === "run.ended");
+        const ended = state.end !== undefined;
         const currentStage =
           task.state !== "started" || ended
             ? null
@@ -162,10 +169,7 @@ export const layer = Layer.effect(
               title: step.title,
               kind: step.kind,
             })),
-            [
-              ...state.ofRun.map(stageOf),
-              ...gateResultsOf(state.events),
-            ],
+            [...state.ofRun.map(stageOf), ...gateResultsOf(state.events)],
             currentStage,
             state.question?.kind === "gate",
             merged,

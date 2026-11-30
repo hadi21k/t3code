@@ -7,6 +7,7 @@ import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as FileSystem from "effect/FileSystem";
+import * as Hash from "effect/Hash";
 import * as Option from "effect/Option";
 import * as Path from "effect/Path";
 
@@ -20,13 +21,18 @@ import { FactoryRunStore } from "./FactoryRunStore.ts";
 const PATCH_LIMIT = 200_000;
 /** New files past this are left out of a worktree's changes. */
 const NEW_FILES_LIMIT = 200;
+/** Without renames or quoting, each numstat line names one path as it is on disk. */
+const DIFF = ["-c", "core.quotePath=false", "diff", "--no-renames"];
 const PULL_URL = /^https?:\/\/([^/]+)\/(.+)\/(?:pull|merge_requests|pull-requests)\/(\d+)/;
 
 /** The branch a task's attempt works on, as the run names it. */
 export const taskBranch = (key: string, attempt: number) =>
   `factory/${key.toLowerCase()}-a${attempt}`;
 
-/** Where a task's worktree lives; the project id keeps two folders of the same name apart. */
+/**
+ * Where a task's worktree lives; a hash of the project id keeps two folders of the same name
+ * apart, as ids share prefixes (`mcp:`) and hold characters some filesystems refuse.
+ */
 export const worktreePathOf = (
   path: Path.Path,
   worktreesDir: string,
@@ -34,7 +40,7 @@ export const worktreePathOf = (
 ) =>
   path.join(
     worktreesDir,
-    `${path.basename(input.root)}-${input.projectId.slice(0, 8)}`,
+    `${path.basename(input.root)}-${(Hash.string(input.projectId) >>> 0).toString(16).padStart(8, "0")}`,
     input.branch.replaceAll("/", "-"),
   );
 
@@ -58,38 +64,9 @@ export const layer = Layer.effect(
     const config = yield* ServerConfig.ServerConfig;
     const fileSystem = yield* FileSystem.FileSystem;
     const path = yield* Path.Path;
-    // `diff --no-index` answers 1 when the files differ, which is the answer wanted.
-    const git = (cwd: string, args: ReadonlyArray<string>, accept: ReadonlyArray<number> = [0]) =>
-      runner
-        .run({ command: "git", args, cwd, outputMode: "truncate", maxOutputBytes: PATCH_LIMIT * 2 })
-        .pipe(
-          Effect.map((output) =>
-            accept.includes(Number(output.code ?? 1)) ? output.stdout : null,
-          ),
-          Effect.orElseSucceed(() => null),
-        );
-    /** The worktree's changes against its base, uncommitted and new files included. */
-    const worktreeDiff = Effect.fn("FactoryChanges.worktreeDiff")(function* (
-      worktree: string,
-      base: string,
-    ) {
-      const mergeBase = (yield* git(worktree, ["merge-base", base, "HEAD"]))?.trim();
-      if (mergeBase === undefined || mergeBase.length === 0) return null;
-      let numstat = (yield* git(worktree, ["diff", "--numstat", mergeBase])) ?? "";
-      let patch = (yield* git(worktree, ["diff", mergeBase])) ?? "";
-      const listed = yield* git(worktree, ["ls-files", "--others", "--exclude-standard", "-z"]);
-      const untracked = (listed ?? "")
-        .split("\0")
-        .filter((file) => file.length > 0)
-        .slice(0, NEW_FILES_LIMIT);
-      for (const file of untracked) {
-        const added = ["diff", "--no-index", "--", "/dev/null", file];
-        const counted = ["diff", "--no-index", "--numstat", "--", "/dev/null", file];
-        numstat += (yield* git(worktree, counted, [0, 1])) ?? "";
-        if (patch.length < PATCH_LIMIT) patch += (yield* git(worktree, added, [0, 1])) ?? "";
-      }
-      return { numstat, patch };
-    });
+    const git = (cwd: string, args: ReadonlyArray<string>) => gitOutput(runner, cwd, args);
+    const worktreeDiff = (worktree: string, base: string) =>
+      worktreeDiffOf({ runner, fileSystem, path }, worktree, base);
     return FactoryChanges.of({
       read: Effect.fn("FactoryChanges.read")(function* (project, number) {
         const task = yield* store.getTaskByNumber(project.projectId, number).pipe(Effect.orDie);
@@ -128,13 +105,13 @@ export const layer = Layer.effect(
             ? live.numstat
             : range === null
               ? null
-              : yield* git(project.workspaceRoot, ["diff", "--numstat", range]);
+              : yield* git(project.workspaceRoot, [...DIFF, "--numstat", range]);
         const patch =
           live !== null
             ? live.patch
             : range === null
               ? null
-              : yield* git(project.workspaceRoot, ["diff", range]);
+              : yield* git(project.workspaceRoot, [...DIFF, range]);
         const files = (numstat ?? "")
           .split("\n")
           .filter((line) => line.trim().length > 0)
@@ -201,6 +178,75 @@ export const layer = Layer.effect(
     });
   }),
 );
+
+/** A git command's output, or null when it failed. */
+const gitOutput = (
+  runner: ProcessRunner["Service"],
+  cwd: string,
+  args: ReadonlyArray<string>,
+  options: { readonly env?: NodeJS.ProcessEnv; readonly stdin?: string } = {},
+) =>
+  runner
+    .run({
+      command: "git",
+      args,
+      cwd,
+      outputMode: "truncate",
+      maxOutputBytes: PATCH_LIMIT * 2,
+      ...options,
+    })
+    .pipe(
+      Effect.map((output) => (Number(output.code ?? 1) === 0 ? output.stdout : null)),
+      Effect.orElseSucceed(() => null),
+    );
+
+/**
+ * A worktree's changes against its base, uncommitted and new files included. New files are
+ * marked intent-to-add in a copy of the worktree's index, so one diff lists them as any other
+ * change and the worktree's own index is never written.
+ */
+export const worktreeDiffOf = Effect.fn("FactoryChanges.worktreeDiff")(function* (
+  tools: {
+    readonly runner: ProcessRunner["Service"];
+    readonly fileSystem: FileSystem.FileSystem;
+    readonly path: Path.Path;
+  },
+  worktree: string,
+  base: string,
+) {
+  const { runner, fileSystem, path } = tools;
+  const git = (args: ReadonlyArray<string>, options?: Parameters<typeof gitOutput>[3]) =>
+    gitOutput(runner, worktree, args, options);
+  const mergeBase = (yield* git(["merge-base", base, "HEAD"]))?.trim();
+  if (mergeBase === undefined || mergeBase.length === 0) return null;
+  const scratch = yield* fileSystem
+    .makeTempDirectoryScoped({ prefix: "t3-factory-index-" })
+    .pipe(Effect.option);
+  if (Option.isNone(scratch)) return null;
+  const index = path.join(scratch.value, "index");
+  const own = (yield* git(["rev-parse", "--path-format=absolute", "--git-path", "index"]))?.trim();
+  // A copy keeps the index's file stats, so the diff does not hash every tracked file again.
+  const copied =
+    own !== undefined &&
+    (yield* fileSystem.copyFile(own, index).pipe(
+      Effect.as(true),
+      Effect.orElseSucceed(() => false),
+    ));
+  const env = { GIT_INDEX_FILE: index, GIT_LITERAL_PATHSPECS: "1" };
+  if (!copied && (yield* git(["read-tree", "HEAD"], { env })) === null) return null;
+  const listed = yield* git(["ls-files", "--others", "--exclude-standard", "-z"], { env });
+  const untracked = (listed ?? "")
+    .split("\0")
+    .filter((file) => file.length > 0)
+    .slice(0, NEW_FILES_LIMIT);
+  if (untracked.length > 0) {
+    const add = ["add", "--intent-to-add", "--pathspec-from-file=-", "--pathspec-file-nul"];
+    yield* git(add, { env, stdin: untracked.join("\0") });
+  }
+  const numstat = (yield* git([...DIFF, "--numstat", mergeBase], { env })) ?? "";
+  const patch = (yield* git([...DIFF, mergeBase], { env })) ?? "";
+  return { numstat, patch };
+}, Effect.scoped);
 
 /** The task's diff range, or null when the base is not a plain branch name. */
 export function diffRangeOf(base: string, branch: string): string | null {

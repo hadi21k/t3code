@@ -75,6 +75,8 @@ const setup = Effect.fn("setup")(function* () {
   const cancelled: Array<string> = [];
   const answered: Array<string> = [];
   const engineReads = { get: 0, questions: 0 };
+  /** Runs inside the engine's start, for what happens elsewhere while a task starts. */
+  const hooks: { onStart: Effect.Effect<unknown> } = { onStart: Effect.void };
   const watch = yield* Queue.unbounded<unknown>();
 
   const fakes = Layer.mergeAll(
@@ -122,12 +124,14 @@ const setup = Effect.fn("setup")(function* () {
             });
       },
       start: () =>
-        Effect.sync(() => {
-          const runId = `run-${startedRuns.length + 1}`;
-          startedRuns.push(runId);
-          engineRuns.set(runId, { status: "running", detail: null });
-          return { runId };
-        }),
+        Effect.suspend(() => hooks.onStart).pipe(
+          Effect.map(() => {
+            const runId = `run-${startedRuns.length + 1}`;
+            startedRuns.push(runId);
+            engineRuns.set(runId, { status: "running", detail: null });
+            return { runId };
+          }),
+        ),
       questions: Effect.sync(() => {
         engineReads.questions += 1;
         return questions;
@@ -214,6 +218,7 @@ const setup = Effect.fn("setup")(function* () {
     cancelled,
     answered,
     engineReads,
+    hooks,
     watch,
     seed,
     event,
@@ -284,6 +289,70 @@ it.effect("a task whose stage has helpers at work holds one run slot, however ma
         // A run waiting on the owner, a timer or a gate holds none.
         assert.isFalse(holdsSlot({ status: "waiting", detail: "gate:approve:1" }));
         assert.isTrue(holdsSlot({ status: "waiting", detail: "agent stage:build:1" }));
+      }).pipe(Effect.provide(harness.services));
+    }),
+  ),
+);
+
+it.effect("a run that ends while a task starts does not let the scheduler start one more", () =>
+  run(
+    Effect.gen(function* () {
+      const harness = yield* setup();
+      yield* Effect.gen(function* () {
+        harness.engineRuns.set("run-0", { status: "waiting", detail: "gate:approve:1" });
+        yield* harness.seed("project-1", [
+          { id: "task-0", priority: "normal", state: "started", runId: "run-0" },
+          { id: "task-1", priority: "urgent", state: "ready" },
+          { id: "task-2", priority: "normal", state: "ready" },
+        ]);
+        const sql = yield* SqlClient.SqlClient;
+        harness.hooks.onStart =
+          sql`UPDATE factory_tasks SET finished_at = ${AT} WHERE task_id = 'task-0'`.pipe(
+            Effect.orDie,
+          );
+        const factoryRuns = yield* FactoryRuns.FactoryRuns;
+        yield* factoryRuns.tick;
+        assert.deepStrictEqual(harness.startedRuns, ["run-1"]);
+        assert.equal(yield* harness.stateOf("task-2"), "ready");
+      }).pipe(Effect.provide(harness.services));
+    }),
+  ),
+);
+
+it.effect("a cancelled attempt's late end does not hide the current attempt's stage", () =>
+  run(
+    Effect.gen(function* () {
+      const harness = yield* setup();
+      yield* Effect.gen(function* () {
+        harness.engineRuns.set("run-2", { status: "running", detail: null });
+        yield* harness.seed("project-1", [
+          { id: "task-1", priority: "normal", state: "started", runId: "run-2", attempt: 2 },
+        ]);
+        yield* harness.event("task-1", null, "run.requested", { attempt: 2 });
+        yield* harness.event("task-1", "run-2", "stage.started", { stage: "build" });
+        yield* harness.event("task-1", "run-1", "run.ended", {
+          runId: "run-1",
+          outcome: "cancelled",
+          reason: "cancelled by you",
+        });
+        const store = yield* FactoryStore.FactoryStore;
+        const task = Option.getOrThrow(yield* store.getTask(FactoryTaskId.make("task-1")));
+        const version = yield* store.getVersion(task.projectId, checked.hash);
+        const base = factoryTaskDetailOf({
+          task,
+          prefix: "SF",
+          definition: Option.getOrNull(version),
+          instanceLabel: "here",
+        });
+        const view = yield* FactoryRunView.FactoryRunView;
+        const detail = yield* view.detail(base, task, "SF");
+        assert.deepStrictEqual(
+          detail.pipeline.map((step) => [step.stage, step.state]),
+          [
+            ["build", "now"],
+            ["pr", "todo"],
+          ],
+        );
       }).pipe(Effect.provide(harness.services));
     }),
   ),

@@ -111,15 +111,16 @@ const make = Effect.gen(function* () {
     return task.value;
   });
 
-  /** The state an archived task left: nothing happens to it after its archive line. */
+  /**
+   * The state an archived task left, from its newest archive line: a run's late events can follow
+   * it. An archive that did not note it is from before a run's task could be archived.
+   */
   const archivedStateOf = Effect.fn("FactoryTasks.archivedStateOf")(function* (
-    taskId: FactoryTaskUpdateInput["taskId"],
+    task: FactoryStore.FactoryTaskRow,
   ) {
-    const last = yield* store.highWater({ taskId });
-    const [event] = yield* store.eventsAfter({ taskId }, last - 1, 1);
-    const from =
-      event?.kind === "task.archived" ? (event.data as { readonly from?: string }).from : undefined;
-    return from ?? "backlog";
+    const archived = yield* store.lastTaskEvent(task.taskId, { kind: "task.archived" });
+    const from = Option.getOrUndefined(archived)?.data as { readonly from?: string } | undefined;
+    return from?.from ?? (task.runId === null ? "backlog" : null);
   });
 
   return FactoryTasks.of({
@@ -287,7 +288,13 @@ const make = Effect.gen(function* () {
         yield* enabledProject(stored.value.projectId);
         if (stored.value.revision !== input.expectedRevision) return yield* stale();
         // A restored task goes back where it was archived from: Backlog, or Done for a finished run.
-        const archivedFrom = yield* archivedStateOf(stored.value.taskId);
+        const archivedFrom = yield* archivedStateOf(stored.value);
+        if (archivedFrom === null)
+          return yield* new FactoryRequestError({
+            reason: "move-refused",
+            taskId: stored.value.taskId,
+            message: "A task that has run cannot go back to Backlog. Create a new task instead.",
+          });
         const back = archivedFrom === "started" ? ("started" as const) : ("backlog" as const);
         const column = back === "started" ? ("done" as const) : ("backlog" as const);
         const restored = yield* store.changeTask(

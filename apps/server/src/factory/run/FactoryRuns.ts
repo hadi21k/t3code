@@ -103,14 +103,17 @@ const make = Effect.gen(function* () {
       Effect.orElseSucceed(() => Option.none()),
     );
 
-  /** Starts one Ready task: pins the version it starts under, then the engine's run. */
+  /**
+   * Starts one Ready task: pins the version it starts under, then the engine's run. True when it
+   * took a run slot.
+   */
   const startTask = Effect.fn("FactoryRuns.startTask")(function* (
     taskId: FactoryTaskId,
     projectId: ProjectId,
   ) {
     const project = yield* store.getProject(projectId);
     const row = yield* projects.get(projectId).pipe(Effect.orElseSucceed(() => Option.none()));
-    if (Option.isNone(project) || Option.isNone(row)) return;
+    if (Option.isNone(project) || Option.isNone(row)) return false;
     const location = {
       projectId,
       title: row.value.title,
@@ -120,15 +123,16 @@ const make = Effect.gen(function* () {
     const read = yield* definitions.read(location);
     const pinned = read.current?.hash;
     // The folder is read again just before a start; a version it no longer matches waits.
-    if (pinned === undefined || read.diskHash !== pinned) return;
+    if (pinned === undefined || read.diskHash !== pinned) return false;
     const encoder = new TextEncoder();
     const files = read.files.map((file) => ({
       path: file.path,
       bytes: encoder.encode(file.content),
     }));
     const started = yield* runs.startTask(taskId, pinned, storeFiles(files));
-    if (Option.isNone(started)) return;
+    if (Option.isNone(started)) return false;
     yield* launchRun(started.value);
+    return true;
   });
 
   /** The instance's overrides as they stand now, layered over the pinned version (D20). */
@@ -178,10 +182,7 @@ const make = Effect.gen(function* () {
         if (free <= 0) return;
         for (const candidate of yield* runs.readyCandidates) {
           if (free <= 0) break;
-          const before = yield* runs.startedTasks;
-          yield* startTask(candidate.taskId, candidate.projectId);
-          const after = yield* runs.startedTasks;
-          if (after.length > before.length) free -= 1;
+          if (yield* startTask(candidate.taskId, candidate.projectId)) free -= 1;
         }
       }),
     )
@@ -475,7 +476,9 @@ const make = Effect.gen(function* () {
     for (const task of yield* runs.startedTasks) {
       if (task.runId === null) continue;
       const running = yield* workflows.get(task.runId).pipe(
-        Effect.map((found) => found.steps.flatMap((step) => (step.threadId ? [step.threadId] : []))),
+        Effect.map((found) =>
+          found.steps.flatMap((step) => (step.threadId ? [step.threadId] : [])),
+        ),
         Effect.orElseSucceed((): ReadonlyArray<string> => []),
       );
       const finished = yield* runs.threadsOfRun(task.runId);

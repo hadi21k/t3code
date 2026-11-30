@@ -1,6 +1,11 @@
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { assert, it } from "@effect/vitest";
-import { FactoryRequestId, FactoryTaskId, type FactoryRequestError } from "@t3tools/contracts";
+import {
+  FactoryRequestError as FactoryRequestErrorClass,
+  FactoryRequestId,
+  FactoryTaskId,
+  type FactoryRequestError,
+} from "@t3tools/contracts";
 import * as NodeSqliteClient from "@t3tools/shared/nodeSqliteClient";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
@@ -41,10 +46,18 @@ const setup = Effect.fn("setup")(function* () {
     Layer.succeed(FactoryBoard.FactoryBoard, {} as never),
     Layer.succeed(FactoryChanges.FactoryChanges, {} as never),
     Layer.succeed(FactoryRuns.FactoryRuns, {
-      cancel: () =>
-        Effect.sync(() => {
-          calls.cancels += 1;
-        }),
+      // A task already off its run refuses, as the real cancel does.
+      cancel: (_taskId: string, _session: unknown, requestId: string) =>
+        requestId === "req-1"
+          ? Effect.sync(() => {
+              calls.cancels += 1;
+            })
+          : Effect.fail(
+              new FactoryRequestErrorClass({
+                reason: "move-refused",
+                message: "This task is not running.",
+              }),
+            ),
     } as never),
   );
   const services = FactoryRpc.layerForTest.pipe(
@@ -80,6 +93,13 @@ it.effect(
         const reused = yield* Effect.flip(rpc.cancelTask(cancel("req-1", "task-2"), session));
         assert.equal((reused as FactoryRequestError).reason, "request-reused");
         assert.equal(calls.cancels, 1);
+        // A first send that changed the task but never wrote its receipt (still waiting on the
+        // engine, or interrupted): its retry finds the task moved, and answers from the change.
+        yield* sql`INSERT INTO factory_task_events (project_id, task_id, dedupe_key, kind, actor, data_json, at) VALUES ('project-1', 'task-1', 'cmd:req-2', 'run.cancelled', 'owner', '{}', ${AT})`;
+        const retried = yield* rpc.cancelTask(cancel("req-2"), session);
+        assert.isTrue(retried.replayed);
+        const fresh = yield* Effect.flip(rpc.cancelTask(cancel("req-3"), session));
+        assert.equal((fresh as FactoryRequestError).reason, "move-refused");
       }).pipe(Effect.provide(services));
     }).pipe(Effect.provide(NodeServices.layer), Effect.scoped),
 );
