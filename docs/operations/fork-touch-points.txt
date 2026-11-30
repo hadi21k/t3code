@@ -63,6 +63,7 @@ apps/server/src/orchestration-v2/Adapters/ClaudeAdapterV2.ts
 apps/server/src/workflows/WorkflowAgents.ts
 apps/server/src/workflows/WorkflowAgentThreads.ts
 apps/server/src/workflows/workflowAgent.ts
+apps/server/src/workflows/Workflows.test.ts
 
 # Agent profiles for ACP agents that declare them (the factory's free test agent)
 packages/contracts/src/acpRegistry.ts
