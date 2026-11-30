@@ -54,6 +54,18 @@ describe("agent files", () => {
     );
   });
 
+  it("keeps the front matter's comments and untouched fields as written", () => {
+    const previous =
+      "---\ndescription: Builds the task.\n# keep on sonnet for cost\nmodel:\n  instanceId: claudeAgent\n  model: claude-sonnet-4-5\ntools: [Read]\n---\n\nBuild it.\n";
+    const written = writeFactoryAgent(
+      { ...readFactoryAgent(previous), description: "Builds and tests the task." },
+      previous,
+    );
+    expect(written).toBe(
+      "---\ndescription: Builds and tests the task.\n# keep on sonnet for cost\nmodel:\n  instanceId: claudeAgent\n  model: claude-sonnet-4-5\ntools: [Read]\n---\n\nBuild it.\n",
+    );
+  });
+
   it("leaves out empty fields so the format's defaults apply", () => {
     const written = writeFactoryAgent({
       ...readFactoryAgent(BUILDER),

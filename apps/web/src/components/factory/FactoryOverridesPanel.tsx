@@ -6,7 +6,7 @@ import type {
   RuntimeMode,
 } from "@t3tools/contracts";
 import { readFactoryAgent } from "@t3tools/shared/factoryAgentFile";
-import { T, useGT, useMessages } from "gt-react";
+import { T, useGT, useMessages, Var } from "gt-react";
 import { LockIcon } from "lucide-react";
 import { useState } from "react";
 
@@ -27,7 +27,7 @@ import { factory } from "~/state/factory";
 import { useAtomCommand } from "~/state/use-atom-command";
 
 import { factoryFailureMessage, newFactoryRequestId } from "./factoryBoard.logic";
-import { FACTORY_RUNTIME_MODES, factoryAgentsOf } from "./factorySetup.logic";
+import { FACTORY_RUNTIME_MODES, factoryAgentsOf, modeLabel } from "./factorySetup.logic";
 
 type ModelDraft = { readonly instanceId: string; readonly model: string };
 
@@ -80,30 +80,34 @@ export function FactoryOverridesPanel({
   if (effective === null)
     return (
       <p className="text-muted-foreground text-sm">
-        <T>Overrides apply over a working setup. Fix the problems in .factory/ first.</T>
+        <T>
+          Overrides apply over a working setup. Fix the problems in <Var>{`${data.folder}/`}</Var>{" "}
+          first.
+        </T>
       </p>
     );
 
   const agents = factoryAgentsOf(data.files);
-  const repositoryCap = effective.maxRuntimeMode;
+  // Options come from the repository's own cap, so a saved override can always be changed back.
+  const repositoryCap = effective.repositoryMaxRuntimeMode;
   const lowerModes = FACTORY_RUNTIME_MODES.slice(
     0,
     FACTORY_RUNTIME_MODES.findIndex((mode) => mode.id === repositoryCap),
   );
+  const agentNames = new Set([...agents.map((agent) => agent.name), "coordinator"]);
+  const gateNames = new Set(effective.gates.map((gate) => gate.stage));
 
   const submit = async () => {
+    // Overrides naming what the setup no longer has do nothing, so a save drops them.
+    const keptModels = [...models.entries()].filter(
+      ([agent, model]) => agentNames.has(agent) && (model.instanceId !== "" || model.model !== ""),
+    );
+    const keptGates = [...gates].filter((stage) => gateNames.has(stage));
+    const keptMode = lowerModes.some((mode) => mode.id === maxMode) ? maxMode : "";
     const overrides: FactoryOverrides = {
-      ...(models.size === 0
-        ? {}
-        : {
-            models: Object.fromEntries(
-              [...models.entries()].filter(
-                ([, model]) => model.instanceId !== "" || model.model !== "",
-              ),
-            ),
-          }),
-      ...(gates.size === 0 ? {} : { gates: { enable: [...gates] } }),
-      ...(maxMode === "" ? {} : { maxRuntimeMode: maxMode }),
+      ...(keptModels.length === 0 ? {} : { models: Object.fromEntries(keptModels) }),
+      ...(keptGates.length === 0 ? {} : { gates: { enable: keptGates } }),
+      ...(keptMode === "" ? {} : { maxRuntimeMode: keptMode }),
       ...(noAutoStart ? { runs: { autoStart: false } } : {}),
     };
     setBusy(true);
@@ -261,22 +265,17 @@ export function FactoryOverridesPanel({
             <T>Permission cap</T>
             <span className="font-normal text-muted-foreground">
               {" "}
-              · {gt("only lower than {mode}", { mode: repositoryCap })}
+              · {gt("only lower than {mode}", { mode: modeLabel(repositoryCap, resolve) })}
             </span>
           </Label>
           <Select
             value={maxMode}
-            disabled={readOnly || lowerModes.length === 0}
+            disabled={readOnly || (lowerModes.length === 0 && maxMode === "")}
             onValueChange={(value) => setMaxMode((value ?? "") as RuntimeMode | "")}
           >
             <SelectTrigger id="override-cap" size="sm">
               <SelectValue>
-                {maxMode === ""
-                  ? gt("Same as the repository")
-                  : resolve(
-                      FACTORY_RUNTIME_MODES.find((mode) => mode.id === maxMode)?.label ??
-                        FACTORY_RUNTIME_MODES[0].label,
-                    )}
+                {maxMode === "" ? gt("Same as the repository") : modeLabel(maxMode, resolve)}
               </SelectValue>
             </SelectTrigger>
             <SelectPopup>

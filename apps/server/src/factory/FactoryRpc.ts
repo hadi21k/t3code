@@ -218,9 +218,11 @@ const make = Effect.gen(function* () {
               ),
             ),
           // Only the refusals a winning duplicate causes (stale; not found once it archived the
-          // task) are answered from its receipt; any other refusal stands.
+          // task; a save conflict with its own write) are answered from its receipt.
           FactoryRequestError: (error) =>
-            error.reason !== "stale" && error.reason !== "not-found"
+            error.reason !== "stale" &&
+            error.reason !== "not-found" &&
+            error.reason !== "save-conflict"
               ? Effect.fail(error)
               : replay.pipe(
                   Effect.flatMap((answer) =>
@@ -254,7 +256,12 @@ const make = Effect.gen(function* () {
     }),
     readDefinition: Effect.fn("FactoryRpc.readDefinition")(function* (input) {
       yield* open();
-      return yield* orDieOnStore(definitions.read(yield* locationOf(input.projectId)));
+      const location = yield* locationOf(input.projectId);
+      const row = yield* orDieOnStore(store.getProject(input.projectId));
+      // Its setup is edited only while the factory is on for the project, as the board is shown.
+      if (Option.isNone(row) || !row.value.enabled)
+        return yield* factoryProjectUnavailable(Option.isSome(row));
+      return yield* orDieOnStore(definitions.read(location));
     }),
     saveDefinition: Effect.fn("FactoryRpc.saveDefinition")(function* (input, session) {
       yield* open();

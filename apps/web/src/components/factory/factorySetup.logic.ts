@@ -29,6 +29,12 @@ export const FACTORY_RUNTIME_MODES = [
   { id: "full-access", label: msg("Full access") },
 ] as const;
 
+/** A mode's label; a value the format does not know is shown as written, never as a real mode. */
+export function modeLabel(mode: string, resolve: (message: string) => string): string {
+  const known = FACTORY_RUNTIME_MODES.find((entry) => entry.id === mode);
+  return known === undefined ? mode : resolve(known.label);
+}
+
 export interface FactoryAgentSummary {
   readonly name: string;
   readonly path: string;

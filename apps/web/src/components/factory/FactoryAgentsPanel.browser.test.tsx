@@ -43,9 +43,12 @@ describe("FactoryAgentsPanel", () => {
     await using screen = await render(
       <FactoryAgentsPanel
         environmentId={EnvironmentId.make("host")}
+        folder=".factory"
         files={FILES}
         readOnly={false}
         save={save}
+        chosen={null}
+        onChoose={() => {}}
       />,
     );
 
@@ -69,9 +72,12 @@ describe("FactoryAgentsPanel", () => {
     await using screen = await render(
       <FactoryAgentsPanel
         environmentId={EnvironmentId.make("host")}
+        folder=".factory"
         files={FILES}
         readOnly={false}
         save={save}
+        chosen={null}
+        onChoose={() => {}}
       />,
     );
     await expect.element(screen.getByText("Coordinator · Runs Build")).toBeVisible();

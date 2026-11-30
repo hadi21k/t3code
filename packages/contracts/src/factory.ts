@@ -502,6 +502,8 @@ export const FactoryEffectiveSetup = Schema.Struct({
   ),
   /** The lowest of what the definition asks for and the override's cap. */
   maxRuntimeMode: RuntimeMode,
+  /** What the definition asks for, before any override; an override may only go below it. */
+  repositoryMaxRuntimeMode: RuntimeMode,
   /** Overrides naming an agent or gate the current version no longer has; they do nothing. */
   ignored: Schema.Array(Schema.String),
 });
