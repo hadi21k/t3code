@@ -51,9 +51,10 @@ export function factoryQuestionChoices(
   return ANSWER_ORDER.flatMap((value) => choices.filter((choice) => choice.value === value));
 }
 
-/** The stage the open question came from: the newest one that ran an agent thread. */
+/** The stage the open question came from, when that newest stage ran an agent thread. */
 export function factoryQuestionSource(
   stages: ReadonlyArray<FactoryStageResult>,
 ): FactoryStageResult | null {
-  return stages.findLast((stage) => stage.threadId !== null) ?? null;
+  const last = stages.at(-1);
+  return last !== undefined && last.threadId !== null ? last : null;
 }

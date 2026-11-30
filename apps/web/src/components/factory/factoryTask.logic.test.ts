@@ -93,10 +93,10 @@ describe("factoryQuestionChoices", () => {
 });
 
 describe("factoryQuestionSource", () => {
-  it("is the newest stage that ran an agent thread", () => {
-    expect(
-      factoryQuestionSource([stage(1, "t-1"), stage(2, "t-2"), stage(3, null)])?.resultId,
-    ).toBe(2);
+  it("is the newest stage when it ran an agent thread", () => {
+    expect(factoryQuestionSource([stage(1, "t-1"), stage(2, "t-2")])?.resultId).toBe(2);
+    // Checks failing after Build asks on behalf of Checks, which has no thread.
+    expect(factoryQuestionSource([stage(1, "t-1"), stage(2, "t-2"), stage(3, null)])).toBeNull();
     expect(factoryQuestionSource([stage(1, null)])).toBeNull();
   });
 });
