@@ -107,6 +107,8 @@ export function applyClaudeAgentProfile(
     CLAUDE_CODE_MAX_SUBAGENT_SPAWN_DEPTH: "1",
     CLAUDE_AGENT_SDK_DISABLE_BUILTIN_AGENTS: "1",
     CLAUDE_CODE_MAX_CONCURRENT_SUBAGENTS: String(profile.maxHelpers ?? DEFAULT_MAX_HELPERS),
+    // The signed-in account's claude.ai connectors are not servers this thread was given.
+    ENABLE_CLAUDEAI_MCP_SERVERS: "false",
   };
   return {
     ...options,
@@ -115,6 +117,8 @@ export function applyClaudeAgentProfile(
     ...(systemPrompt === undefined ? {} : { systemPrompt }),
     ...(plugins.length === 0 ? {} : { plugins }),
     ...(helpers.length === 0 ? {} : { agents }),
+    // Only the servers T3 passes (its own and the thread's switched-on ones), none from files.
+    strictMcpConfig: true,
     env,
     hooks: {
       ...options.hooks,

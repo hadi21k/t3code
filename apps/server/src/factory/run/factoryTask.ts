@@ -186,6 +186,16 @@ export const factoryTask = (port: FactoryStepPort["Service"]) => {
         },
       });
     }
+    // Made in its own step, not by the agent's launch: a retried launch would ask for the
+    // branch again, and the task's later stages must find the same folder.
+    if (pos.worktree === null) {
+      pos.worktree = yield* step(
+        "worktree",
+        { returns: Schema.String },
+        port.prepareWorktree(p, setup),
+      );
+    }
+    const worktree = pos.worktree;
     const brief = buildBrief({
       definition,
       setup,
@@ -211,25 +221,15 @@ export const factoryTask = (port: FactoryStepPort["Service"]) => {
               interactionMode: launch.interactionMode,
               agentProfile: launch.agentProfile,
               toolOverrides: launch.toolOverrides,
-              workspace:
-                pos.worktree === null
-                  ? { type: "worktree" as const, baseRef: setup.baseBranch, branch: setup.branch }
-                  : {
-                      type: "existing_worktree" as const,
-                      worktreePath: pos.worktree,
-                      branch: setup.branch,
-                    },
+              workspace: {
+                type: "existing_worktree" as const,
+                worktreePath: worktree,
+                branch: setup.branch,
+              },
             }),
       }),
     );
     pos.threads.set(stage.name, result.thread.threadId);
-    if (pos.worktree === null) {
-      pos.worktree = yield* step(
-        `worktree:${stage.name}:${n}`,
-        { returns: json<string | null>() },
-        port.worktreeOf(result.thread.threadId),
-      );
-    }
     const record: StageRecord = {
       stage: stage.name,
       kind: "agent",

@@ -175,6 +175,8 @@ describe("applyClaudeAgentProfile", () => {
       CLAUDE_CODE_MAX_SUBAGENT_SPAWN_DEPTH: "1",
       CLAUDE_CODE_MAX_CONCURRENT_SUBAGENTS: "2",
       CLAUDE_AGENT_SDK_DISABLE_BUILTIN_AGENTS: "1",
+      ENABLE_CLAUDEAI_MCP_SERVERS: "false",
     });
+    assert.isTrue(options.strictMcpConfig);
   });
 });

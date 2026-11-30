@@ -202,7 +202,7 @@ const setup = Effect.fn("setup")(function* (files: Record<string, string>, scrip
               },
             }),
           ),
-        worktreeOf: (threadId) => Effect.succeed(`/worktrees/${threadId}`),
+        prepareWorktree: (_p, setup) => Effect.succeed(`/worktrees/${setup.branch}`),
         recordStage: (p, runId, step, record) =>
           runs
             .recordStage(
@@ -290,7 +290,10 @@ const setup = Effect.fn("setup")(function* (files: Record<string, string>, scrip
     use: Effect.Effect<
       A,
       E,
-      Workflows.Workflows | FactoryRunStore.FactoryRunStore | SqlClient.SqlClient
+      | Workflows.Workflows
+      | FactoryRunStore.FactoryRunStore
+      | FactoryStore.FactoryStore
+      | SqlClient.SqlClient
     >,
   ) =>
     Effect.gen(function* () {
@@ -464,9 +467,14 @@ it.effect(
             );
             assert.equal(launches[2]!.launch?.interactionMode, "plan");
             assert.deepEqual(launches[1]!.launch?.toolOverrides, { mcpServers: { docs: false } });
-            // The first stage makes the worktree; later ones reuse it.
-            assert.equal(launches[0]!.launch?.workspace?.type, "worktree");
-            assert.equal(launches[1]!.launch?.workspace?.type, "existing_worktree");
+            // Every stage works in the task's one worktree, made before the first.
+            for (const entry of launches) {
+              assert.deepEqual(entry.launch?.workspace, {
+                type: "existing_worktree",
+                worktreePath: "/worktrees/factory/sf-1-a1",
+                branch: "factory/sf-1-a1",
+              });
+            }
             // In review while the pull request is open and waited on.
             const overlay = runOverlayOf({
               events: kinds.map((kind) => ({

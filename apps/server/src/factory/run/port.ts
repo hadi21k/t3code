@@ -1,4 +1,4 @@
-import { FactoryTaskId, ProjectId, ProviderInstanceId, ThreadId } from "@t3tools/contracts";
+import { FactoryTaskId, ProjectId, ProviderInstanceId } from "@t3tools/contracts";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import * as Clock from "effect/Clock";
 import * as DateTime from "effect/DateTime";
@@ -9,7 +9,6 @@ import * as Option from "effect/Option";
 import * as Path from "effect/Path";
 
 import * as ServerConfig from "../../config.ts";
-import * as ProjectionStore from "../../orchestration-v2/ProjectionStore.ts";
 import * as ProjectStore from "../../orchestration-v2/ProjectStore.ts";
 import * as ProviderAdapterRegistry from "../../orchestration-v2/ProviderAdapterRegistry.ts";
 import { ProcessRunner } from "../../processRunner.ts";
@@ -60,7 +59,6 @@ export const layer = Layer.effect(
     const settings = yield* ServerSettings.ServerSettingsService;
     const config = yield* ServerConfig.ServerConfig;
     const projects = yield* ProjectStore.ProjectStoreV2;
-    const projections = yield* ProjectionStore.ProjectionStoreV2;
     const adapters = yield* ProviderAdapterRegistry.ProviderAdapterRegistryV2;
     const fileSystem = yield* FileSystem.FileSystem;
     const path = yield* Path.Path;
@@ -242,11 +240,51 @@ export const layer = Layer.effect(
           },
         });
       }),
-      worktreeOf: Effect.fn("FactoryStepPort.worktreeOf")(function* (threadId) {
-        const shell = yield* projections
-          .getThreadShell(ThreadId.make(threadId))
-          .pipe(Effect.mapError(failed("read the stage's worktree")));
-        return shell?.worktreePath ?? null;
+      prepareWorktree: Effect.fn("FactoryStepPort.prepareWorktree")(function* (p, setup) {
+        const project = yield* projects
+          .get(ProjectId.make(p.projectId))
+          .pipe(Effect.mapError(failed("read the project")));
+        if (Option.isNone(project)) {
+          return yield* new FactoryStepError({
+            operation: "make the worktree",
+            detail: "the project is gone",
+          });
+        }
+        const root = project.value.workspaceRoot;
+        const target = path.join(
+          config.worktreesDir,
+          path.basename(root),
+          setup.branch.replaceAll("/", "-"),
+        );
+        const git = (args: ReadonlyArray<string>) =>
+          runner
+            .run({ command: "git", args, cwd: root })
+            .pipe(Effect.mapError(failed(`run git ${args[0]}`)));
+        if (
+          yield* fileSystem
+            .exists(path.join(target, ".git"))
+            .pipe(Effect.orElseSucceed(() => false))
+        ) {
+          return target;
+        }
+        const branch = yield* git([
+          "rev-parse",
+          "--verify",
+          "--quiet",
+          `refs/heads/${setup.branch}`,
+        ]);
+        const added = yield* git(
+          Number(branch.code ?? 1) === 0
+            ? ["worktree", "add", target, setup.branch]
+            : ["worktree", "add", "-b", setup.branch, target, setup.baseBranch],
+        );
+        if (Number(added.code ?? 1) !== 0) {
+          return yield* new FactoryStepError({
+            operation: "make the worktree",
+            detail: added.stderr.trim(),
+          });
+        }
+        return target;
       }),
       recordStage: Effect.fn("FactoryStepPort.recordStage")(function* (p, runId, step, record) {
         yield* runs

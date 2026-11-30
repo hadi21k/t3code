@@ -156,7 +156,11 @@ export class FactoryStepPort extends Context.Service<
       stage: string,
       setup: RunSetup,
     ) => Op<StageLaunch>;
-    readonly worktreeOf: (threadId: string) => Op<string | null>;
+    /**
+     * The task's worktree on its branch, made from the base branch the first time and found
+     * again after that, so a retried or later stage works in the same folder.
+     */
+    readonly prepareWorktree: (p: FactoryRunPayload, setup: RunSetup) => Op<string>;
     readonly recordStage: (
       p: FactoryRunPayload,
       runId: string,
