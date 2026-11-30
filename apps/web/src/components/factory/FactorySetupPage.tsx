@@ -6,24 +6,33 @@ import type {
   ProjectId,
 } from "@t3tools/contracts";
 import { squashAtomCommandFailure } from "@t3tools/client-runtime/state/runtime";
-import { Link } from "@tanstack/react-router";
 import { T, useGT, Var } from "gt-react";
-import { ChevronLeftIcon, RotateCwIcon, TriangleAlertIcon } from "lucide-react";
-import { useState } from "react";
-
 import {
-  WorkspaceBreadcrumbItem,
-  WorkspaceBreadcrumbSeparator,
-} from "~/components/WorkspaceBreadcrumb";
+  FactoryIcon,
+  FileCode2Icon,
+  InfoIcon,
+  RotateCwIcon,
+  TriangleAlertIcon,
+} from "lucide-react";
+import { lazy, Suspense, useState } from "react";
+
+import { WorkspaceBreadcrumbText } from "~/components/WorkspaceBreadcrumb";
 import { Alert, AlertAction, AlertDescription, AlertTitle } from "~/components/ui/alert";
 import { Button } from "~/components/ui/button";
-import { Empty, EmptyDescription, EmptyHeader, EmptyTitle } from "~/components/ui/empty";
+import {
+  Empty,
+  EmptyDescription,
+  EmptyHeader,
+  EmptyMedia,
+  EmptyTitle,
+} from "~/components/ui/empty";
 import { Skeleton } from "~/components/ui/skeleton";
-import { Textarea } from "~/components/ui/textarea";
+import { Spinner } from "~/components/ui/spinner";
 import { toastManager } from "~/components/ui/toast";
 import { ToggleGroup, ToggleGroupItem } from "~/components/ui/toggle-group";
 import { factory } from "~/state/factory";
 import { useEnvironmentQuery } from "~/state/query";
+import { cn } from "~/lib/utils";
 import { useAtomCommand } from "~/state/use-atom-command";
 
 import { factoryFailureMessage, newFactoryRequestId } from "./factoryBoard.logic";
@@ -32,6 +41,10 @@ import { FactoryOverridesPanel } from "./FactoryOverridesPanel";
 import { FactoryPage, useFactoryPageTarget } from "./FactoryPage";
 import { type FactorySave, FactoryProblemList } from "./FactoryProblemList";
 import { factoryTextFilesOf } from "./factorySetup.logic";
+import { factoryFailureToast } from "./factoryToast";
+import { useUnsavedChangesGuard } from "./useUnsavedChangesGuard";
+
+const FactoryFileEditor = lazy(() => import("./FactoryFileEditor"));
 
 type SetupTab = "agents" | "files" | "instance";
 
@@ -112,26 +125,12 @@ function FactorySetup({
     offline,
     instanceLabel,
   };
-  const crumbs = (
-    <>
-      <WorkspaceBreadcrumbItem>
-        <Link
-          to="/projects/$projectKey/factory"
-          params={{ projectKey }}
-          search={{ env: environmentId }}
-          className="inline-flex items-center gap-1 text-muted-foreground hover:text-foreground"
-        >
-          <ChevronLeftIcon aria-hidden className="size-3.5" />
-          <T context="link back to the factory board">Factory</T>
-        </Link>
-      </WorkspaceBreadcrumbItem>
-      <WorkspaceBreadcrumbSeparator />
-      <WorkspaceBreadcrumbItem current>
-        <h1 className="truncate">
-          <T context="page title, the factory setup screens">Setup</T>
-        </h1>
-      </WorkspaceBreadcrumbItem>
-    </>
+  const crumb = (
+    <h1 className="min-w-0">
+      <WorkspaceBreadcrumbText>
+        <T context="page title, the factory setup screens">Setup</T>
+      </WorkspaceBreadcrumbText>
+    </h1>
   );
 
   const data = definition.data;
@@ -141,11 +140,14 @@ function FactorySetup({
       failure?._tag === "FactoryRequestError" &&
       (failure.reason === "project-off" || failure.reason === "project-not-enabled");
     return (
-      <FactoryPage target={target} crumbs={crumbs}>
+      <FactoryPage target={target} page={crumb} width="expanded">
         {definition.error === null ? (
           <FactorySetupLoading />
         ) : notEnabled ? (
           <Empty>
+            <EmptyMedia variant="icon">
+              <FactoryIcon />
+            </EmptyMedia>
             <EmptyHeader>
               <EmptyTitle>
                 <T>The factory is off in this project</T>
@@ -156,7 +158,7 @@ function FactorySetup({
             </EmptyHeader>
           </Empty>
         ) : (
-          <Alert variant="error" className="max-w-3xl">
+          <Alert variant="error">
             <TriangleAlertIcon />
             <AlertTitle>
               <T>The factory setup could not be read.</T>
@@ -194,7 +196,7 @@ function FactorySetup({
     if (result._tag === "Failure") {
       const failed = squashAtomCommandFailure(result) as { readonly reason?: string } | null;
       if (failed?.reason === "save-conflict") setConflict(true);
-      else toastManager.add({ type: "error", title: factoryFailureMessage(result) });
+      else factoryFailureToast(gt("Could not save the setup"), factoryFailureMessage(result));
       return { kind: "failed" };
     }
     if (!result.value.written) return { kind: "invalid", problems: result.value.problems };
@@ -215,8 +217,8 @@ function FactorySetup({
     savedAt !== null && definition.dataUpdatedAt < savedAt && definition.error === null;
 
   return (
-    <FactoryPage target={target} crumbs={crumbs}>
-      <div className="flex max-w-6xl flex-col gap-4">
+    <FactoryPage target={target} page={crumb} width="expanded">
+      <div className="flex flex-col gap-4">
         <SetupHeader data={data} tab={tab} onTab={setTab} />
         {definition.error === null ? null : (
           <Alert variant="error">
@@ -260,15 +262,21 @@ function FactorySetup({
           </Alert>
         ) : null}
         {!canSave ? (
-          <p role="status" className="text-muted-foreground text-sm">
-            <T>
-              You can look at this setup but not change it: saving needs permission to run commands
-              on this environment, since the files hold the commands the factory runs.
-            </T>
-          </p>
+          <Alert role="status">
+            <InfoIcon />
+            <AlertDescription>
+              <T>
+                You can look at this setup but not change it: saving needs permission to run
+                commands on this environment, since the files hold the commands the factory runs.
+              </T>
+            </AlertDescription>
+          </Alert>
         ) : null}
         {!data.exists ? (
           <Empty>
+            <EmptyMedia variant="icon">
+              <FactoryIcon />
+            </EmptyMedia>
             <EmptyHeader>
               <EmptyTitle>
                 <T>
@@ -288,6 +296,7 @@ function FactorySetup({
             // A save or a reload brings new files; the open editor starts over from them.
             key={data.diskHash}
             environmentId={environmentId}
+            projectId={projectId}
             folder={data.folder}
             files={data.files}
             readOnly={readOnly}
@@ -374,19 +383,19 @@ function SetupHeader({
         </p>
       </div>
       {data.uncommitted.length > 0 ? (
-        <div
-          role="status"
-          className="rounded-lg border border-dashed px-3 py-2 text-xs text-muted-foreground"
-        >
-          <p className="font-medium text-foreground">
+        <Alert variant="info" role="status">
+          <InfoIcon />
+          <AlertTitle>
             <T>Not committed. Review the diff and commit it yourself; the app never commits.</T>
-          </p>
-          <ul className="mt-1 flex flex-wrap gap-x-3 gap-y-0.5 font-mono">
-            {data.uncommitted.map((path) => (
-              <li key={path}>{path}</li>
-            ))}
-          </ul>
-        </div>
+          </AlertTitle>
+          <AlertDescription>
+            <ul className="flex flex-wrap gap-x-3 gap-y-0.5 font-mono text-xs">
+              {data.uncommitted.map((path) => (
+                <li key={path}>{path}</li>
+              ))}
+            </ul>
+          </AlertDescription>
+        </Alert>
       ) : null}
       {firstError === undefined ? null : (
         <Alert variant="error">
@@ -423,6 +432,8 @@ function FactoryFilesPanel({
   const [edits, setEdits] = useState<ReadonlyMap<string, string>>(new Map());
   const [problems, setProblems] = useState<ReadonlyArray<FactoryDefinitionProblem>>([]);
   const [busy, setBusy] = useState(false);
+  // Bumped by Discard, so the editor starts over from the saved text.
+  const [discards, setDiscards] = useState(0);
   const file = files.find((entry) => entry.path === path);
   const text = edits.get(path) ?? file?.content ?? "";
   const changed = [...edits.entries()].filter(
@@ -439,34 +450,73 @@ function FactoryFilesPanel({
         : [],
     );
   };
+  // A written save keeps its edits until the reloaded files replace them; they are not unsaved.
+  const dirty = changed.length > 0 && !refreshing;
+  useUnsavedChangesGuard(dirty);
+  const status = busy ? gt("Checking…") : dirty ? gt("Unsaved changes") : null;
   return (
     <div className="grid gap-4 md:grid-cols-[16rem_minmax(0,1fr)]">
-      <nav aria-label={gt("Setup files")} className="flex flex-col gap-0.5">
-        {files.map((entry) => (
-          <Button
-            key={entry.path}
-            variant={entry.path === path ? "secondary" : "ghost"}
-            size="sm"
-            className="justify-start"
-            onClick={() => setPath(entry.path)}
-          >
-            <span className="font-mono text-xs">
-              {entry.path}
-              {edits.has(entry.path) && edits.get(entry.path) !== entry.content ? " •" : ""}
-            </span>
-          </Button>
-        ))}
-      </nav>
+      <ul aria-label={gt("Setup files")} className="divide-y self-start rounded-lg border">
+        {files.map((entry) => {
+          const edited = edits.has(entry.path) && edits.get(entry.path) !== entry.content;
+          const broken = data.problems.some(
+            (problem) => problem.severity === "error" && problem.file === entry.path,
+          );
+          return (
+            <li key={entry.path}>
+              <button
+                type="button"
+                aria-current={entry.path === path ? "true" : undefined}
+                className={cn(
+                  "flex w-full items-center gap-3 px-3 py-2.5 text-start hover:bg-accent/50 focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring",
+                  entry.path === path && "bg-accent",
+                )}
+                onClick={() => setPath(entry.path)}
+              >
+                <FileCode2Icon className="size-4 shrink-0 text-muted-foreground" />
+                <span className="min-w-0 flex-1 truncate font-mono text-sm">{entry.path}</span>
+                {edited ? (
+                  <span className="shrink-0 text-muted-foreground text-xs">
+                    <T context="a setup file has edits not yet saved">Edited</T>
+                  </span>
+                ) : broken ? (
+                  <span className="shrink-0 font-medium text-destructive-foreground text-xs">
+                    <T>Does not load</T>
+                  </span>
+                ) : null}
+              </button>
+            </li>
+          );
+        })}
+      </ul>
       <div className="flex min-w-0 flex-col gap-3">
         {problems.length > 0 ? <FactoryProblemList problems={problems} /> : null}
-        <Textarea
-          aria-label={gt("Contents of {path}", { path })}
-          className="min-h-96"
-          value={text}
-          readOnly={readOnly || refreshing}
-          onChange={(event) => setEdits(new Map(edits).set(path, event.target.value))}
-        />
-        <div className="flex justify-end gap-2">
+        <Suspense
+          fallback={
+            <p className="p-6 text-sm text-muted-foreground" role="status">
+              <T>Loading the editor…</T>
+            </p>
+          }
+        >
+          <FactoryFileEditor
+            key={`${path}:${discards}`}
+            path={path}
+            text={text}
+            readOnly={readOnly || refreshing}
+            dirty={!refreshing && edits.has(path) && edits.get(path) !== file?.content}
+            problems={[...problems, ...data.problems.filter((problem) => problem.file === path)]}
+            onChange={(next) => setEdits(new Map(edits).set(path, next))}
+            onSave={() => {
+              if (!readOnly && !refreshing && changed.length > 0 && !busy) void submit();
+            }}
+          />
+        </Suspense>
+        <div className="flex items-center justify-end gap-2">
+          {status === null ? null : (
+            <span role="status" className="me-auto text-muted-foreground text-xs">
+              {status}
+            </span>
+          )}
           <Button
             variant="outline"
             size="sm"
@@ -474,6 +524,7 @@ function FactoryFilesPanel({
             onClick={() => {
               setEdits(new Map());
               setProblems([]);
+              setDiscards((count) => count + 1);
             }}
           >
             <T>Discard changes</T>
@@ -483,6 +534,7 @@ function FactoryFilesPanel({
             disabled={readOnly || refreshing || changed.length === 0 || busy}
             onClick={() => void submit()}
           >
+            {busy ? <Spinner size="sm" /> : null}
             <T>Save</T>
           </Button>
         </div>

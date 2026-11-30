@@ -17,10 +17,17 @@ import {
   type ProjectId,
 } from "@t3tools/contracts";
 import { Link, useNavigate } from "@tanstack/react-router";
-import { EllipsisIcon, PlusIcon, SlidersHorizontalIcon, TriangleAlertIcon } from "lucide-react";
+import {
+  EllipsisIcon,
+  FactoryIcon,
+  PlusIcon,
+  SlidersHorizontalIcon,
+  TriangleAlertIcon,
+} from "lucide-react";
 import { T, useGT, useMessages, Var } from "gt-react";
 import { useState } from "react";
 
+import { PullRequestSearchInput } from "~/components/pullRequest/PullRequestListFilters";
 import { Alert, AlertDescription, AlertTitle } from "~/components/ui/alert";
 import { Button } from "~/components/ui/button";
 import {
@@ -28,10 +35,11 @@ import {
   EmptyContent,
   EmptyDescription,
   EmptyHeader,
+  EmptyMedia,
   EmptyTitle,
 } from "~/components/ui/empty";
-import { Input } from "~/components/ui/input";
 import { Menu, MenuItem, MenuPopup, MenuTrigger } from "~/components/ui/menu";
+import { RefreshIcon } from "~/components/ui/refresh-icon";
 import { Skeleton } from "~/components/ui/skeleton";
 import { toastManager } from "~/components/ui/toast";
 import { ToggleGroup, ToggleGroupItem } from "~/components/ui/toggle-group";
@@ -53,6 +61,7 @@ import {
 } from "./factoryBoard.logic";
 import { FactoryNewTaskForm } from "./FactoryNewTaskForm";
 import { FactoryPage, useFactoryPageTarget } from "./FactoryPage";
+import { factoryFailureToast } from "./factoryToast";
 
 const newRequestId = newFactoryRequestId;
 
@@ -236,7 +245,10 @@ export function FactoryBoard({
       return next;
     });
     if (result._tag === "Failure") {
-      toastManager.add({ type: "error", title: factoryFailureMessage(result) });
+      factoryFailureToast(
+        gt("Could not move {key}", { key: card.key }),
+        factoryFailureMessage(result),
+      );
       return;
     }
     if (decision.to === "ready") say(gt("{key} is Ready.", { key: card.key }));
@@ -256,7 +268,7 @@ export function FactoryBoard({
       input: { requestId: newRequestId(), projectId },
     });
     if (result._tag === "Failure")
-      toastManager.add({ type: "error", title: factoryFailureMessage(result) });
+      factoryFailureToast(gt("Could not turn the factory on"), factoryFailureMessage(result));
     else board.refresh();
   };
 
@@ -267,7 +279,10 @@ export function FactoryBoard({
       input: { requestId: newRequestId(), taskId: card.taskId },
     });
     if (result._tag === "Failure") {
-      toastManager.add({ type: "error", title: factoryFailureMessage(result) });
+      factoryFailureToast(
+        gt("Could not archive {key}", { key: card.key }),
+        factoryFailureMessage(result),
+      );
       return;
     }
     // The board leaves archived tasks out, so the way back is offered here.
@@ -287,7 +302,10 @@ export function FactoryBoard({
             },
           }).then((undone) => {
             if (undone._tag === "Failure")
-              toastManager.add({ type: "error", title: factoryFailureMessage(undone) });
+              factoryFailureToast(
+                gt("Could not bring {key} back", { key: card.key }),
+                factoryFailureMessage(undone),
+              );
           }),
       },
     });
@@ -306,7 +324,7 @@ export function FactoryBoard({
       },
     });
     if (result._tag === "Failure")
-      toastManager.add({ type: "error", title: factoryFailureMessage(result) });
+      factoryFailureToast(gt("Could not turn the factory off"), factoryFailureMessage(result));
     else {
       say(gt("The factory is off for {project}. Its tasks are kept.", { project: title }));
       board.refresh();
@@ -324,13 +342,12 @@ export function FactoryBoard({
   const header = (
     <div className="flex flex-wrap items-center gap-2">
       <div className="min-w-40 flex-[0_1_15rem]">
-        <Input
-          type="search"
-          size="sm"
+        <PullRequestSearchInput
           value={query}
-          onChange={(event) => setQuery(event.target.value)}
+          label={gt("Search tasks")}
           placeholder={gt("Search tasks")}
-          aria-label={gt("Search tasks")}
+          onChange={setQuery}
+          onSubmit={setQuery}
         />
       </div>
       <ToggleGroup
@@ -397,9 +414,15 @@ export function FactoryBoard({
   );
 
   let body: React.ReactNode;
+  const emptyMedia = (
+    <EmptyMedia variant="icon">
+      <FactoryIcon />
+    </EmptyMedia>
+  );
   if (state === null && turnedOff) {
     body = (
       <Empty>
+        {emptyMedia}
         <EmptyHeader>
           <EmptyTitle>
             <T>The factory is off in this project</T>
@@ -418,6 +441,7 @@ export function FactoryBoard({
   } else if (state === null && notEnabled) {
     body = (
       <Empty>
+        {emptyMedia}
         <EmptyHeader>
           <EmptyTitle>
             <T>No factory in this project yet</T>
@@ -439,6 +463,7 @@ export function FactoryBoard({
   } else if (state === null && board.error !== null) {
     body = (
       <Empty role="alert">
+        {emptyMedia}
         <EmptyHeader>
           <EmptyTitle>
             <T>The board could not be loaded</T>
@@ -446,7 +471,8 @@ export function FactoryBoard({
           <EmptyDescription>{board.error}</EmptyDescription>
         </EmptyHeader>
         <EmptyContent>
-          <Button variant="outline" onClick={() => board.refresh()}>
+          <Button size="sm" variant="outline" onClick={() => board.refresh()}>
+            <RefreshIcon size="sm" />
             <T>Try again</T>
           </Button>
         </EmptyContent>

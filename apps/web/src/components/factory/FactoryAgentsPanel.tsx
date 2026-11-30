@@ -2,6 +2,7 @@ import type {
   EnvironmentId,
   FactoryDefinitionFile,
   FactoryDefinitionProblem,
+  ProjectId,
 } from "@t3tools/contracts";
 import {
   EMPTY_FACTORY_AGENT,
@@ -30,9 +31,11 @@ import {
   SelectTrigger,
   SelectValue,
 } from "~/components/ui/select";
+import { Spinner } from "~/components/ui/spinner";
 import { Switch } from "~/components/ui/switch";
 import { Textarea } from "~/components/ui/textarea";
 import { toastManager } from "~/components/ui/toast";
+import { requestConfirmDialog } from "~/confirmDialog";
 import { cn } from "~/lib/utils";
 import { useServerConfigs } from "~/state/entities";
 
@@ -44,12 +47,15 @@ import {
   modeLabel,
   splitFactoryAgentProblems,
 } from "./factorySetup.logic";
+import { FactoryModelPicker } from "./FactoryModelPicker";
 import { type FactorySave, FactoryProblemList } from "./FactoryProblemList";
+import { useUnsavedChangesGuard } from "./useUnsavedChangesGuard";
 
 const NEW_AGENT = "\0new";
 
 export function FactoryAgentsPanel({
   environmentId,
+  projectId,
   folder,
   files,
   readOnly,
@@ -59,6 +65,7 @@ export function FactoryAgentsPanel({
   refreshing,
 }: {
   readonly environmentId: EnvironmentId;
+  readonly projectId: ProjectId;
   readonly folder: string;
   readonly files: ReadonlyArray<FactoryDefinitionFile>;
   readonly readOnly: boolean;
@@ -85,7 +92,7 @@ export function FactoryAgentsPanel({
   return (
     <div className="grid gap-4 md:grid-cols-[17rem_minmax(0,1fr)]">
       <section aria-label={gt("Agents")} className="flex flex-col gap-2">
-        <ul className="flex flex-col gap-1">
+        <ul className="divide-y rounded-lg border">
           {agents.map((entry) => (
             <li key={entry.name}>
               <button
@@ -93,14 +100,12 @@ export function FactoryAgentsPanel({
                 aria-current={entry.name === selected ? "true" : undefined}
                 onClick={() => setSelected(entry.name)}
                 className={cn(
-                  "flex w-full flex-col items-start gap-0.5 rounded-lg border px-3 py-2 text-start text-sm",
-                  entry.name === selected
-                    ? "border-primary/40 bg-accent"
-                    : "border-transparent hover:bg-accent/60",
+                  "flex w-full flex-col items-start gap-0.5 px-3 py-2.5 text-start text-sm hover:bg-accent/50 focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring",
+                  entry.name === selected && "bg-accent",
                 )}
               >
                 <span className="flex w-full items-center gap-2">
-                  <span className="font-medium font-mono text-xs">{entry.name}</span>
+                  <span className="font-mono text-sm">{entry.name}</span>
                   {entry.model === null ? null : (
                     <span className="ms-auto truncate text-muted-foreground text-xs">
                       {entry.model}
@@ -127,9 +132,10 @@ export function FactoryAgentsPanel({
         </Button>
       </section>
       {refreshing ? (
-        <p role="status" className="rounded-xl border p-4 text-muted-foreground text-sm">
+        <div role="status" className="flex items-center gap-2 p-4 text-muted-foreground text-sm">
+          <Spinner size="sm" />
           <T>Loading the saved files…</T>
-        </p>
+        </div>
       ) : (
         <AgentEditor
           key={selected}
@@ -138,6 +144,8 @@ export function FactoryAgentsPanel({
           uses={selected === NEW_AGENT ? [] : (uses.get(selected) ?? [])}
           skills={factorySkillNames(files)}
           instanceServers={instanceServers}
+          environmentId={environmentId}
+          projectId={projectId}
           folder={folder}
           readOnly={readOnly}
           save={save}
@@ -177,6 +185,8 @@ function AgentEditor({
   uses,
   skills,
   instanceServers,
+  environmentId,
+  projectId,
   folder,
   readOnly,
   save,
@@ -187,6 +197,8 @@ function AgentEditor({
   readonly uses: ReadonlyArray<FactoryAgentUse>;
   readonly skills: ReadonlyArray<string>;
   readonly instanceServers: ReadonlyArray<string>;
+  readonly environmentId: EnvironmentId;
+  readonly projectId: ProjectId;
   readonly folder: string;
   readonly readOnly: boolean;
   readonly save: FactorySave;
@@ -210,6 +222,10 @@ function AgentEditor({
     on ? [...list, item] : list.filter((entry) => entry !== item);
   const isNew = agent === null;
   const renamed = !isNew && name !== agent.name;
+  const [loaded] = useState(draft);
+  useUnsavedChangesGuard(
+    !busy && (name !== (agent?.name ?? "") || JSON.stringify(draft) !== JSON.stringify(loaded)),
+  );
 
   const refuseInUse = (action: "remove" | "rename") => {
     toastManager.add({
@@ -253,6 +269,13 @@ function AgentEditor({
   const remove = async () => {
     if (agent === null) return;
     if (uses.length > 0) return refuseInUse("remove");
+    const message = gt("Remove {agent}? Its file is deleted from {folder}/.", {
+      agent: agent.name,
+      folder,
+    });
+    const confirmed =
+      (await requestConfirmDialog(message, { variant: "destructive" })) ?? window.confirm(message);
+    if (!confirmed) return;
     setBusy(true);
     const outcome = await save([{ path: agent.path, content: null }]);
     setBusy(false);
@@ -339,37 +362,23 @@ function AgentEditor({
             onChange={(event) => edit({ description: event.target.value })}
           />
         </Field>
-        <Field
-          id="agent-model"
-          label={gt("Model")}
-          hint={gt("Empty uses the project default")}
-          problems={byField.get("model")}
-        >
-          <div className="flex gap-2">
-            <Input
-              aria-label={gt("Provider instance")}
-              font="mono"
-              className="w-40 shrink-0"
-              value={draft.model?.instanceId ?? ""}
+        <Field id="agent-model" label={gt("Model")} problems={byField.get("model")}>
+          {/* The picker's trigger takes no id, so the label and the problem attach to its group. */}
+          <div
+            id="agent-model"
+            role="group"
+            aria-labelledby="agent-model-label"
+            aria-describedby={byField.has("model") ? "agent-model-problem" : undefined}
+          >
+            <FactoryModelPicker
+              environmentId={environmentId}
+              projectId={projectId}
+              value={draft.model}
+              emptyLabel={gt("The project's default")}
+              resetLabel={gt("Use the project default")}
+              ariaLabel={gt("Model")}
               readOnly={readOnly}
-              placeholder="claudeAgent"
-              aria-invalid={byField.has("model") || undefined}
-              onChange={(event) =>
-                edit({ model: { instanceId: event.target.value, model: draft.model?.model ?? "" } })
-              }
-            />
-            <Input
-              id="agent-model"
-              font="mono"
-              value={draft.model?.model ?? ""}
-              readOnly={readOnly}
-              placeholder="claude-sonnet-5-5"
-              aria-invalid={byField.has("model") || undefined}
-              onChange={(event) =>
-                edit({
-                  model: { instanceId: draft.model?.instanceId ?? "", model: event.target.value },
-                })
-              }
+              onChange={(model) => edit({ model })}
             />
           </div>
         </Field>
@@ -549,6 +558,7 @@ function AgentEditor({
 
       <div className="flex justify-end gap-2">
         <Button type="submit" size="sm" disabled={readOnly || busy}>
+          {busy ? <Spinner size="sm" /> : null}
           {isNew ? <T>Add agent</T> : <T>Save</T>}
         </Button>
       </div>
@@ -571,7 +581,7 @@ function Field({
 }) {
   return (
     <div className="flex min-w-0 flex-col gap-1.5">
-      <Label htmlFor={id}>
+      <Label htmlFor={id} id={`${id}-label`}>
         {label}
         {hint === undefined ? null : (
           <span className="font-normal text-muted-foreground"> · {hint}</span>
@@ -579,7 +589,11 @@ function Field({
       </Label>
       {children}
       {problems === undefined || problems.length === 0 ? null : (
-        <p id={`${id}-problem`} className="flex gap-1 text-destructive-foreground text-xs">
+        <p
+          id={`${id}-problem`}
+          role="alert"
+          className="flex gap-1 text-destructive-foreground text-xs"
+        >
           <TriangleAlertIcon aria-hidden className="mt-0.5 size-3 shrink-0" />
           <span>{problems.join(" ")}</span>
         </p>
@@ -644,7 +658,11 @@ function CheckList({
       </div>
       {footer}
       {problems === undefined || problems.length === 0 ? null : (
-        <p id={`${id}-problem`} className="flex gap-1 text-destructive-foreground text-xs">
+        <p
+          id={`${id}-problem`}
+          role="alert"
+          className="flex gap-1 text-destructive-foreground text-xs"
+        >
           <TriangleAlertIcon aria-hidden className="mt-0.5 size-3 shrink-0" />
           <span>{problems.join(" ")}</span>
         </p>

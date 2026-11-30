@@ -1,5 +1,8 @@
 import type { FactoryDefinitionProblem } from "@t3tools/contracts";
 import { T } from "gt-react";
+import { TriangleAlertIcon } from "lucide-react";
+
+import { Alert, AlertDescription, AlertTitle } from "~/components/ui/alert";
 
 /** What a save answers: written, refused with the folder's problems, or not sent at all. */
 export type FactorySaveOutcome =
@@ -18,23 +21,23 @@ export function FactoryProblemList({
   readonly problems: ReadonlyArray<FactoryDefinitionProblem>;
 }) {
   return (
-    <div
-      role="alert"
-      className="rounded-lg border border-destructive/32 bg-destructive/4 px-3 py-2 text-sm"
-    >
-      <p className="font-medium text-destructive-foreground">
+    <Alert variant="error" role="alert">
+      <TriangleAlertIcon />
+      <AlertTitle>
         <T>Not saved. The setup would not work with this change:</T>
-      </p>
-      <ul className="mt-1 space-y-0.5 text-muted-foreground">
-        {problems.map((problem) => (
-          <li key={`${problem.file}:${problem.path}:${problem.message}`}>
-            {problem.file === undefined ? null : (
-              <span className="font-mono text-foreground text-xs">{problem.file} </span>
-            )}
-            {problem.message}
-          </li>
-        ))}
-      </ul>
-    </div>
+      </AlertTitle>
+      <AlertDescription>
+        <ul className="space-y-0.5">
+          {problems.map((problem) => (
+            <li key={`${problem.file}:${problem.path}:${problem.message}`}>
+              {problem.file === undefined ? null : (
+                <span className="font-mono text-xs">{problem.file} </span>
+              )}
+              {problem.message}
+            </li>
+          ))}
+        </ul>
+      </AlertDescription>
+    </Alert>
   );
 }
