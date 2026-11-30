@@ -17,7 +17,7 @@ import { Button, InlineButton } from "~/components/ui/button";
 import { Label } from "~/components/ui/label";
 import { Textarea } from "~/components/ui/textarea";
 import { toastManager } from "~/components/ui/toast";
-import { RelativeLabel } from "~/components/workflows/WorkflowRunFeed";
+import { RelativeTime } from "~/components/RelativeTime";
 import { requestConfirmDialog } from "~/confirmDialog";
 import { factory } from "~/state/factory";
 import { useAtomCommand } from "~/state/use-atom-command";
@@ -250,7 +250,7 @@ export function FactoryNeedsYou({
             <T>
               Asked{" "}
               <Var>
-                <RelativeLabel value={question.askedAt} />
+                <RelativeTime timestamp={question.askedAt} />
               </Var>
             </T>
           ) : (
@@ -258,7 +258,7 @@ export function FactoryNeedsYou({
               <T>
                 <Var>{source.title}</Var> · asked{" "}
                 <Var>
-                  <RelativeLabel value={question.askedAt} />
+                  <RelativeTime timestamp={question.askedAt} />
                 </Var>
               </T>{" "}
               ·{" "}

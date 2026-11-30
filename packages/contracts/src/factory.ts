@@ -12,6 +12,7 @@ import {
   TrimmedString,
 } from "./baseSchemas.ts";
 import { RuntimeMode } from "./providerPolicy.ts";
+import { PullRequestCheckStatus } from "./pullRequest.ts";
 
 export const FACTORY_WS_METHODS = {
   boardSubscribe: "factory.board.subscribe",
@@ -532,7 +533,7 @@ export const FactoryTaskChangesResult = Schema.Struct({
       url: Schema.String,
       title: Schema.String,
       state: Schema.Literals(["open", "closed", "merged"]),
-      checks: Schema.Array(Schema.Struct({ name: Schema.String, status: Schema.String })),
+      checks: Schema.Array(Schema.Struct({ name: Schema.String, status: PullRequestCheckStatus })),
     }),
   ),
 });

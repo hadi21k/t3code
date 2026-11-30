@@ -1,15 +1,26 @@
-import { FileDiff } from "@pierre/diffs/react";
 import type { EnvironmentId, FactoryTaskChangesResult, ProjectId } from "@t3tools/contracts";
 import { T, useGT, useMessages, Var } from "gt-react";
-import { ExternalLinkIcon, RefreshCwIcon } from "lucide-react";
+import { ExternalLinkIcon, RefreshCwIcon, TriangleAlertIcon } from "lucide-react";
 import type { ReactNode } from "react";
 
-import { DiffWorkerPoolProvider } from "~/components/DiffWorkerPoolProvider";
-import { Badge } from "~/components/ui/badge";
+import { StyledDiffCodeView } from "~/components/diffs/StyledDiffCodeView";
+import {
+  PullRequestCheckStatusIcon,
+  PullRequestDiffStat,
+  pullRequestCheckStatusLabel,
+  resolvePullRequestState,
+} from "~/components/pullRequest/pullRequestPresentation";
+import { Alert, AlertAction, AlertDescription, AlertTitle } from "~/components/ui/alert";
 import { Button } from "~/components/ui/button";
 import { Skeleton } from "~/components/ui/skeleton";
 import { useRenderedAppearance } from "~/hooks/useTheme";
-import { getRenderablePatch, resolveDiffThemeName, resolveFileDiffPath } from "~/lib/diffRendering";
+import { cn } from "~/lib/utils";
+import {
+  fnv1a32,
+  getRenderablePatch,
+  resolveDiffThemeName,
+  resolveFileDiffPath,
+} from "~/lib/diffRendering";
 import { PREFERRED_HIGHLIGHTER } from "~/lib/syntaxHighlighting";
 import { factory } from "~/state/factory";
 import { useEnvironmentQuery } from "~/state/query";
@@ -36,15 +47,18 @@ function ChangesFrame({
         <Skeleton className="h-24 w-full" />
       </div>
     ) : (
-      <div role="alert" className="flex flex-col items-start gap-2 rounded-lg border bg-card p-3">
-        <p>
+      <Alert variant="error">
+        <TriangleAlertIcon aria-hidden />
+        <AlertTitle>
           <T>The changes could not be read.</T>
-        </p>
-        <p className="text-muted-foreground text-xs">{query.error}</p>
-        <Button size="sm" variant="outline" onClick={() => query.refresh()}>
-          <T>Try again</T>
-        </Button>
-      </div>
+        </AlertTitle>
+        <AlertDescription>{query.error}</AlertDescription>
+        <AlertAction>
+          <Button size="sm" variant="outline" onClick={() => query.refresh()}>
+            <T>Try again</T>
+          </Button>
+        </AlertAction>
+      </Alert>
     );
   }
   return (
@@ -86,6 +100,7 @@ function ChangesBody({ data }: { readonly data: FactoryTaskChangesResult }) {
   const deletions = data.files.reduce((sum, file) => sum + file.deletions, 0);
   const patch =
     data.files.length === 0 ? null : getRenderablePatch(data.patch, "factory-task", {}, resolve);
+  const patchVersion = fnv1a32(data.patch);
   return (
     <>
       <section className="rounded-lg border bg-card">
@@ -100,14 +115,13 @@ function ChangesBody({ data }: { readonly data: FactoryTaskChangesResult }) {
           </span>
           {data.files.length > 0 ? (
             <span
-              className="ms-auto tabular-nums"
+              className="ms-auto"
               aria-label={gt("{additions} lines added, {deletions} removed", {
                 additions,
                 deletions,
               })}
             >
-              <span className="text-success-foreground">+{additions}</span>{" "}
-              <span className="text-destructive-foreground">−{deletions}</span>
+              <PullRequestDiffStat additions={additions} deletions={deletions} />
             </span>
           ) : null}
         </div>
@@ -123,36 +137,44 @@ function ChangesBody({ data }: { readonly data: FactoryTaskChangesResult }) {
                 className="flex gap-2.5 border-b px-3 py-1.5 font-mono text-xs last:border-b-0"
               >
                 <span className="min-w-0 wrap-anywhere">{file.path}</span>
-                <span className="ms-auto shrink-0 tabular-nums text-muted-foreground">
-                  +{file.additions} −{file.deletions}
-                </span>
+                <PullRequestDiffStat
+                  className="ms-auto shrink-0"
+                  additions={file.additions}
+                  deletions={file.deletions}
+                />
               </li>
             ))}
           </ul>
         )}
       </section>
       {data.truncated ? (
-        <p className="rounded-lg border border-warning/32 bg-warning/8 px-3 py-2 text-warning-foreground text-xs">
-          <T>The patch is too large to show whole; it is cut short. The file list is complete.</T>
-        </p>
+        <Alert variant="warning">
+          <TriangleAlertIcon aria-hidden />
+          <AlertDescription>
+            <T>The patch is too large to show whole; it is cut short. The file list is complete.</T>
+          </AlertDescription>
+        </Alert>
       ) : null}
       {patch?.kind === "files" ? (
-        <DiffWorkerPoolProvider>
-          <div className="flex flex-col gap-3">
-            {patch.files.map((fileDiff) => (
-              <FileDiff
-                key={resolveFileDiffPath(fileDiff)}
-                fileDiff={fileDiff}
-                options={{
-                  collapsed: false,
-                  diffStyle: "unified",
-                  theme: resolveDiffThemeName(appearance),
-                  preferredHighlighter: PREFERRED_HIGHLIGHTER,
-                }}
-              />
-            ))}
-          </div>
-        </DiffWorkerPoolProvider>
+        <div className="h-[70vh] min-h-96 overflow-hidden rounded-lg border">
+          {/* The viewer must own its scroll element to position virtual rows within it. */}
+          <StyledDiffCodeView
+            className="h-full overflow-auto"
+            items={patch.files.map((fileDiff) => ({
+              id: resolveFileDiffPath(fileDiff),
+              type: "diff" as const,
+              fileDiff,
+              version: patchVersion,
+            }))}
+            options={{
+              diffStyle: "unified",
+              theme: resolveDiffThemeName(appearance),
+              themeType: appearance,
+              preferredHighlighter: PREFERRED_HIGHLIGHTER,
+              stickyHeaders: true,
+            }}
+          />
+        </div>
       ) : patch?.kind === "raw" ? (
         <div className="flex flex-col gap-1.5">
           <p className="text-muted-foreground text-xs">{patch.reason}</p>
@@ -164,8 +186,6 @@ function ChangesBody({ data }: { readonly data: FactoryTaskChangesResult }) {
     </>
   );
 }
-
-const STATE_BADGE = { open: "success", merged: "info", closed: "secondary" } as const;
 
 export function FactoryTaskPullRequest({
   environmentId,
@@ -182,6 +202,7 @@ export function FactoryTaskPullRequest({
 
 function PullRequestBody({ data }: { readonly data: FactoryTaskChangesResult }) {
   const gt = useGT();
+  const resolve = useMessages();
   const pr = data.pullRequest;
   if (pr === null) {
     return (
@@ -190,18 +211,15 @@ function PullRequestBody({ data }: { readonly data: FactoryTaskChangesResult }) 
       </p>
     );
   }
-  const stateLabel = {
-    open: gt("Open", { $context: "pull request state" }),
-    merged: gt("Merged", { $context: "pull request state" }),
-    closed: gt("Closed", { $context: "pull request state" }),
-  }[pr.state];
+  const state = resolvePullRequestState({ state: pr.state, isDraft: false }, resolve);
   return (
     <section className="flex flex-col gap-3 rounded-lg border bg-card p-3.5">
       <div className="flex flex-wrap items-center gap-2">
+        <state.Icon aria-hidden className={cn("size-4 shrink-0", state.toneClassName)} />
         <h2 className="min-w-0 font-semibold">
           #{pr.number} · {pr.title}
         </h2>
-        <Badge variant={STATE_BADGE[pr.state]}>{stateLabel}</Badge>
+        <span className={cn("text-xs", state.toneClassName)}>{state.label}</span>
         <Button
           size="xs"
           variant="outline"
@@ -214,7 +232,7 @@ function PullRequestBody({ data }: { readonly data: FactoryTaskChangesResult }) 
       </div>
       {pr.checks.length === 0 ? (
         <p className="text-muted-foreground">
-          <T>No checks reported.</T>
+          <T>No checks reported</T>
         </p>
       ) : (
         <ul aria-label={gt("Checks")} className="flex flex-col rounded-md border">
@@ -223,8 +241,11 @@ function PullRequestBody({ data }: { readonly data: FactoryTaskChangesResult }) 
               key={check.name}
               className="flex items-center gap-2.5 border-b px-3 py-1.5 last:border-b-0"
             >
+              <PullRequestCheckStatusIcon status={check.status} />
               <span className="min-w-0 flex-1 wrap-anywhere">{check.name}</span>
-              <span className="shrink-0 text-muted-foreground text-xs">{check.status}</span>
+              <span className="shrink-0 text-muted-foreground text-xs">
+                {pullRequestCheckStatusLabel({ status: check.status, url: null }, resolve)}
+              </span>
             </li>
           ))}
         </ul>

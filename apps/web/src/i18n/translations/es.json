@@ -13583,6 +13583,7 @@
   "b7df38b7d8792d78": "Abrir guía",
   "9e91e9a77b664e4e": "No se pudo iniciar una guía de revisión",
   "00db80ee1729e81d": "En pausa hasta {time}",
+  "1c4abfab340fc101": "¿Cancelar esta ejecución?\nLa tarea vuelve al Backlog con su historial.",
   "028c3431490ed404": "Ejecución cancelada. La tarea vuelve al Backlog con su historial.",
   "6ce7fbe5798bae31": "Reanudada. La ejecución continúa.",
   "d00871e3151e8091": "Solicitar cambios",

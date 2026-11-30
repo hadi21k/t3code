@@ -57,29 +57,17 @@ const MARKS = { done: "✓", now: "●", gate: "◆", skipped: "–", failed: "�
 
 const STEP_STATE: Record<
   FactoryPipelineStep["state"],
-  { readonly word: string; readonly className: string }
+  {
+    readonly word: string;
+    readonly variant: "success" | "info" | "warning" | "error" | "secondary" | "outline";
+  }
 > = {
-  done: { word: msg("done", { $context: "a factory stage state" }), className: "text-foreground" },
-  now: {
-    word: msg("running now", { $context: "a factory stage state" }),
-    className: "border-primary bg-primary/8 font-semibold text-primary",
-  },
-  gate: {
-    word: msg("waiting for you", { $context: "a factory stage state" }),
-    className: "border-warning/48 bg-warning/8 font-semibold text-warning-foreground",
-  },
-  skipped: {
-    word: msg("skipped", { $context: "a factory stage state" }),
-    className: "border-dashed text-muted-foreground",
-  },
-  failed: {
-    word: msg("failed", { $context: "a factory stage state" }),
-    className: "border-destructive/48 bg-destructive/8 font-semibold text-destructive-foreground",
-  },
-  todo: {
-    word: msg("not started", { $context: "a factory stage state" }),
-    className: "text-muted-foreground",
-  },
+  done: { word: msg("done", { $context: "a factory stage state" }), variant: "success" },
+  now: { word: msg("running now", { $context: "a factory stage state" }), variant: "info" },
+  gate: { word: msg("waiting for you", { $context: "a factory stage state" }), variant: "warning" },
+  skipped: { word: msg("skipped", { $context: "a factory stage state" }), variant: "secondary" },
+  failed: { word: msg("failed", { $context: "a factory stage state" }), variant: "error" },
+  todo: { word: msg("not started", { $context: "a factory stage state" }), variant: "outline" },
 };
 
 const VERDICT: Record<
@@ -437,16 +425,12 @@ function FactoryTask({
         {task.pipeline.length > 0 ? (
           <ol aria-label={gt("Stages")} className="flex flex-wrap gap-1.5">
             {task.pipeline.map((step) => (
-              <li
-                key={step.stage}
-                className={cn(
-                  "inline-flex h-6.5 items-center gap-1.5 rounded-full border px-2.5 text-xs",
-                  STEP_STATE[step.state].className,
-                )}
-              >
-                <span aria-hidden>{MARKS[step.state]}</span>
-                {step.title}
-                <span className="sr-only">, {resolve(STEP_STATE[step.state].word)}</span>
+              <li key={step.stage}>
+                <Badge size="lg" variant={STEP_STATE[step.state].variant}>
+                  <span aria-hidden>{MARKS[step.state]}</span>
+                  {step.title}
+                  <span className="sr-only">, {resolve(STEP_STATE[step.state].word)}</span>
+                </Badge>
               </li>
             ))}
           </ol>
@@ -632,15 +616,16 @@ function FactoryTask({
                         </span>
                       )}
                       {entry.link?.url === undefined ? null : (
-                        <a
-                          href={entry.link.url}
-                          target="_blank"
-                          rel="noreferrer"
-                          className="inline-flex items-center gap-1 text-primary text-xs hover:underline"
-                        >
-                          <T>Open link</T>
-                          <ExternalLinkIcon aria-hidden className="size-3" />
-                        </a>
+                        <span className="text-xs">
+                          <InlineButton
+                            render={
+                              <a href={entry.link.url} target="_blank" rel="noreferrer noopener" />
+                            }
+                          >
+                            <T>Open link</T>
+                            <ExternalLinkIcon aria-hidden className="size-3" />
+                          </InlineButton>
+                        </span>
                       )}
                     </span>
                   </li>
