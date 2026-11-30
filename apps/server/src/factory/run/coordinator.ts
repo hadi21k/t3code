@@ -61,8 +61,8 @@ export const resolveStage = (
 };
 
 /**
- * What the coordinator may choose (tech-spec 6.3, rule 1): the current stage's `next` (which
- * holds its `onFail`), or `[start]`. A gate that is off is passed through to its `next`; an
+ * What the coordinator may choose (tech-spec 6.3, rule 1): the current stage's `next`, only its
+ * `onFail` after a failure, or `[start]`. A gate that is off is passed through to its `next`; an
  * optional stage also opens its own `next`, recorded as skipped. A gate that is on is never
  * skipped.
  */
@@ -72,7 +72,14 @@ export function allowedMovesOf(
   enabledGates: ReadonlyArray<string>,
 ): { readonly allowed: ReadonlyArray<AllowedMove>; readonly fallback: string | null } {
   const from = situation.after === null ? null : (stageOf(definition, situation.after) ?? null);
-  const base = from === null ? [definition.start] : from.next;
+  // After a failed result only `onFail` is open: task text or check output must not be able to
+  // talk the coordinator past a failed check.
+  const base =
+    from === null
+      ? [definition.start]
+      : situation.failed && from.onFail !== null
+        ? [from.onFail]
+        : from.next;
   const allowed = new Map<string, AllowedMove>();
   const visit = (name: string, skipped: ReadonlyArray<string>, seen: ReadonlySet<string>) => {
     const stage = stageOf(definition, name);
@@ -93,7 +100,8 @@ export function allowedMovesOf(
       ? definition.start
       : situation.failed && from.onFail !== null
         ? from.onFail
-        : (from.next[0] ?? null);
+        : // A stage with no `next` runs again, as the fixed path always did.
+          (from.next[0] ?? from.name);
   return {
     allowed: [...allowed.values()],
     fallback: preferred === null ? null : resolveStage(definition, preferred, enabledGates),
@@ -323,7 +331,7 @@ export function coordinatorBrief(input: {
         ...(input.fallback === null ? [] : [`Default next stage: \`${input.fallback}\`.`]),
         "",
         "Choose exactly one move:",
-        '- `kind: "run"` with `stage` set to one of the stage names above. Any other stage is refused. A gate is never skipped.',
+        '- `kind: "run"` with `stage` set to one of the names after "You may choose". Any other stage is refused. A gate is never skipped.',
         "- Prefer the default next stage. Skip an optional stage only when its guidance says this task does not need it.",
         "- After a failed check or review, choose the stage that fixes the work, and put in `brief` the failing output or finding its agent needs.",
         '- `kind: "ask"` with `stage: null` and the question in `brief`, one plain sentence, only when no agent could answer it from the task, the repository or its docs. The task stops until the owner answers.',

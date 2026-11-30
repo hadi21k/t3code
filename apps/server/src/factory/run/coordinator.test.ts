@@ -65,6 +65,7 @@ describe("coordinator move checks", () => {
     ],
     ["a gate's next after it", after("approve"), run("pr"), "Run pr"],
     ["a stage not in next", after("build"), run("review"), "Refused not-allowed"],
+    ["moving on after a failed check", after("checks", true), run("review"), "Refused not-allowed"],
     ["skipping a required stage", START, run("checks"), "Refused not-allowed"],
     ["skipping a gate that is on", after("review"), run("pr"), "Refused gate-skipped"],
     ["a stage the workflow lacks", after("build"), run("deploy"), "Refused unknown-stage"],

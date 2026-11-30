@@ -46,7 +46,7 @@ const helperOf = (definition: FrozenDefinition, helper: FrozenAgent): AgentProfi
   };
 };
 
-/** A coordinator turn as a stage: its agent, read-only, 15 minutes unless the agent says less. */
+/** A coordinator turn as a stage: its agent, read-only, its agent's timeout or 15 minutes. */
 export const coordinatorStageOf = (definition: FrozenDefinition): FrozenStage => {
   const agent = definition.agents[definition.coordinatorAgent];
   return {

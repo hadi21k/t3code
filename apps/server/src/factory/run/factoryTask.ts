@@ -180,46 +180,43 @@ export const factoryTask = (port: FactoryStepPort["Service"], version: 1 | 2 = 2
         });
         pos.turnsAllowed += definition.maxIterations;
       }
+      // Not `launch:<stage>:<n>`: a stage may be named "coordinator".
       const launch = yield* step(
-        `launch:coordinator:${t}`,
+        `coordinator-launch:${t}`,
         { returns: json<StageLaunch>() },
         port.launch(p, definition, definition.coordinatorAgent, setup, "coordinator"),
       );
-      if (launch.blocked !== null) {
-        yield* askOwner(p, runId, `question:coordinator:${t}:blocked`, {
-          title: launch.blocked,
-          kind: "question",
-          choices: [{ value: "answer", requireReason: true }],
-          data: { stage: null },
-        });
-        continue;
-      }
-      const proposed = yield* within(
-        FACTORY_POOL,
-        { limit: setup.poolSize },
-        agent.try(`coordinator:${t}`, {
-          brief: coordinatorBrief({
-            definition,
-            setup,
-            event: happened,
-            results: pos.history,
-            answers: pos.answers,
-            refused,
-            allowed,
-            fallback,
-          }),
-          returns: CoordinatorMove,
-          timeout: duration(launch.timeout),
-          project: p.projectId,
-          title: `${setup.key} Coordinator`,
-          ...(launch.model === null ? {} : { model: launch.model }),
-          runtimeMode: launch.runtimeMode,
-          interactionMode: "plan",
-          agentProfile: launch.agentProfile,
-          toolOverrides: launch.toolOverrides,
-          workspace: { type: "root" as const },
-        }),
-      );
+      // A coordinator that cannot start counts as a refused move (tech-spec 6.1), so the
+      // default next stage still comes after three.
+      const proposed =
+        launch.blocked !== null
+          ? { outcome: "failed" as const, reason: launch.blocked, thread: undefined }
+          : yield* within(
+              FACTORY_POOL,
+              { limit: setup.poolSize },
+              agent.try(`coordinator:${t}`, {
+                brief: coordinatorBrief({
+                  definition,
+                  setup,
+                  event: happened,
+                  results: pos.history,
+                  answers: pos.answers,
+                  refused,
+                  allowed,
+                  fallback,
+                }),
+                returns: CoordinatorMove,
+                timeout: duration(launch.timeout),
+                project: p.projectId,
+                title: `${setup.key} Coordinator`,
+                ...(launch.model === null ? {} : { model: launch.model }),
+                runtimeMode: launch.runtimeMode,
+                interactionMode: "plan",
+                agentProfile: launch.agentProfile,
+                toolOverrides: launch.toolOverrides,
+                workspace: { type: "root" as const },
+              }),
+            );
       const move = proposed.outcome === "done" ? proposed.value : null;
       const threadId = proposed.thread?.threadId ?? null;
       const checked = checkMove({
@@ -231,20 +228,28 @@ export const factoryTask = (port: FactoryStepPort["Service"], version: 1 | 2 = 2
         ...(proposed.outcome === "failed" ? { failure: proposed.reason } : {}),
         budgetSpent: (name) => {
           const stage = stageOf(definition, name);
-          return stage !== undefined && (pos.failures.get(name) ?? 0) > allowanceOf(stage, pos);
+          // A stage with no retries is never "spent": the owner's Resume runs it again.
+          return (
+            stage !== undefined &&
+            stage.retries > 0 &&
+            (pos.failures.get(name) ?? 0) > allowanceOf(stage, pos)
+          );
         },
       });
       const proposal = { kind: move?.kind ?? null, stage: move?.stage ?? null };
       if (checked._tag === "Run") {
-        const fresh = pos.answers.slice(pos.answersPassed);
-        pos.answersPassed = pos.answers.length;
-        const note = [
-          move?.brief.trim() ?? "",
-          ...fresh.map(
-            (a) => `The owner was asked: ${a.question}\nThe owner answered: ${a.answer}`,
-          ),
-        ].filter((part) => part.length > 0);
-        pos.note = note.length === 0 ? null : note.join("\n\n");
+        // Only an agent reads a note; the owner's answers wait for the next agent stage.
+        if (stageOf(definition, checked.stage)?.kind === "agent") {
+          const fresh = pos.answers.slice(pos.answersPassed);
+          pos.answersPassed = pos.answers.length;
+          const note = [
+            move?.brief.trim() ?? "",
+            ...fresh.map(
+              (a) => `The owner was asked: ${a.question}\nThe owner answered: ${a.answer}`,
+            ),
+          ].filter((part) => part.length > 0);
+          pos.note = note.length === 0 ? null : note.join("\n\n");
+        }
         yield* event(p, runId, `ev:decided:${t}`, {
           kind: "coordinator.decided",
           actor: "coordinator",
@@ -278,9 +283,10 @@ export const factoryTask = (port: FactoryStepPort["Service"], version: 1 | 2 = 2
         refused.length = 0;
         continue;
       }
-      refused.push(
-        `Your choice of ${proposal.stage ?? proposal.kind ?? "a move"} was refused: ${checked.detail}.`,
-      );
+      // The owner decides on a spent budget; it does not count toward the default (6.3, rule 3).
+      const counts = !(checked.rule === "budget-spent" && proposal.stage !== null);
+      const line = `Your choice of ${proposal.stage ?? proposal.kind ?? "a move"} was refused: ${checked.detail}.`;
+      if (counts) refused.push(line);
       yield* event(p, runId, `ev:refused:${t}`, {
         kind: "coordinator.refused",
         actor: "factory",
@@ -293,9 +299,7 @@ export const factoryTask = (port: FactoryStepPort["Service"], version: 1 | 2 = 2
           threadId,
         },
       });
-      if (checked.rule === "budget-spent" && proposal.stage !== null) {
-        // The owner decides on a spent budget; it does not count toward the default (6.3, rule 3).
-        refused.pop();
+      if (!counts && proposal.stage !== null) {
         const stage = stageOf(definition, proposal.stage)!;
         const allowance = allowanceOf(stage, pos);
         yield* askOwner(p, runId, `budget:${stage.name}:c${t}`, {

@@ -80,7 +80,12 @@ interface Script {
   readonly checks: Array<"pass" | "fail">;
   /** The coordinator's moves in order; past the end, the default next stage its brief names. */
   readonly coordinator?: Array<CoordinatorMove>;
+  /** The workflow version the engine runs; the newest by default. */
+  readonly version?: 1 | 2;
 }
+
+/** A provider instance that does not apply agent profiles, for a launch that must be refused. */
+const NO_PROFILES = "noProfiles";
 
 /** Agents the test scripts: each turn answers at once with the next outcome for its stage. */
 const scriptedAgents = (script: Script) => {
@@ -229,7 +234,7 @@ const setup = Effect.fn("setup")(function* (files: Record<string, string>, scrip
               instance: {
                 cap: "auto",
                 mcpServers: ["docs"],
-                supportsProfiles: () => true,
+                supportsProfiles: (instanceId) => instanceId !== NO_PROFILES,
                 deniedTools: factoryDeniedToolNames(),
               },
             }),
@@ -330,7 +335,9 @@ const setup = Effect.fn("setup")(function* (files: Record<string, string>, scrip
   ) =>
     Effect.gen(function* () {
       const built = yield* Layer.build(port);
-      const engine = WorkflowEngine.layer([factoryTask(Context.get(built, FactoryStepPort))]).pipe(
+      const engine = WorkflowEngine.layer([
+        factoryTask(Context.get(built, FactoryStepPort), script.version ?? 2),
+      ]).pipe(
         Layer.provide(Layer.succeed(WorkflowAgents, agents.service)),
         Layer.provide(Layer.succeed(WorkflowForge, unavailable)),
         Layer.provide(database),
@@ -1253,4 +1260,108 @@ it.effect(
         );
       }),
     ),
+);
+
+it.effect("a coordinator that cannot start counts as refused, and the run takes the default", () =>
+  run(
+    Effect.gen(function* () {
+      const harness = yield* setup(
+        {
+          ...DEFAULT_SETUP,
+          "agents/coordinator.md": `---\ndescription: Picks.\nmodel:\n  instanceId: ${NO_PROFILES}\n  model: any\n---\n\nPick.\n`,
+        },
+        { agents: {}, checks: [] },
+      );
+      harness.approvedCommands.hash = harness.definition.commandsHash;
+      yield* harness.boot(
+        Effect.gen(function* () {
+          const runId = yield* harness.startTask;
+          yield* harness.waiting(runId, "sleep pr:wait:1:1");
+          const refused = yield* eventsOf("coordinator.refused");
+          assert.isTrue(refused.every((event) => event.data.rule === "coordinator-failed"));
+          assert.include(String(refused[0]!.data.detail), "supports agent profiles");
+          // Every decision fell back to its default; no coordinator thread was started.
+          assert.equal((yield* eventsOf("coordinator.defaulted")).length, 5);
+          assert.isFalse(
+            harness.agents.started.some((start) => start.key.includes("/coordinator:")),
+          );
+        }),
+      );
+    }),
+  ),
+);
+
+it.effect("a failed stage with no retries runs again after Resume instead of asking forever", () =>
+  run(
+    Effect.gen(function* () {
+      const harness = yield* setup(
+        {
+          ...DEFAULT_SETUP,
+          "workflows/default.yaml": DEFAULT_SETUP["workflows/default.yaml"]!.replace(
+            "check: project\n    next: [review, build]",
+            "check: project\n    retries: 0\n    next: [review, build]",
+          ),
+        },
+        { agents: {}, checks: ["fail"] },
+      );
+      harness.approvedCommands.hash = harness.definition.commandsHash;
+      yield* harness.boot(
+        Effect.gen(function* () {
+          const runId = yield* harness.startTask;
+          yield* harness.waiting(runId, "budget:checks:1");
+          yield* harness.ownerAnswers(runId, "budget:checks:1", "retry");
+          yield* harness.waiting(runId, "sleep pr:wait:1:1");
+          assert.deepEqual(yield* eventsOf("coordinator.refused"), []);
+        }),
+      );
+    }),
+  ),
+);
+
+it.effect("a stage named coordinator runs beside the coordinator's own steps", () =>
+  run(
+    Effect.gen(function* () {
+      const harness = yield* setup(
+        {
+          ...DEFAULT_SETUP,
+          "workflows/default.yaml": [
+            "start: coordinator",
+            "stages:",
+            "  coordinator:\n    kind: agent\n    title: Coordinate\n    agent: builder\n    next: [pr]",
+            "  pr:\n    kind: pr\n    title: Pull request\n    next: [coordinator]",
+            "",
+          ].join("\n"),
+        },
+        { agents: {}, checks: [] },
+      );
+      yield* harness.boot(
+        Effect.gen(function* () {
+          const runId = yield* harness.startTask;
+          yield* harness.waiting(runId, "sleep pr:wait:1:1");
+          assert.include(yield* harness.eventKinds, "pr.opened");
+        }),
+      );
+    }),
+  ),
+);
+
+it.effect("version 1 runs started before the coordinator keep the fixed path", () =>
+  run(
+    Effect.gen(function* () {
+      const harness = yield* setup(OPTIONAL_SPEC_SETUP, { agents: {}, checks: [], version: 1 });
+      harness.approvedCommands.hash = harness.definition.commandsHash;
+      yield* harness.boot(
+        Effect.gen(function* () {
+          const runId = yield* harness.startTask;
+          yield* harness.waiting(runId, "sleep pr:wait:1:1");
+          const kinds = yield* harness.eventKinds;
+          assert.isFalse(kinds.some((kind) => kind.startsWith("coordinator.")));
+          assert.deepStrictEqual(
+            harness.agents.started.map((start) => start.key.split("/")[1]),
+            ["stage:specification:1", "stage:build:1", "stage:review:1"],
+          );
+        }),
+      );
+    }),
+  ),
 );
