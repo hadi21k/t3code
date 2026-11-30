@@ -13,6 +13,7 @@ import type { Atom } from "effect/reactivity";
 import type * as EnvironmentRegistry from "../connection/registry.ts";
 import {
   createEnvironmentRpcCommand,
+  createEnvironmentRpcQueryAtomFamily,
   createEnvironmentRpcSubscriptionAtomFamily,
 } from "./runtime.ts";
 
@@ -157,6 +158,16 @@ export function createFactoryAtoms<R, E>(
     updateProject: createEnvironmentRpcCommand(runtime, {
       label: "environment-data:factory:update-project",
       tag: FACTORY_WS_METHODS.projectUpdate,
+    }),
+    /** The `.factory/` folder as files, read from disk each time the setup page opens. */
+    definition: createEnvironmentRpcQueryAtomFamily(runtime, {
+      label: "environment-data:factory:definition",
+      tag: FACTORY_WS_METHODS.definitionRead,
+      staleTimeMs: 0,
+    }),
+    saveDefinition: createEnvironmentRpcCommand(runtime, {
+      label: "environment-data:factory:save-definition",
+      tag: FACTORY_WS_METHODS.definitionSave,
     }),
   };
 }

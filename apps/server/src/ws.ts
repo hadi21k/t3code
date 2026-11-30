@@ -2462,6 +2462,8 @@ export const layerWsRpc = (
         [FACTORY_WS_METHODS.taskUpdate]: (input) => factory.updateTask(input, factorySession),
         [FACTORY_WS_METHODS.taskMove]: (input) => factory.moveTask(input, factorySession),
         [FACTORY_WS_METHODS.definitionRead]: (input) => factory.readDefinition(input),
+        [FACTORY_WS_METHODS.definitionSave]: (input) =>
+          factory.saveDefinition(input, factorySession),
         [FACTORY_WS_METHODS.projectEnable]: (input) => factory.enableProject(input, factorySession),
         [FACTORY_WS_METHODS.taskArchive]: (input) => factory.archiveTask(input, factorySession),
         [FACTORY_WS_METHODS.projectUpdate]: (input) => factory.updateProject(input, factorySession),

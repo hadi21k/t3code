@@ -402,6 +402,7 @@ it.live(
                 patch: { enabled },
               },
               session,
+              "auto",
             ),
           );
 

@@ -316,6 +316,56 @@ it.effect(
     }).pipe(Effect.scoped),
 );
 
+it.effect("saves factory setup files only for a client that may operate terminals", () =>
+  Effect.gen(function* () {
+    const group = WsRpcGroup.omit(
+      ...[...WsRpcGroup.requests.keys()].filter(
+        (tag): tag is Exclude<keyof typeof RPC_REQUIRED_SCOPES, "factory.definition.save"> =>
+          tag !== FACTORY_WS_METHODS.definitionSave,
+      ),
+    );
+    const saved: string[] = [];
+    const handlers = group.toLayerHandler(FACTORY_WS_METHODS.definitionSave, (input) =>
+      Effect.sync(() => saved.push(input.changes[0]!.path)).pipe(
+        Effect.as({
+          sequence: 0,
+          replayed: false,
+          written: true,
+          problems: [],
+          current: null,
+          diskHash: "hash",
+          uncommitted: [],
+        }),
+      ),
+    );
+    const clientWith = (scopes: Parameters<typeof RpcAuthorization.layer>[0]) =>
+      RpcTest.makeClient(group).pipe(
+        Effect.provide(Layer.merge(handlers, RpcAuthorization.layer(scopes))),
+      );
+    const save = (client: Effect.Success<ReturnType<typeof clientWith>>) =>
+      client[FACTORY_WS_METHODS.definitionSave]({
+        requestId: FactoryRequestId.make("request-save"),
+        projectId: ProjectId.make("web"),
+        baseDiskHash: "hash",
+        changes: [{ path: "agents/builder.md", content: "---\ndescription: x\n---\n\nx\n" }],
+      });
+
+    const operator = yield* clientWith([
+      AuthOrchestrationReadScope,
+      AuthOrchestrationOperateScope,
+      AuthSettingsWriteScope,
+    ]);
+    expect(yield* Effect.flip(save(operator))).toMatchObject({
+      _tag: "EnvironmentAuthorizationError",
+      requiredPermission: AuthTerminalOperateScope,
+    });
+    expect(saved).toEqual([]);
+
+    yield* save(yield* clientWith([AuthTerminalOperateScope]));
+    expect(saved).toEqual(["agents/builder.md"]);
+  }).pipe(Effect.scoped),
+);
+
 it.effect("reads a linked environment's thread only for a client that may read threads here", () =>
   Effect.gen(function* () {
     const linkedThreadTags = [

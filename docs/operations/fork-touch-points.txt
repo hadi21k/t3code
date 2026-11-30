@@ -51,3 +51,6 @@ packages/client-runtime/src/rpc/client.ts
 apps/web/src/components/sidebar/SidebarChrome.tsx
 apps/web/src/components/CommandPalette.tsx
 apps/web/src/routeTree.gen.ts
+
+# Software Factory setup screens: the agent-file reader and writer is a shared subpath export
+packages/shared/package.json

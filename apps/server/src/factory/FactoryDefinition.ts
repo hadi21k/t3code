@@ -71,9 +71,12 @@ const sha256 = (parts: ReadonlyArray<string | Uint8Array>) => {
 
 /** The definition's version hash: every file but README.md, by path, each path and its bytes. */
 export function factoryDefinitionHash(files: ReadonlyArray<FactoryFile>): string {
-  const counted = files
-    .filter((file) => file.path !== "README.md")
-    .toSorted((a, b) => (a.path < b.path ? -1 : a.path > b.path ? 1 : 0));
+  return factoryFolderHash(files.filter((file) => file.path !== "README.md"));
+}
+
+/** Every file in the folder, README.md included: what a save checks for changes on disk. */
+export function factoryFolderHash(files: ReadonlyArray<FactoryFile>): string {
+  const counted = files.toSorted((a, b) => (a.path < b.path ? -1 : a.path > b.path ? 1 : 0));
   return sha256(counted.flatMap((file) => [file.path, "\0", file.bytes, "\0"]));
 }
 
@@ -473,7 +476,8 @@ const agentShape: Shape = {
   },
 };
 
-const FRONT_MATTER = /^---\r?\n([\s\S]*?)\r?\n---(?:\r?\n([\s\S]*))?$/;
+// The same pattern as the setup screen's agent-file reader, so both agree on an empty block.
+const FRONT_MATTER = /^---\r?\n(?:([\s\S]*?)\r?\n)?---(?:\r?\n([\s\S]*))?$/;
 
 const decoder = new TextDecoder();
 

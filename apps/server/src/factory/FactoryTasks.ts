@@ -11,6 +11,7 @@ import {
   type FactoryTaskMoveInput,
   type FactoryTaskMoveResult,
   type FactoryTaskUpdateInput,
+  type RuntimeMode,
 } from "@t3tools/contracts";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
@@ -25,6 +26,7 @@ import {
   factoryTaskKey,
 } from "./factoryCards.ts";
 import * as FactoryDefinitions from "./FactoryDefinitions.ts";
+import { decideFactoryOverrides } from "./FactoryOverrides.ts";
 import * as FactoryStore from "./FactoryStore.ts";
 
 /** Who sent a command: the authenticated client session the WebSocket handler holds. */
@@ -65,11 +67,16 @@ export class FactoryTasks extends Context.Service<
       input: FactoryTaskArchiveInput,
       session: FactorySession,
     ) => Effect.Effect<FactoryCommandAck, TaskError>;
-    /** Turns the project's factory off on this instance, or back on; nothing is deleted. */
+    /**
+     * Turns the project's factory off on this instance, or back on (nothing is deleted), or
+     * replaces its personal overrides, which may never loosen the factory.
+     */
     readonly updateProject: (
       project: FactoryProjectContext,
       input: FactoryProjectUpdateInput,
       session: FactorySession,
+      /** The highest mode this instance grants the project's stages. */
+      instanceCap: RuntimeMode,
     ) => Effect.Effect<FactoryCommandAck, TaskError>;
   }
 >()("t3/factory/FactoryTasks") {}
@@ -408,28 +415,64 @@ const make = Effect.gen(function* () {
       if (Option.isNone(changed)) return yield* stale();
       return { sequence: changed.value.sequence, replayed: false };
     }),
-    updateProject: Effect.fn("FactoryTasks.updateProject")(function* (project, input, session) {
-      const row = yield* store.getProject(project.projectId);
-      if (Option.isNone(row)) return yield* notEnabled();
-      const projectStale = new FactoryRequestError({
-        reason: "stale",
-        message: "This project's factory changed since it was shown. Look at it again and retry.",
-      });
-      if (input.patch.enabled === undefined) return { sequence: 0, replayed: false };
-      const { applied } = yield* store.setProjectEnabled({
-        projectId: project.projectId,
-        enabled: input.patch.enabled,
-        expectedRevision: input.expectedRevision,
-        receipt: {
+    updateProject: Effect.fn("FactoryTasks.updateProject")(
+      function* (project, input, session, instanceCap) {
+        const row = yield* store.getProject(project.projectId);
+        if (Option.isNone(row)) return yield* notEnabled();
+        const projectStale = new FactoryRequestError({
+          reason: "stale",
+          message: "This project's factory changed since it was shown. Look at it again and retry.",
+        });
+        const receipt = {
           requestId: input.requestId,
           method: "factory.project.update",
           sessionId: session.sessionId,
           payload: input,
-        },
-      });
-      if (!applied) return yield* projectStale;
-      return { sequence: 0, replayed: false };
-    }),
+        };
+        if (input.patch.enabled !== undefined && input.patch.overrides !== undefined)
+          return yield* new FactoryRequestError({
+            reason: "invalid-input",
+            message: "Turn the factory on or off and change overrides in separate requests.",
+          });
+        if (input.patch.overrides !== undefined) {
+          const current = row.value.currentDefinitionHash;
+          const version =
+            current === null ? Option.none() : yield* store.getVersion(project.projectId, current);
+          if (Option.isNone(version))
+            return yield* new FactoryRequestError({
+              reason: "setup-problem",
+              message: `Overrides need a working setup to check them against. Fix ${row.value.folder}/ first.`,
+            });
+          const decision = decideFactoryOverrides(
+            input.patch.overrides,
+            version.value.content,
+            instanceCap,
+          );
+          if (!decision.ok)
+            return yield* new FactoryRequestError({
+              reason: "invalid-input",
+              message: decision.message,
+            });
+          const { applied } = yield* store.setProjectOverrides({
+            projectId: project.projectId,
+            overrides: decision.overrides,
+            expectedRevision: input.expectedRevision,
+            receipt,
+          });
+          if (!applied) return yield* projectStale;
+          return { sequence: 0, replayed: false };
+        }
+        if (input.patch.enabled === undefined) return { sequence: 0, replayed: false };
+        const { applied } = yield* store.setProjectEnabled({
+          projectId: project.projectId,
+          enabled: input.patch.enabled,
+          expectedRevision: input.expectedRevision,
+          receipt,
+        });
+        if (!applied) return yield* projectStale;
+        return { sequence: 0, replayed: false };
+      },
+    ),
   });
 });
 
