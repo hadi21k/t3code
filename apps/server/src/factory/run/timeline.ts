@@ -68,7 +68,7 @@ export function factoryRunEntryOf(
       return {
         ...base,
         tone: "warn",
-        text: `${str(data.stage, "A stage")} asks for your answer in its thread (${str(data.tool, "an action")})`,
+        text: `${str(data.stage, "A stage")} asks for your answer (${str(data.tool, "an action")})`,
         link: linkThread,
       };
     case "permission.answered":

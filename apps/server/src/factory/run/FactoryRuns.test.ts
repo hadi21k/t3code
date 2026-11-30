@@ -402,7 +402,10 @@ it.effect("an earlier attempt's open pull request does not stop a cancel of this
           { id: "task-1", priority: "normal", state: "started", runId: "run-2", attempt: 2 },
         ]);
         yield* harness.event("task-1", null, "run.requested", { attempt: 1 });
-        yield* harness.event("task-1", "run-1", "pr.opened", { number: 7, url: "https://x/pull/7" });
+        yield* harness.event("task-1", "run-1", "pr.opened", {
+          number: 7,
+          url: "https://x/pull/7",
+        });
         yield* harness.event("task-1", null, "run.requested", { attempt: 2 });
         const factoryRuns = yield* FactoryRuns.FactoryRuns;
         yield* factoryRuns.cancel(FactoryTaskId.make("task-1"), { sessionId: "s1" }, "req-1");
@@ -478,7 +481,10 @@ it.effect("an ended run is asked of the engine neither by the scheduler nor by i
           { id: "task-0", priority: "normal", state: "started", runId: "run-0", finishedAt: AT },
         ]);
         yield* harness.event("task-0", null, "run.requested", { attempt: 1 });
-        yield* harness.event("task-0", "run-0", "pr.opened", { number: 7, url: "https://x/pull/7" });
+        yield* harness.event("task-0", "run-0", "pr.opened", {
+          number: 7,
+          url: "https://x/pull/7",
+        });
         yield* harness.event("task-0", "run-0", "pr.merged", {});
         yield* harness.event("task-0", "run-0", "run.ended", {
           runId: "run-0",
@@ -526,7 +532,7 @@ it.effect("a run's update wakes only its own task's views", () =>
           Stream.take(1),
           Stream.runCollect,
         );
-        assert.deepStrictEqual(wakeUp, { projectId: "project-1", taskId: "task-1" });
+        assert.deepStrictEqual([wakeUp?.projectId, wakeUp?.taskId], ["project-1", "task-1"]);
       }).pipe(Effect.provide(harness.services));
     }),
   ),

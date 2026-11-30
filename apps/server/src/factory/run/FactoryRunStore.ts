@@ -76,6 +76,7 @@ export interface ApprovalRow {
   readonly label: string;
   readonly sessionId: string;
   readonly answeredAt: string;
+  readonly requestId: string;
 }
 
 const isFactoryStoreError = Schema.is(FactoryStoreError);
@@ -132,7 +133,13 @@ export class FactoryRunStore extends Context.Service<
       event: FactoryEventInput,
     ) => Effect.Effect<void, FactoryStoreError>;
     readonly readyCandidates: Effect.Effect<ReadonlyArray<ReadyCandidate>, FactoryStoreError>;
+    /** Started tasks whose run has not ended; a finished one stays started until it is moved. */
     readonly startedTasks: Effect.Effect<ReadonlyArray<StartedTask>, FactoryStoreError>;
+    /** Runs the owner cancelled whose end was never recorded, so the engine may still run them. */
+    readonly cancelledOpenRuns: Effect.Effect<
+      ReadonlyArray<{ readonly taskId: FactoryTaskId; readonly runId: string }>,
+      FactoryStoreError
+    >;
     readonly taskOfRun: (
       runId: string,
     ) => Effect.Effect<Option.Option<StartedTask>, FactoryStoreError>;
@@ -173,13 +180,14 @@ export class FactoryRunStore extends Context.Service<
       projectId: ProjectId,
       commandsHash: string,
     ) => Effect.Effect<void, FactoryStoreError>;
-    /** The task's events since its latest start, oldest first. */
+    /** The task's events since its latest start, oldest first; the newest 2000 of a long run. */
     readonly runEvents: (
       taskId: FactoryTaskId,
     ) => Effect.Effect<
       ReadonlyArray<{ readonly kind: string; readonly data: unknown }>,
       FactoryStoreError
     >;
+    /** The task's last event of these kinds since its latest start. */
     readonly lastRunEvent: (
       taskId: FactoryTaskId,
       kinds: ReadonlyArray<string>,
@@ -410,8 +418,22 @@ const make = Effect.gen(function* () {
         readonly definition_hash: string | null;
       }>`
         SELECT task_id, project_id, run_id, attempt, definition_hash FROM factory_tasks
-        WHERE state = 'started'
+        WHERE state = 'started' AND finished_at IS NULL
       `.pipe(Effect.map((rows) => rows.map(startedOf))),
+    ),
+    cancelledOpenRuns: read(
+      "list cancelled runs",
+      sql<{ readonly task_id: string; readonly run_id: string }>`
+        SELECT DISTINCT c.task_id, c.run_id FROM factory_task_events c
+        WHERE c.kind = 'run.cancelled' AND c.run_id IS NOT NULL AND NOT EXISTS (
+          SELECT 1 FROM factory_task_events e
+          WHERE e.task_id = c.task_id AND e.run_id = c.run_id AND e.kind = 'run.ended'
+        )
+      `.pipe(
+        Effect.map((rows) =>
+          rows.map((row) => ({ taskId: FactoryTaskId.make(row.task_id), runId: row.run_id })),
+        ),
+      ),
     ),
     taskOfRun: Effect.fn("FactoryRunStore.taskOfRun")(function* (runId) {
       return yield* read(
@@ -551,9 +573,10 @@ const make = Effect.gen(function* () {
           readonly answered_by_label: string;
           readonly answered_by_session: string;
           readonly answered_at: string;
+          readonly request_id: string;
         }>`
           SELECT question, kind, decision, comment, answered_by_label, answered_by_session,
-            answered_at
+            answered_at, request_id
           FROM factory_approvals WHERE run_id = ${runId} AND question = ${question}
         `.pipe(
           Effect.map((rows) =>
@@ -565,6 +588,7 @@ const make = Effect.gen(function* () {
               label: row.answered_by_label,
               sessionId: row.answered_by_session,
               answeredAt: row.answered_at,
+              requestId: row.request_id,
             })),
           ),
         ),
@@ -581,9 +605,10 @@ const make = Effect.gen(function* () {
           readonly answered_by_label: string;
           readonly answered_by_session: string;
           readonly answered_at: string;
+          readonly request_id: string;
         }>`
           SELECT question, kind, decision, comment, answered_by_label, answered_by_session,
-            answered_at
+            answered_at, request_id
           FROM factory_approvals WHERE task_id = ${taskId} ORDER BY answered_at
         `.pipe(
           Effect.map((rows) =>
@@ -595,6 +620,7 @@ const make = Effect.gen(function* () {
               label: row.answered_by_label,
               sessionId: row.answered_by_session,
               answeredAt: row.answered_at,
+              requestId: row.request_id,
             })),
           ),
         ),
@@ -633,10 +659,12 @@ const make = Effect.gen(function* () {
             SELECT max(seq) FROM factory_task_events
             WHERE task_id = ${taskId} AND kind = 'run.requested'
           ), 0)
-          ORDER BY seq LIMIT 2000
+          ORDER BY seq DESC LIMIT 2000
         `.pipe(
           Effect.map((rows) =>
-            rows.map((row) => ({ kind: row.kind, data: parseJson<unknown>(row.data_json, {}) })),
+            rows
+              .map((row) => ({ kind: row.kind, data: parseJson<unknown>(row.data_json, {}) }))
+              .reverse(),
           ),
         ),
       );
@@ -646,7 +674,10 @@ const make = Effect.gen(function* () {
         "read a task's last run event",
         sql<{ readonly kind: string; readonly data_json: string }>`
           SELECT kind, data_json FROM factory_task_events
-          WHERE task_id = ${taskId} AND kind IN ${sql.in(kinds)}
+          WHERE task_id = ${taskId} AND kind IN ${sql.in(kinds)} AND seq >= coalesce((
+            SELECT max(seq) FROM factory_task_events
+            WHERE task_id = ${taskId} AND kind = 'run.requested'
+          ), 0)
           ORDER BY seq DESC LIMIT 1
         `.pipe(
           Effect.map((rows) =>

@@ -263,7 +263,7 @@ export function runOverlayOf(input: RunOverlayInput): CardOverlay {
       attention: attention(
         "permission",
         "Waiting for your answer",
-        `${stageTitle ?? "A stage"} asks to ${String(record(waitingPermission.data).tool ?? "act")}; answer it in the stage's thread.`,
+        `${stageTitle ?? "A stage"} asks to ${String(record(waitingPermission.data).tool ?? "act")}; answer it on the task page.`,
       ),
     };
   }
