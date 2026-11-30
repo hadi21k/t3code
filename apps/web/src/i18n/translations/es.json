@@ -13285,5 +13285,8 @@
   "5ea8043da7f670b3": "Tareas de la factoría a la vez",
   "a47e275be2603d50": "factoría factory automatización tareas tablero agentes desatendido pull requests",
   "eea4b0dd77574c5f": "factoría aislada sealed servidor contenedor acceso total permiso host",
-  "0f603c448510a63b": "factoría límite simultáneas paralelas tareas capacidad"
+  "0f603c448510a63b": "factoría límite simultáneas paralelas tareas capacidad",
+  "5f80c94f14f645de": "Cada servidor se aísla por separado. Selecciona un entorno para cambiar esto.",
+  "1962f8a174817d06": "Para cambiar esto se necesita acceso a la terminal en {environment}.",
+  "ddbe69e47685af20": "Cada servidor tiene su propio límite. Selecciona un entorno para cambiar esto."
 }

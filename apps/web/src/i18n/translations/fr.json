@@ -13290,5 +13290,8 @@
   "5ea8043da7f670b3": "Tâches de la factory simultanées",
   "a47e275be2603d50": "factory automatisation tâches tableau agents sans surveillance pull requests",
   "eea4b0dd77574c5f": "factory isolée sealed serveur conteneur accès complet permission hôte",
-  "0f603c448510a63b": "factory limite simultanées parallèles tâches capacité"
+  "0f603c448510a63b": "factory limite simultanées parallèles tâches capacité",
+  "5f80c94f14f645de": "Chaque serveur est isolé séparément. Sélectionne un environnement pour modifier ceci.",
+  "1962f8a174817d06": "Modifier ceci nécessite l'accès au terminal sur {environment}.",
+  "ddbe69e47685af20": "Chaque serveur a sa propre limite. Sélectionne un environnement pour modifier ceci."
 }

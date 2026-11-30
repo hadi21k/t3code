@@ -9,7 +9,7 @@ The server sends usage events to `ingest.t3.codes` under a hashed random install
 ## Disable telemetry
 
 - **Server / CLI**: This fork sends no usage events unless `T3CODE_TELEMETRY_ENABLED=true` is set before starting. `DO_NOT_TRACK=1` always wins.
-- **Desktop app**: Export `T3CODE_TELEMETRY_ENABLED=false` or `DO_NOT_TRACK=1` in your shell profile (macOS/Linux) or user environment variables (Windows) and restart.
+- **Desktop app**: Export `T3CODE_TELEMETRY_ENABLED=true` in your shell profile (macOS/Linux) or user environment variables (Windows) and restart to opt in; `DO_NOT_TRACK=1` keeps it off.
 - **Managed policy**: Administrators can set `"telemetry": false` in [managed policy](./managed-policy.md#other-capabilities) for servers and desktop apps.
 - **Mobile app**: Toggle **Send crash reports** and **Send connection traces** separately in **Settings → About T3 Code → Diagnostics**.
 

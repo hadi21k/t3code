@@ -15,7 +15,9 @@ Keep the package private: after the first build, check its visibility under the 
 docker login ghcr.io -u <github-user>   # paste the read-only token
 ```
 
-The same build runs locally: `docker build -f packaging/server/Dockerfile -t t3code-server .`
+The image is built for `linux/amd64` only, so the server needs an x86-64 machine. The same build runs locally: `docker build -f packaging/server/Dockerfile -t t3code-server .`
+
+Updates from inside the instance are off: `t3 update`, self-update from the app and `t3 service install` look for this fork's GitHub releases, and the fork publishes none, so they report that no release was found. Move to a new image instead (below).
 
 ## The data volume
 
@@ -86,17 +88,17 @@ Settings → Labs → **Factory tasks at once** is how many factory tasks run at
 
 ## Moving to a new image
 
+A database migrated by a newer build may not open in an older one, so copy the volume first, with the container stopped (a copy of a running database can be inconsistent):
+
 ```sh
 docker pull ghcr.io/hadi21k/t3code-server:sha-<new-commit>
-docker stop t3code && docker rm t3code
+docker stop t3code
+docker run --rm -v t3code-data:/data -v "$PWD":/backup busybox tar czf /backup/t3code-data.tgz /data
+docker rm t3code
 docker run -d --name t3code --restart unless-stopped \
   -p 127.0.0.1:3773:3773 \
   -v t3code-data:/data \
   ghcr.io/hadi21k/t3code-server:sha-<new-commit>
 ```
 
-The volume carries the database, settings, projects, worktrees and logs across. Runs interrupted by the restart resume as after any server restart. To go back, run the previous tag on the same volume; a database migrated by a newer build may not open in an older one, so copy the volume first when a release notes a migration:
-
-```sh
-docker run --rm -v t3code-data:/data -v "$PWD":/backup busybox tar czf /backup/t3code-data.tgz /data
-```
+The volume carries the database, settings, projects, worktrees and logs across. Runs interrupted by the restart resume as after any server restart. To go back, restore the copy into the volume and run the previous tag.

@@ -13290,5 +13290,8 @@
   "5ea8043da7f670b3": "Factory-Aufgaben gleichzeitig",
   "a47e275be2603d50": "factory automatisierung aufgaben board agenten unbeaufsichtigt pull requests",
   "eea4b0dd77574c5f": "factory abgeschottet sealed server container voller zugriff berechtigung host",
-  "0f603c448510a63b": "factory limit gleichzeitig parallel aufgaben kapazität"
+  "0f603c448510a63b": "factory limit gleichzeitig parallel aufgaben kapazität",
+  "5f80c94f14f645de": "Jeder Server wird einzeln abgeschottet. Wähle eine Umgebung aus, um dies zu ändern.",
+  "1962f8a174817d06": "Dafür ist Terminalzugriff auf {environment} nötig.",
+  "ddbe69e47685af20": "Jeder Server hat sein eigenes Limit. Wähle eine Umgebung aus, um dies zu ändern."
 }

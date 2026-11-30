@@ -12,10 +12,6 @@ permissions:
   contents: read
   packages: write
 
-concurrency:
-  group: fork-server-image-${{ github.ref }}
-  cancel-in-progress: false
-
 jobs:
   image:
     # Only the fork publishes this image.

@@ -45,3 +45,6 @@ count as product use.
 - This fork's servers send no usage events by default; only an explicit
   `T3CODE_TELEMETRY_ENABLED=true` turns them on, and a managed policy that denies telemetry
   overrides everything.
+- Relay tracing still follows upstream's default: off on dev-runner servers and CI runners
+  (`isCiEnvironment` in [`otelEnvironment.ts`](../../packages/shared/src/otelEnvironment.ts)),
+  on elsewhere, and only ever sent when a build carries relay settings.

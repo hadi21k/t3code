@@ -11,8 +11,12 @@ RUN apt-get update \
   && apt-get install -y --no-install-recommends build-essential ca-certificates curl git python3 \
   && rm -rf /var/lib/apt/lists/*
 ENV PATH=/root/.local/share/vite-plus/bin:/root/.local/share/vite-plus/fallback-bin:$PATH
-RUN curl -fsSL https://vite.plus | bash
 WORKDIR /src
+# The same Vite+ version CI uses: the catalog's, as .github/actions/setup-ci-deps reads it.
+COPY pnpm-workspace.yaml ./
+RUN VP_VERSION="$(sed -nE 's/^  vite-plus: ([0-9][^ ]*)$/\1/p' pnpm-workspace.yaml)" \
+  && test -n "$VP_VERSION" \
+  && curl -fsSL https://vite.plus | VP_VERSION="$VP_VERSION" bash
 COPY . .
 RUN vp i --frozen-lockfile \
   && vp run --filter t3 build \

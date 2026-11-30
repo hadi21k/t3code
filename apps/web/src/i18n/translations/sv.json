@@ -13297,5 +13297,8 @@
   "5ea8043da7f670b3": "Samtidiga fabriksuppgifter",
   "a47e275be2603d50": "fabrik factory automatisering uppgifter tavla agenter obevakat pull requests",
   "eea4b0dd77574c5f": "fabrik isolerad sealed server container full åtkomst behörighet värd",
-  "0f603c448510a63b": "fabrik gräns samtidiga parallella uppgifter kapacitet"
+  "0f603c448510a63b": "fabrik gräns samtidiga parallella uppgifter kapacitet",
+  "5f80c94f14f645de": "Varje server isoleras för sig. Välj en miljö för att ändra detta.",
+  "1962f8a174817d06": "Att ändra detta kräver terminalåtkomst på {environment}.",
+  "ddbe69e47685af20": "Varje server har sin egen gräns. Välj en miljö för att ändra detta."
 }

@@ -13298,5 +13298,8 @@
   "5ea8043da7f670b3": "Jednoczesne zadania fabryki",
   "a47e275be2603d50": "fabryka factory automatyzacja zadania tablica agenci bez nadzoru pull requesty",
   "eea4b0dd77574c5f": "fabryka odizolowana sealed serwer kontener pełny dostęp uprawnienia host",
-  "0f603c448510a63b": "fabryka limit jednoczesne równoległe zadania pojemność"
+  "0f603c448510a63b": "fabryka limit jednoczesne równoległe zadania pojemność",
+  "5f80c94f14f645de": "Każdy serwer izoluje się osobno. Wybierz jedno środowisko, aby to zmienić.",
+  "1962f8a174817d06": "Zmiana tego wymaga dostępu do terminala na {environment}.",
+  "ddbe69e47685af20": "Każdy serwer ma własny limit. Wybierz jedno środowisko, aby to zmienić."
 }

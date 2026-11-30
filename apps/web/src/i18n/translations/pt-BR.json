@@ -13290,5 +13290,8 @@
   "5ea8043da7f670b3": "Tarefas simultâneas da fábrica",
   "a47e275be2603d50": "fábrica factory automação tarefas quadro agentes sem supervisão pull requests",
   "eea4b0dd77574c5f": "fábrica isolada sealed servidor contêiner acesso total permissão host",
-  "0f603c448510a63b": "fábrica limite simultâneas paralelas tarefas capacidade"
+  "0f603c448510a63b": "fábrica limite simultâneas paralelas tarefas capacidade",
+  "5f80c94f14f645de": "Cada servidor é isolado separadamente. Selecione um ambiente para mudar isto.",
+  "1962f8a174817d06": "Mudar isto exige acesso ao terminal em {environment}.",
+  "ddbe69e47685af20": "Cada servidor tem seu próprio limite. Selecione um ambiente para mudar isto."
 }

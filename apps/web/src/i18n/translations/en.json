@@ -13298,5 +13298,8 @@
   "5ea8043da7f670b3": "Factory tasks at once",
   "a47e275be2603d50": "factory automation tasks board agents unattended pull requests",
   "eea4b0dd77574c5f": "factory sealed server container full access permission host",
-  "0f603c448510a63b": "factory run limit concurrent parallel tasks capacity"
+  "0f603c448510a63b": "factory run limit concurrent parallel tasks capacity",
+  "5f80c94f14f645de": "Each server is sealed on its own. Select one environment to change this.",
+  "1962f8a174817d06": "Changing this needs terminal access on {environment}.",
+  "ddbe69e47685af20": "Each server sets its own limit. Select one environment to change this."
 }

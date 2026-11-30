@@ -1,12 +1,15 @@
 import {
+  AuthTerminalOperateScope,
   DEFAULT_FACTORY_MAX_CONCURRENT_RUNS,
   MAX_FACTORY_MAX_CONCURRENT_RUNS,
 } from "@t3tools/contracts";
 import { useGT } from "gt-react";
 
+import { useEnvironmentScopeDenied } from "~/state/session";
 import { NumberField, NumberFieldGroup, NumberFieldInput } from "../ui/number-field";
 import { commitNumberFieldOnEnter } from "./commitNumberFieldOnEnter";
 import { ScopedSwitch } from "./ScopedSwitch";
+import { useOptionalSettingsScope } from "./SettingsScopeContext";
 import { SettingResetButton, SettingsRow } from "./settingsLayout";
 import { useSearchableSetting } from "./settingsSearch";
 import {
@@ -51,16 +54,37 @@ function SoftwareFactoryRow() {
   );
 }
 
+/** Instance settings are set one server at a time: whether the scope spans several, else its one server. */
+function useSingleServerTarget() {
+  const scope = useOptionalSettingsScope();
+  const targets = scope?.connectedEnvironments ?? [];
+  return { spansSeveral: targets.length > 1, environment: targets[0] ?? null };
+}
+
 function SealedInstanceRow() {
   const searchableSetting = useSearchableSetting();
   const settings = useScopedSettings();
   const updateSettings = useUpdateScopedSettings();
   const gt = useGT();
+  const { spansSeveral, environment } = useSingleServerTarget();
+  // The server also refuses this patch without the terminal scope.
+  const terminalDenied = useEnvironmentScopeDenied(
+    spansSeveral ? null : (environment?.environmentId ?? null),
+    AuthTerminalOperateScope,
+  );
+  const blocked = spansSeveral
+    ? gt("Each server is sealed on its own. Select one environment to change this.")
+    : terminalDenied
+      ? gt("Changing this needs terminal access on {environment}.", {
+          environment: environment?.label ?? "",
+        })
+      : undefined;
   return (
     <SettingsRow
       serverScoped
       {...searchableSetting("factory-sealed-instance")}
       settingKeys={["factorySealedInstance"]}
+      managed={blocked}
       description={gt(
         "Turn on only when this server runs on a machine or in a container that holds nothing but its projects. Factory agents here may then use full access.",
       )}
@@ -84,12 +108,18 @@ function MaxConcurrentRunsRow() {
   const updateSettings = useUpdateScopedSettings();
   const mixed = useScopedSettingsMixed(["factoryMaxConcurrentRuns"]);
   const gt = useGT();
+  const { spansSeveral } = useSingleServerTarget();
   const limit = settings.factoryMaxConcurrentRuns;
   return (
     <SettingsRow
       serverScoped
       {...searchableSetting("factory-max-concurrent-runs")}
       settingKeys={["factoryMaxConcurrentRuns"]}
+      managed={
+        spansSeveral
+          ? gt("Each server sets its own limit. Select one environment to change this.")
+          : undefined
+      }
       description={gt(
         "How many factory tasks run at the same time on this server, across all its projects. Raise it to fit the machine's CPU and memory.",
       )}
