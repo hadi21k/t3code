@@ -5,12 +5,14 @@ import type {
   FactoryColumn,
 } from "@t3tools/contracts";
 import { Link } from "@tanstack/react-router";
-import { EllipsisIcon, XIcon } from "lucide-react";
+import { ClockIcon, EllipsisIcon, XIcon } from "lucide-react";
 import { T, useGT, useMessages } from "gt-react";
 
 import { Button } from "~/components/ui/button";
 import { Menu, MenuItem, MenuPopup, MenuTrigger } from "~/components/ui/menu";
+import { useClientSettings } from "~/hooks/useSettings";
 import { cn } from "~/lib/utils";
+import { formatDayAwareTimestamp } from "~/timestampFormat";
 
 import { FACTORY_PRIORITIES } from "./factoryBoard.logic";
 
@@ -79,6 +81,8 @@ export function FactoryCard({
   readonly onArchive: (card: FactoryCardData) => void;
 }) {
   const gt = useGT();
+  const m = useMessages();
+  const timestampFormat = useClientSettings((settings) => settings.timestampFormat);
   // A task at rest can be put away; its page stays readable by number.
   const archivable = card.column === "backlog" || card.column === "done";
   const { attributes, listeners, setNodeRef, isDragging } = useDraggable({
@@ -158,6 +162,20 @@ export function FactoryCard({
         <div className="flex items-center gap-1.5 text-primary text-xs">
           <span aria-hidden className="size-1.5 rounded-full bg-current" />
           {card.stageLabel}
+        </div>
+      )}
+      {card.waitingUntil === null ? null : (
+        <div className="flex items-center gap-1.5 text-muted-foreground text-xs">
+          <ClockIcon aria-hidden className="size-3" />
+          {gt("Paused until {time}", {
+            time: formatDayAwareTimestamp(
+              card.waitingUntil,
+              timestampFormat,
+              undefined,
+              undefined,
+              m,
+            ),
+          })}
         </div>
       )}
       {card.labels.length > 0 || card.criteria.total > 0 ? (
