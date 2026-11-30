@@ -184,18 +184,41 @@ export function runOverlayOf(input: RunOverlayInput): CardOverlay {
         }
       : working(stageTitle);
   }
-  if (run.status === "completed")
-    return { ...base, column: "done", stageLabel: "Merged", attention: null };
+  if (run.status === "completed") {
+    const label =
+      ended?.kind === "pr.merged"
+        ? "Merged"
+        : pullRequest !== null
+          ? "Pull request opened"
+          : "Finished";
+    return { ...base, column: "done", stageLabel: label, attention: null };
+  }
   if (run.status === "stopped" || run.status === "skipped") {
-    const rejected = (run.detail ?? "").startsWith("rejected");
+    const reason = run.detail ?? "";
+    if (reason.startsWith("rejected")) {
+      return {
+        ...base,
+        column: "done",
+        failed: true,
+        stageLabel: "Rejected",
+        attention: attention("rejected", "Rejected", reason.replace(/^rejected:\s*/, "")),
+      };
+    }
+    if (ended?.kind === "pr.closed" || reason === "pr-closed") {
+      return {
+        ...base,
+        column: "done",
+        failed: true,
+        stageLabel: "Pull request closed",
+        attention: attention("pr-closed", "Pull request closed", "Closed without merging."),
+      };
+    }
     return {
       ...base,
       column: "done",
-      failed: true,
-      stageLabel: rejected ? "Rejected" : "Pull request closed",
-      attention: rejected
-        ? attention("rejected", "Rejected", (run.detail ?? "").replace(/^rejected:\s*/, ""))
-        : attention("pr-closed", "Pull request closed", "Closed without merging."),
+      failed: run.status === "stopped",
+      stageLabel: reason.length === 0 ? "Stopped" : `Stopped: ${reason}`,
+      attention: null,
     };
   }
   if (run.status === "cancelled")

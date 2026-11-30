@@ -37,6 +37,9 @@ export interface FactorySession {
 
 export type AnswerDecision = "approve" | "request-changes" | "reject" | "retry" | "answer";
 
+/** What a read-only stage may not do; its reads, questions and sign-ins are the owner's to answer. */
+const WRITE_REQUESTS = new Set(["file-change", "command"]);
+
 const READ_ONLY_FEEDBACK =
   "This stage is read-only. Do not change files; report what should change in your result.";
 
@@ -237,7 +240,7 @@ const make = Effect.gen(function* () {
     }
     const label = input.session.label ?? "you";
     const iteration = Number(/:(\d+)(?::|$)/.exec(input.question)?.[1] ?? "1") || 1;
-    yield* runs
+    const { inserted } = yield* runs
       .insertApproval(
         {
           taskId: input.taskId,
@@ -273,6 +276,13 @@ const make = Effect.gen(function* () {
         task.projectId,
       )
       .pipe(Effect.orDie);
+    if (!inserted) {
+      // A withdrawal or another device's answer won; only a retry of this request goes on.
+      const stored = yield* runs.approval(runId, input.question).pipe(Effect.orDie);
+      if (Option.isNone(stored) || stored.value.requestId !== input.requestId) {
+        return yield* refused("This question is no longer open.", "stale");
+      }
+    }
     if (kind === "commands" && request.data?.commandsHash !== undefined) {
       yield* runs.approveCommands(task.projectId, request.data.commandsHash).pipe(Effect.orDie);
     }
@@ -408,7 +418,7 @@ const make = Effect.gen(function* () {
       .getRuntimeRequest(threadId, RuntimeRequestId.make(requestId))
       .pipe(Effect.orElseSucceed(() => null));
     if (request === null || request === undefined) return;
-    if (shell.interactionMode !== "plan") {
+    if (shell.interactionMode !== "plan" || !WRITE_REQUESTS.has(request.kind)) {
       const pending = request.status === "pending";
       yield* runs.appendEvent(task.value.taskId, origin.runId, {
         kind: pending ? "permission.asked" : "permission.answered",
@@ -464,7 +474,12 @@ const make = Effect.gen(function* () {
   const refuseWaiting = Effect.fn("FactoryRuns.refuseWaiting")(function* () {
     for (const task of yield* runs.startedTasks) {
       if (task.runId === null) continue;
-      for (const threadId of yield* runs.threadsOfRun(task.runId)) {
+      const running = yield* workflows.get(task.runId).pipe(
+        Effect.map((found) => found.steps.flatMap((step) => (step.threadId ? [step.threadId] : []))),
+        Effect.orElseSucceed((): ReadonlyArray<string> => []),
+      );
+      const finished = yield* runs.threadsOfRun(task.runId);
+      for (const threadId of new Set([...finished, ...running])) {
         const records = yield* projections
           .getThreadRecords(ThreadId.make(threadId), ["runtimeRequests"])
           .pipe(Effect.orElseSucceed(() => null));
@@ -499,8 +514,11 @@ const make = Effect.gen(function* () {
               dedupeKey: `run:${run.runId}:status:paused:${run.updatedAt}`,
             });
           }
-          // Any change may free a slot.
-          yield* PubSub.publish(store.wakeUps, { projectId: task.value.projectId, taskId: null });
+          // Any change may free a slot; only this task's views show the run.
+          yield* PubSub.publish(store.wakeUps, {
+            projectId: task.value.projectId,
+            taskId: task.value.taskId,
+          });
         }).pipe(Effect.ignore),
       { discard: true },
     );
@@ -531,9 +549,6 @@ const make = Effect.gen(function* () {
         });
         continue;
       }
-      const cancelled = yield* runs.lastRunEvent(task.taskId, ["run.cancelled"]);
-      if (Option.isSome(cancelled))
-        yield* workflows.cancel(task.runId, "cancelled by the owner").pipe(Effect.ignore);
       for (const question of yield* openQuestions(task.runId)) {
         const row = yield* runs.approval(task.runId, question.name);
         if (Option.isSome(row) && row.value.decision !== "withdrawn") {
@@ -550,6 +565,21 @@ const make = Effect.gen(function* () {
             .pipe(Effect.ignore);
         }
       }
+    }
+    // A cancel is written before the engine is told, so a failed or interrupted one goes again.
+    for (const cancelled of yield* runs.cancelledOpenRuns) {
+      const run = yield* runOf(cancelled.runId);
+      if (Option.isNone(run)) continue;
+      if (run.value.endedAt === null) {
+        yield* workflows.cancel(cancelled.runId, "cancelled by the owner").pipe(Effect.ignore);
+        continue;
+      }
+      yield* runs.finishTask(cancelled.taskId, cancelled.runId, {
+        kind: "run.ended",
+        actor: "engine",
+        data: { runId: cancelled.runId, outcome: run.value.status, reason: run.value.detail },
+        dedupeKey: `run:${cancelled.runId}:end`,
+      });
     }
   });
 

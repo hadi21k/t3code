@@ -307,11 +307,14 @@ function runAgent(): void {
     signal: AbortSignal,
   ) => {
     const notes: Array<string> = [...profileLines(session.profile)];
-    if (text.includes("[replay:write-attempt]") && session.mode === "plan") {
+    const stage = stageTitleOf(text);
+    const asks =
+      (text.includes("[replay:write-attempt]") && session.mode === "plan") ||
+      (text.includes("[replay:ask]") && /build/i.test(stage ?? ""));
+    if (asks) {
       notes.push(await attemptWrite(sessionId, session, signal));
       if (signal.aborted) return;
     }
-    const stage = stageTitleOf(text);
     if (stage !== undefined && /build/i.test(stage) && isGitWorkTree(session.cwd)) {
       NodeFS.appendFileSync(
         NodePath.join(session.cwd, "replay-change.txt"),

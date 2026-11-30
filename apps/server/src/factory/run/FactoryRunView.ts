@@ -15,7 +15,14 @@ import * as Workflows from "../../workflows/Workflows.ts";
 import type { FactoryTaskRow } from "../FactoryStore.ts";
 import { taskBranch } from "./FactoryChanges.ts";
 import { FactoryRunStore } from "./FactoryRunStore.ts";
-import { gateResultsOf, criteriaOf, openQuestionOf, pipelineOf, runOverlayOf } from "./runView.ts";
+import {
+  gateResultsOf,
+  criteriaOf,
+  openQuestionOf,
+  pipelineOf,
+  runOverlayOf,
+  type RunState,
+} from "./runView.ts";
 
 /**
  * How a started task looks on the board and its page, read from the run each time a card is
@@ -43,11 +50,24 @@ export const layer = Layer.effect(
     const stateOf = Effect.fn("FactoryRunView.state")(function* (task: FactoryTaskRow) {
       const events = yield* runs.runEvents(task.taskId).pipe(Effect.orElseSucceed(() => []));
       const results = yield* runs.stageResults(task.taskId).pipe(Effect.orElseSucceed(() => []));
+      // An ended run is read from its recorded end: the engine has nothing more to say about it.
+      const end = events.findLast((event) => event.kind === "run.ended");
+      const ended = task.finishedAt !== null && end !== undefined;
       const found =
-        task.runId === null ? Option.none() : yield* workflows.get(task.runId).pipe(Effect.option);
-      const run = Option.map(found, (value) => value.run);
+        task.runId === null || ended
+          ? Option.none()
+          : yield* workflows.get(task.runId).pipe(Effect.option);
+      const endData = (end?.data ?? {}) as { readonly outcome?: string; readonly reason?: string };
+      const run = ended
+        ? Option.some({
+            status: (endData.outcome ?? "completed") as RunState["status"],
+            detail: endData.reason ?? null,
+          })
+        : Option.map(found, (value) => value.run);
       const questions =
-        task.runId === null ? [] : yield* workflows.questions.pipe(Effect.orElseSucceed(() => []));
+        task.runId === null || ended
+          ? []
+          : yield* workflows.questions.pipe(Effect.orElseSucceed(() => []));
       const question = questions.find((entry) => entry.runId === task.runId) ?? null;
       // The working step's thread, for a usage-limit pause.
       const threadId = Option.match(found, {
@@ -69,6 +89,7 @@ export const layer = Layer.effect(
       return {
         events,
         results,
+        ofRun,
         question,
         overlay:
           task.state !== "started"
@@ -116,7 +137,7 @@ export const layer = Layer.effect(
                 ? ((current.data as { readonly stage?: string }).stage ?? null)
                 : prStage;
         const titles = new Map(detail.pipeline.map((step) => [step.stage, step.title]));
-        const stages: ReadonlyArray<FactoryStageResult> = state.results.map((result) => ({
+        const stageOf = (result: (typeof state.results)[number]): FactoryStageResult => ({
           resultId: result.resultId,
           stage: result.stage,
           title: titles.get(result.stage) ?? result.stage,
@@ -128,7 +149,8 @@ export const layer = Layer.effect(
           requestedRuntimeMode: result.requestedRuntimeMode as RuntimeMode | null,
           runtimeMode: result.runtimeMode as RuntimeMode | null,
           endedAt: result.endedAt,
-        }));
+        });
+        const stages = state.results.map(stageOf);
         const card = state.overlay === null ? detail.card : { ...detail.card, ...state.overlay };
         return {
           ...detail,
@@ -140,7 +162,10 @@ export const layer = Layer.effect(
               title: step.title,
               kind: step.kind,
             })),
-            [...stages, ...gateResultsOf(state.events)],
+            [
+              ...state.ofRun.map(stageOf),
+              ...gateResultsOf(state.events),
+            ],
             currentStage,
             state.question?.kind === "gate",
             merged,
