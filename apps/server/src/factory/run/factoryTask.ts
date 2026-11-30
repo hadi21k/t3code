@@ -392,18 +392,7 @@ export const factoryTask = (port: FactoryStepPort["Service"]) => {
             })),
             data: { stage: stage.name, shows: stage.shows },
           });
-          yield* event(p, run.id, `ev:decided:gate:${stage.name}:${n}`, {
-            kind: "approval.decided",
-            actor: "owner",
-            data: {
-              question: `gate:${stage.name}:${n}`,
-              stage: stage.name,
-              title: stage.title,
-              decision: approval.decision,
-              comment: approval.comment,
-              by: approval.by,
-            },
-          });
+          // The owner's answer wrote its own history line with its approval row.
           if (approval.decision === "reject") {
             return yield* stop(`rejected: ${approval.comment ?? ""}`);
           }

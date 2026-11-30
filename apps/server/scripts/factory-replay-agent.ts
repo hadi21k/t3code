@@ -320,6 +320,10 @@ function runAgent(): void {
       notes.push("Wrote replay-change.txt.");
     }
     const reply: Array<string> = [];
+    // `[replay:slow]` holds a Build turn long enough to stop the server in the middle of it.
+    if (text.includes("[replay:slow]") && /build/i.test(stage ?? "")) {
+      await new Promise((resolve) => setTimeout(resolve, 45_000));
+    }
     if (owedOutputSchema(text) !== undefined) {
       const result = scriptedResult(text, notes);
       if (session.mcp === undefined) {

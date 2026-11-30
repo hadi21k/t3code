@@ -590,6 +590,11 @@ it.effect(
             yield* harness.ownerAnswers(runId, "gate:approve:2", "reject", "Not this quarter");
             const ended = yield* workflows.waitFor(runId, (r) => r.status === "stopped");
             assert.equal(ended.detail, "rejected: Not this quarter");
+            // One history line per answer: request changes, then reject.
+            const decided = (yield* harness.eventKinds).filter(
+              (kind) => kind === "approval.decided",
+            );
+            assert.equal(decided.length, 2);
           }),
         );
       }),

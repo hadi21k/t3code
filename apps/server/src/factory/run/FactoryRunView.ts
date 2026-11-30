@@ -100,12 +100,19 @@ export const layer = Layer.effect(
         );
         // A pull request waited on is the pull request stage's time, whatever ran before it.
         const prStage = detail.pipeline.find((step) => step.kind === "pr")?.stage ?? null;
+        const asking =
+          state.question?.kind === "gate"
+            ? ((state.question.request as { readonly data?: { readonly stage?: string } }).data
+                ?.stage ?? null)
+            : null;
         const currentStage =
           task.state !== "started"
             ? null
-            : current?.kind === "stage.started"
-              ? ((current.data as { readonly stage?: string }).stage ?? null)
-              : prStage;
+            : asking !== null
+              ? asking
+              : current?.kind === "stage.started"
+                ? ((current.data as { readonly stage?: string }).stage ?? null)
+                : prStage;
         const titles = new Map(detail.pipeline.map((step) => [step.stage, step.title]));
         const stages: ReadonlyArray<FactoryStageResult> = state.results.map((result) => ({
           resultId: result.resultId,
