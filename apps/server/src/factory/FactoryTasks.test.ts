@@ -263,3 +263,91 @@ it.live(
       }).pipe(Effect.provide(services));
     }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
 );
+
+it.live("sends new tasks straight to Ready only while the setup on disk is valid and asks", () =>
+  Effect.gen(function* () {
+    const { services, checkout, writeFactory } = yield* setup();
+    yield* Effect.gen(function* () {
+      const tasks = yield* FactoryTasks.FactoryTasks;
+      const project = yield* checkout("auto", {
+        ...VALID,
+        "factory.yaml": `${VALID["factory.yaml"]}runs:\n  backlogToReady: true\n`,
+      });
+      yield* enable(tasks, project);
+      const first = (yield* create(tasks, project, "Straight on")).column;
+      yield* writeFactory(project.workspaceRoot, { "workflows/default.yaml": "start: nowhere\n" });
+      const second = (yield* create(tasks, project, "Waits")).column;
+      assert.deepStrictEqual([first, second], ["ready", "backlog"]);
+    }).pipe(Effect.provide(services));
+  }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
+);
+
+it.live("keeps criterion ids the task's own, never reused, and archives only a task at rest", () =>
+  Effect.gen(function* () {
+    const { services, checkout } = yield* setup();
+    yield* Effect.gen(function* () {
+      const tasks = yield* FactoryTasks.FactoryTasks;
+      const store = yield* FactoryStore.FactoryStore;
+      const project = yield* checkout("shop", VALID);
+      yield* enable(tasks, project);
+      const created = yield* tasks.create(
+        project,
+        {
+          requestId: requestId(),
+          projectId: project.projectId,
+          title: "Export",
+          acceptanceCriteria: ["one", "two"],
+        },
+        session,
+      );
+      const update = (revision: number, criteria: ReadonlyArray<{ id?: string; text: string }>) =>
+        tasks
+          .update(
+            {
+              requestId: requestId(),
+              taskId: created.taskId,
+              expectedRevision: revision,
+              patch: { acceptanceCriteria: criteria as never },
+            },
+            session,
+          )
+          .pipe(
+            Effect.map(() => "ok"),
+            Effect.catchTags({ FactoryRequestError: (error) => Effect.succeed(error.reason) }),
+          );
+      const refused = [
+        yield* update(0, [{ id: "AC3", text: "an id the task never had" }]),
+        yield* update(0, [
+          { id: "AC1", text: "a" },
+          { id: "AC1", text: "b" },
+        ]),
+      ];
+      // AC2 dropped in one edit and a criterion added in the next: the new one is AC3, never AC2.
+      yield* update(0, [{ id: "AC1", text: "one" }]);
+      yield* update(1, [{ id: "AC1", text: "one" }, { text: "three" }]);
+      const ids = Option.getOrThrow(yield* store.getTask(created.taskId)).criteria.map(
+        (criterion) => criterion.id,
+      );
+      assert.deepStrictEqual(
+        [refused, ids],
+        [
+          ["invalid-input", "invalid-input"],
+          ["AC1", "AC3"],
+        ],
+      );
+
+      yield* tasks.move(
+        () => Effect.succeed(project),
+        { requestId: requestId(), taskId: created.taskId, expectedRevision: 2, to: "ready" },
+        session,
+      );
+      const archiveReady = yield* tasks
+        .archive({ requestId: requestId(), taskId: created.taskId }, session)
+        .pipe(Effect.catchTags({ FactoryRequestError: (error) => Effect.succeed(error.reason) }));
+      const backlog = yield* create(tasks, project, "Not needed");
+      yield* tasks.archive({ requestId: requestId(), taskId: backlog.taskId }, session);
+      const board = (yield* store.listBoardTasks(project.projectId)).map((task) => task.title);
+      assert.deepStrictEqual([archiveReady, board], ["move-refused", ["Export"]]);
+    }).pipe(Effect.provide(services));
+  }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
+);

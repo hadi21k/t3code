@@ -4,11 +4,13 @@ import type {
   ProjectId,
 } from "@t3tools/contracts";
 import * as Context from "effect/Context";
+import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Path from "effect/Path";
+import * as Schedule from "effect/Schedule";
 import * as Stream from "effect/Stream";
 
 import * as VcsProcess from "../vcs/VcsProcess.ts";
@@ -92,11 +94,14 @@ const make = Effect.gen(function* () {
           continue;
         }
         if (entry.type !== "File") continue;
+        // Sized before it is read, so one large stray file is refused without loading it.
+        const info = yield* fileSystem.stat(full).pipe(Effect.option);
+        if (Option.isNone(info)) continue;
+        bytes += Number(info.value.size);
+        if (files.length + 1 > MAX_FILES || bytes > MAX_FOLDER_BYTES) return false;
         const content = yield* fileSystem.readFile(full).pipe(Effect.option);
         if (Option.isNone(content)) continue;
-        bytes += content.value.byteLength;
         files.push({ path: relative, bytes: content.value });
-        if (files.length > MAX_FILES || bytes > MAX_FOLDER_BYTES) return false;
       }
       return true;
     });
@@ -191,13 +196,21 @@ const make = Effect.gen(function* () {
       ]);
       return branch === null || branch === "HEAD" ? "main" : branch;
     }),
-    changes: (location) =>
-      fileSystem
-        .watch(path.join(location.workspaceRoot, location.folder), { recursive: true })
-        .pipe(
-          Stream.as(undefined),
-          Stream.catch(() => Stream.empty),
-        ),
+    changes: (location) => {
+      const folder = path.join(location.workspaceRoot, location.folder);
+      // The checkout's top level says when the folder appears or goes; inside it, every edit.
+      // A folder that is missing, or removed by a branch switch, is watched again once it is back.
+      const appearing = fileSystem.watch(location.workspaceRoot).pipe(
+        Stream.filter((event) => path.basename(event.path) === location.folder),
+        Stream.catch(() => Stream.empty),
+      );
+      const inside = fileSystem.watch(folder, { recursive: true }).pipe(
+        Stream.retry(Schedule.spaced(Duration.seconds(2))),
+        Stream.repeat(Schedule.spaced(Duration.seconds(2))),
+        Stream.catch(() => Stream.empty),
+      );
+      return Stream.merge(appearing, inside).pipe(Stream.as(undefined));
+    },
   });
 });
 

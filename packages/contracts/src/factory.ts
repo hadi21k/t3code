@@ -19,8 +19,10 @@ export const FACTORY_WS_METHODS = {
   taskCreate: "factory.task.create",
   taskUpdate: "factory.task.update",
   taskMove: "factory.task.move",
+  taskArchive: "factory.task.archive",
   definitionRead: "factory.definition.read",
   projectEnable: "factory.project.enable",
+  projectUpdate: "factory.project.update",
 } as const;
 
 /** A brand keeps a task id from being passed where a run id is meant. */
@@ -430,6 +432,20 @@ export const FactoryTaskMoveResult = Schema.Struct({
 });
 export type FactoryTaskMoveResult = typeof FactoryTaskMoveResult.Type;
 
+/** Hides a task from the board, from Backlog or Done; its page stays readable by number. */
+export const FactoryTaskArchiveInput = Command({ taskId: FactoryTaskId });
+export type FactoryTaskArchiveInput = typeof FactoryTaskArchiveInput.Type;
+
+export const FactoryProjectUpdateInput = Command({
+  projectId: ProjectId,
+  expectedRevision: NonNegativeInt,
+  patch: Schema.Struct({
+    /** Off hides the project's board on this instance; tasks and history are kept. */
+    enabled: Schema.optionalKey(Schema.Boolean),
+  }),
+});
+export type FactoryProjectUpdateInput = typeof FactoryProjectUpdateInput.Type;
+
 export const FactoryDefinitionReadInput = Schema.Struct({ projectId: ProjectId });
 
 export const FactoryDefinitionFile = Schema.Struct({
@@ -486,6 +502,18 @@ export const FactoryTaskUpdateRpc = Rpc.make(FACTORY_WS_METHODS.taskUpdate, {
 export const FactoryTaskMoveRpc = Rpc.make(FACTORY_WS_METHODS.taskMove, {
   payload: FactoryTaskMoveInput,
   success: FactoryTaskMoveResult,
+  error: FactoryError,
+});
+
+export const FactoryTaskArchiveRpc = Rpc.make(FACTORY_WS_METHODS.taskArchive, {
+  payload: FactoryTaskArchiveInput,
+  success: FactoryCommandAck,
+  error: FactoryError,
+});
+
+export const FactoryProjectUpdateRpc = Rpc.make(FACTORY_WS_METHODS.projectUpdate, {
+  payload: FactoryProjectUpdateInput,
+  success: FactoryCommandAck,
   error: FactoryError,
 });
 

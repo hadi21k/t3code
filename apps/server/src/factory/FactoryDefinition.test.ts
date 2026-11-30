@@ -124,6 +124,18 @@ describe("checkFactoryDefinition", () => {
       'factory.yaml has a field "runs.maxConcurrent" the factory does not know.',
     ],
     [
+      "a field named like an Object member",
+      { "factory.yaml": `${VALID["factory.yaml"]}constructor: x\n` },
+      "unknown-field",
+      'factory.yaml has a field "constructor" the factory does not know.',
+    ],
+    [
+      "a next stage named like an Object member",
+      workflowWith("next: [checks]", "next: [constructor]"),
+      "unknown-stage",
+      'The Build stage sends work to a stage called "constructor", which doesn\'t exist.',
+    ],
+    [
       "a tool with a scoped rule",
       { "agents/builder.md": '---\ndescription: B.\ntools: ["Bash(npm test *)"]\n---\n\nB.\n' },
       "invalid-value",

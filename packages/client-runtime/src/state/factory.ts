@@ -150,5 +150,13 @@ export function createFactoryAtoms<R, E>(
       label: "environment-data:factory:enable-project",
       tag: FACTORY_WS_METHODS.projectEnable,
     }),
+    archiveTask: createEnvironmentRpcCommand(runtime, {
+      label: "environment-data:factory:archive-task",
+      tag: FACTORY_WS_METHODS.taskArchive,
+    }),
+    updateProject: createEnvironmentRpcCommand(runtime, {
+      label: "environment-data:factory:update-project",
+      tag: FACTORY_WS_METHODS.projectUpdate,
+    }),
   };
 }

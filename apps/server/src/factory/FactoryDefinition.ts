@@ -182,7 +182,7 @@ function checkObject(problems: Problems, file: string, at: string, value: Json, 
   }
   for (const [key, field] of Object.entries(value)) {
     const path = at === "" ? key : `${at}.${key}`;
-    const spec = shape.fields[key];
+    const spec = Object.hasOwn(shape.fields, key) ? shape.fields[key] : undefined;
     if (spec === undefined) {
       problems.error(
         "unknown-field",
@@ -386,7 +386,10 @@ const workflowShape: Shape = {
             at,
           );
         const kind = isObj(stage) ? stage.kind : undefined;
-        const shape = typeof kind === "string" ? stageShapes[kind] : undefined;
+        const shape =
+          typeof kind === "string" && Object.hasOwn(stageShapes, kind)
+            ? stageShapes[kind]
+            : undefined;
         if (shape === undefined) {
           p.error(
             "invalid-value",
@@ -808,7 +811,11 @@ export function checkFactoryDefinition(
   }
 
   // Stages: references, gates, reachability.
-  const stages: Obj = workflow !== undefined && isObj(workflow.stages) ? workflow.stages : {};
+  // Without a prototype, a stage named like an Object member ("constructor") is just unknown.
+  const stages: Obj = Object.assign(
+    Object.create(null) as Obj,
+    workflow !== undefined && isObj(workflow.stages) ? workflow.stages : {},
+  );
   const usedAgents = new Set<string>(typeof coordinator === "string" ? [coordinator] : []);
   const usedChecks = new Set<string>();
   if (workflow !== undefined && workflowFile !== undefined) {

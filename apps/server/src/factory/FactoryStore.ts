@@ -14,6 +14,8 @@ import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as PubSub from "effect/PubSub";
+import * as Ref from "effect/Ref";
+import * as Semaphore from "effect/Semaphore";
 import * as Schema from "effect/Schema";
 import * as SqlClient from "effect/sql/SqlClient";
 import type * as SqlError from "effect/sql/SqlError";
@@ -157,6 +159,11 @@ export class FactoryStore extends Context.Service<
       readonly taskPrefix: string;
       readonly receipt: FactoryReceipt;
     }) => Effect.Effect<{ readonly created: boolean }, FactoryStoreError>;
+    /** Hides the project's board on this instance; its tasks and history stay for a turn back on. */
+    readonly disableProject: (input: {
+      readonly projectId: ProjectId;
+      readonly receipt: FactoryReceipt;
+    }) => Effect.Effect<{ readonly changed: boolean }, FactoryStoreError>;
     /**
      * Records a check of the folder: a valid one becomes the current version (stored once per
      * hash); an invalid one keeps the current version and stores its problems.
@@ -177,8 +184,6 @@ export class FactoryStore extends Context.Service<
       projectId: ProjectId,
       number: number,
     ) => Effect.Effect<Option.Option<FactoryTaskRow>, FactoryStoreError>;
-    /** Ready tasks of every project with the factory on, in the order they would start. */
-    readonly listReadyQueue: Effect.Effect<ReadonlyArray<FactoryTaskId>, FactoryStoreError>;
     readonly createTask: (
       task: FactoryTaskInsert,
       event: (number: number) => FactoryEventInput,
@@ -282,12 +287,21 @@ const make = Effect.gen(function* () {
     (cause: unknown): FactoryStoreError =>
       isFactoryStoreError(cause) ? cause : new FactoryStoreError({ operation, cause });
 
-  const ready = yield* Effect.cached(
-    ensureFactorySchema().pipe(
-      Effect.asVoid,
-      Effect.mapError(failed("create its tables")),
-      Effect.provideService(SqlClient.SqlClient, sql),
-    ),
+  // Remembers only success: a busy or full disk on the first try is tried again on the next call.
+  const schemaReady = yield* Ref.make(false);
+  const schemaLock = yield* Semaphore.make(1);
+  const ready = Effect.gen(function* () {
+    if (yield* Ref.get(schemaReady)) return;
+    yield* schemaLock.withPermits(1)(
+      Effect.gen(function* () {
+        if (yield* Ref.get(schemaReady)) return;
+        yield* ensureFactorySchema();
+        yield* Ref.set(schemaReady, true);
+      }),
+    );
+  }).pipe(
+    Effect.mapError(failed("create its tables")),
+    Effect.provideService(SqlClient.SqlClient, sql),
   );
   const read = <A, E>(operation: string, effect: Effect.Effect<A, E, SqlClient.SqlClient>) =>
     ready.pipe(
@@ -427,6 +441,22 @@ const make = Effect.gen(function* () {
         }),
       );
     }),
+    disableProject: Effect.fn("FactoryStore.disableProject")(function* (input) {
+      return yield* commit(
+        "turn the factory off for a project",
+        ({ changed }) => (changed ? { projectId: input.projectId, taskId: null } : null),
+        Effect.gen(function* () {
+          const at = yield* nowIso;
+          const updated = yield* sql<{ readonly project_id: string }>`
+            UPDATE factory_projects SET enabled = 0, revision = revision + 1, updated_at = ${at}
+            WHERE project_id = ${input.projectId} AND enabled = 1
+            RETURNING project_id
+          `;
+          yield* insertReceipt(input.receipt, input.projectId, null, { sequence: 0 }, at);
+          return { changed: updated.length > 0 };
+        }),
+      );
+    }),
     recordDefinition: Effect.fn("FactoryStore.recordDefinition")(function* (input) {
       return yield* commit(
         "record the factory setup",
@@ -455,7 +485,9 @@ const make = Effect.gen(function* () {
                 ${input.check.content.format}, ${input.commitSha}, ${input.dirty ? 1 : 0},
                 ${jsonText(input.check.content)}, ${input.check.commandsHash},
                 ${jsonText(warnings)}, ${at})
-              ON CONFLICT (project_id, hash) DO NOTHING
+              ON CONFLICT (project_id, hash) DO UPDATE SET
+                commit_sha = excluded.commit_sha, dirty = excluded.dirty
+              WHERE factory_definition_versions.dirty = 1 AND excluded.dirty = 0
             `;
           }
           const currentHash = input.check.valid
@@ -497,16 +529,6 @@ const make = Effect.gen(function* () {
         `.pipe(Effect.map((rows) => Option.map(Option.fromNullishOr(rows[0]), toTask))),
       );
     }),
-    listReadyQueue: read(
-      "read the ready queue",
-      sql<{ readonly task_id: string }>`
-        SELECT t.task_id FROM factory_tasks t
-        JOIN factory_projects p ON p.project_id = t.project_id AND p.enabled = 1
-        WHERE t.state = 'ready'
-        ORDER BY CASE t.priority WHEN 'urgent' THEN 0 WHEN 'high' THEN 1 WHEN 'normal' THEN 2 ELSE 3 END,
-                 t.ready_at, t.project_id, t.number
-      `.pipe(Effect.map((rows) => rows.map((row) => FactoryTaskId.make(row.task_id)))),
-    ),
     createTask: Effect.fn("FactoryStore.createTask")(function* (task, event, receipt, response) {
       return yield* commit(
         "create a task",
@@ -566,6 +588,7 @@ const make = Effect.gen(function* () {
               change.state === undefined
                 ? null
                 : set("ready_at", change.state === "ready" ? at : null),
+              change.state === "archived" ? set("archived_at", at) : null,
             ].filter((assignment) => assignment !== null);
             const updated = yield* sql<{ readonly project_id: string }>`
             UPDATE factory_tasks SET ${sql.csv([...assignments, sql`revision = revision + 1`, sql`updated_at = ${at}`])}

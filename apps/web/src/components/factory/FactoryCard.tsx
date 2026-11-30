@@ -67,6 +67,7 @@ export function FactoryCard({
   pending,
   disabled,
   onMove,
+  onArchive,
 }: {
   readonly card: FactoryCardData;
   readonly environmentId: EnvironmentId;
@@ -75,8 +76,11 @@ export function FactoryCard({
   readonly pending: boolean;
   readonly disabled: boolean;
   readonly onMove: (card: FactoryCardData, to: FactoryColumn) => void;
+  readonly onArchive: (card: FactoryCardData) => void;
 }) {
   const gt = useGT();
+  // A task at rest can be put away; its page stays readable by number.
+  const archivable = card.column === "backlog" || card.column === "done";
   const { attributes, listeners, setNodeRef, isDragging } = useDraggable({
     id: card.taskId,
     data: { card },
@@ -108,7 +112,7 @@ export function FactoryCard({
             <T context="task marker: the run failed">Failed</T>
           </span>
         ) : null}
-        {movable ? (
+        {movable || archivable ? (
           <Menu>
             <MenuTrigger
               render={
@@ -117,7 +121,7 @@ export function FactoryCard({
                   variant="ghost-muted"
                   className={card.failed ? undefined : "ms-auto"}
                   disabled={disabled}
-                  aria-label={gt("Move {key}", { key: card.key })}
+                  aria-label={gt("Actions for {key}", { key: card.key })}
                 />
               }
             >
@@ -128,11 +132,16 @@ export function FactoryCard({
                 <MenuItem onClick={() => onMove(card, "ready")}>
                   <T>Move to Ready</T>
                 </MenuItem>
-              ) : (
+              ) : card.column === "ready" ? (
                 <MenuItem onClick={() => onMove(card, "backlog")}>
                   <T>Move back to Backlog</T>
                 </MenuItem>
-              )}
+              ) : null}
+              {archivable ? (
+                <MenuItem onClick={() => onArchive(card)}>
+                  <T>Archive</T>
+                </MenuItem>
+              ) : null}
             </MenuPopup>
           </Menu>
         ) : null}

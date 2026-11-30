@@ -114,10 +114,6 @@ const make = Effect.gen(function* () {
     };
   });
 
-  const queuePositions = store.listReadyQueue.pipe(
-    Effect.map((ids) => new Map(ids.map((id, index) => [id, index]))),
-  );
-
   /** Changes to the definition folder, settled, while a view is open. */
   const folderChecks = (context: FactoryViewContext, folder: string) =>
     definitions.changes(location(context, folder)).pipe(
@@ -139,16 +135,13 @@ const make = Effect.gen(function* () {
         const lastSent = yield* Ref.make(high);
 
         const cardsFor = Effect.fn("FactoryBoard.cards")(function* () {
-          const [tasks, positions, project] = yield* Effect.all([
+          const [tasks, project] = yield* Effect.all([
             store.listBoardTasks(projectId),
-            queuePositions,
             projectState(context),
           ]);
           return {
             project,
-            cards: tasks.map((task) =>
-              factoryCardOf(task, project.row.taskPrefix, positions.get(task.taskId) ?? null),
-            ),
+            cards: tasks.map((task) => factoryCardOf(task, project.row.taskPrefix)),
           };
         });
 
@@ -159,7 +152,6 @@ const make = Effect.gen(function* () {
           const events = yield* store.eventsAfter({ projectId }, after, limit);
           const lastByTask = new Map<string, number>();
           for (const event of events) lastByTask.set(event.taskId, event.seq);
-          const positions = yield* queuePositions;
           const items: Array<FactoryBoardStreamItem> = [];
           for (const [taskId, sequence] of [...lastByTask].toSorted((a, b) => a[1] - b[1])) {
             const task = yield* store.getTask(taskId as never);
@@ -170,11 +162,7 @@ const make = Effect.gen(function* () {
             items.push({
               kind: "card.upserted",
               sequence,
-              card: factoryCardOf(
-                task.value,
-                header.row.taskPrefix,
-                positions.get(task.value.taskId) ?? null,
-              ),
+              card: factoryCardOf(task.value, header.row.taskPrefix),
             });
           }
           return { items, last: events.at(-1)?.seq ?? after };
@@ -249,11 +237,7 @@ const make = Effect.gen(function* () {
           });
         const taskId = found.value.taskId;
         const detail = Effect.fn("FactoryBoard.taskDetail")(function* () {
-          const [task, positions, project] = yield* Effect.all([
-            store.getTask(taskId),
-            queuePositions,
-            projectState(context),
-          ]);
+          const [task, project] = yield* Effect.all([store.getTask(taskId), projectState(context)]);
           const row = Option.getOrThrow(task);
           const pinned =
             row.definitionHash === null
@@ -262,7 +246,6 @@ const make = Effect.gen(function* () {
           return factoryTaskDetailOf({
             task: row,
             prefix: project.row.taskPrefix,
-            queuePosition: positions.get(taskId) ?? null,
             definition: Option.isSome(pinned) ? pinned.value : project.current,
             instanceLabel: context.instance.label,
           });
@@ -275,7 +258,10 @@ const make = Effect.gen(function* () {
             : null;
         let initial: ReadonlyArray<FactoryTaskStreamItem>;
         if (replay === null || replay.length > REPLAY_LIMIT) {
-          const timeline = yield* store.eventsAfter({ taskId }, 0, 10_000);
+          // Only up to the snapshot's sequence: anything later arrives once, from the live tail.
+          const timeline = (yield* store.eventsAfter({ taskId }, 0, 10_000)).filter(
+            (event) => event.seq <= high,
+          );
           initial = [
             {
               kind: "snapshot",

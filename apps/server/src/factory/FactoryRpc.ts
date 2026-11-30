@@ -4,7 +4,9 @@ import {
   type FactoryCommandAck,
   type FactoryDefinitionReadResult,
   type FactoryProjectEnableInput,
+  type FactoryProjectUpdateInput,
   FactoryRequestError,
+  type FactoryTaskArchiveInput,
   type FactoryTaskCreateInput,
   type FactoryTaskCreateResult,
   type FactoryTaskMoveInput,
@@ -63,6 +65,14 @@ export class FactoryRpc extends Context.Service<
     }) => Effect.Effect<FactoryDefinitionReadResult, FactoryRequestError>;
     readonly enableProject: (
       input: FactoryProjectEnableInput,
+      session: FactoryTasks.FactorySession,
+    ) => Effect.Effect<FactoryCommandAck, FactoryRequestError>;
+    readonly archiveTask: (
+      input: FactoryTaskArchiveInput,
+      session: FactoryTasks.FactorySession,
+    ) => Effect.Effect<FactoryCommandAck, FactoryRequestError>;
+    readonly updateProject: (
+      input: FactoryProjectUpdateInput,
       session: FactoryTasks.FactorySession,
     ) => Effect.Effect<FactoryCommandAck, FactoryRequestError>;
   }
@@ -176,7 +186,8 @@ const make = Effect.gen(function* () {
     return Effect.gen(function* () {
       const first = yield* replay;
       if (Option.isSome(first)) return first.value;
-      // Two sends of one request can race; the loser's receipt insert fails and it replays.
+      // Two sends of one request can race. The loser fails on the receipt insert, or sees the
+      // winner's revision as stale; either way it answers with the winner's receipt.
       return yield* run.pipe(
         Effect.catchTags({
           FactoryStoreError: (error) =>
@@ -185,6 +196,14 @@ const make = Effect.gen(function* () {
                 Option.isSome(answer) ? Effect.succeed(answer.value) : Effect.die(error),
               ),
             ),
+          FactoryRequestError: (error) =>
+            error.reason !== "stale"
+              ? Effect.fail(error)
+              : replay.pipe(
+                  Effect.flatMap((answer) =>
+                    Effect.fromOption(answer).pipe(Effect.mapError(() => error)),
+                  ),
+                ),
         }),
       );
     });
@@ -226,6 +245,15 @@ const make = Effect.gen(function* () {
       yield* open();
       const project = yield* projectOf(input.projectId);
       return yield* once(input.requestId, input, tasks.enableProject(project, input, session));
+    }),
+    archiveTask: Effect.fn("FactoryRpc.archiveTask")(function* (input, session) {
+      yield* open();
+      return yield* once(input.requestId, input, tasks.archive(input, session));
+    }),
+    updateProject: Effect.fn("FactoryRpc.updateProject")(function* (input, session) {
+      yield* open();
+      const project = yield* projectOf(input.projectId);
+      return yield* once(input.requestId, input, tasks.updateProject(project, input, session));
     }),
   });
 });

@@ -103,7 +103,10 @@ function FactoryTask({
     ? (search.tab as FactoryTaskTab)
     : "overview";
   const timestampFormat = useClientSettings((settings) => settings.timestampFormat);
-  const page = useEnvironmentQuery(factory.task({ environmentId, input: { projectId, number } }));
+  // A number no task could have is not asked for; it is shown as not found.
+  const page = useEnvironmentQuery(
+    number > 0 ? factory.task({ environmentId, input: { projectId, number } }) : null,
+  );
   const canOperate = useAtomValue(factory.moveTask.permissionAtom(environmentId));
   const moveTask = useAtomCommand(factory.moveTask, {
     label: "factory start",
@@ -144,7 +147,8 @@ function FactoryTask({
 
   const failure = page.failure as { readonly _tag?: string; readonly reason?: string } | null;
   if (page.data === null) {
-    const notFound = failure?._tag === "FactoryRequestError" && failure.reason === "not-found";
+    const notFound =
+      number <= 0 || (failure?._tag === "FactoryRequestError" && failure.reason === "not-found");
     return (
       <FactoryPage target={target} crumbs={crumbs}>
         {notFound ? (

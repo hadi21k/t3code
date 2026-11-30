@@ -3,7 +3,9 @@ import {
   type FactoryCriterion,
   factoryMoveDecision,
   type FactoryProjectEnableInput,
+  type FactoryProjectUpdateInput,
   FactoryRequestError,
+  type FactoryTaskArchiveInput,
   type FactoryTaskCreateInput,
   type FactoryTaskCreateResult,
   type FactoryTaskMoveInput,
@@ -54,6 +56,16 @@ export class FactoryTasks extends Context.Service<
       input: FactoryTaskMoveInput,
       session: FactorySession,
     ) => Effect.Effect<FactoryTaskMoveResult, TaskError>;
+    readonly archive: (
+      input: FactoryTaskArchiveInput,
+      session: FactorySession,
+    ) => Effect.Effect<FactoryCommandAck, TaskError>;
+    /** Turns the project's factory off on this instance, or back on; nothing is deleted. */
+    readonly updateProject: (
+      project: FactoryProjectContext,
+      input: FactoryProjectUpdateInput,
+      session: FactorySession,
+    ) => Effect.Effect<FactoryCommandAck, TaskError>;
   }
 >()("t3/factory/FactoryTasks") {}
 
@@ -112,13 +124,13 @@ const make = Effect.gen(function* () {
     }),
     create: Effect.fn("FactoryTasks.create")(function* (project, input, session) {
       const row = yield* enabledProject(project.projectId);
-      const current =
-        row.currentDefinitionHash === null
-          ? Option.none()
-          : yield* store.getVersion(project.projectId, row.currentDefinitionHash);
-      // New tasks wait in Backlog unless the project's setup sends them straight to Ready.
-      const state =
-        Option.isSome(current) && current.value.content.backlogToReady ? "ready" : "backlog";
+      // New tasks wait in Backlog unless the setup on disk, read now, is valid and sends them on.
+      const check = yield* definitions.refresh({
+        projectId: project.projectId,
+        workspaceRoot: project.workspaceRoot,
+        folder: row.folder,
+      });
+      const state = check.valid && check.content?.backlogToReady === true ? "ready" : "backlog";
       const criteria: ReadonlyArray<FactoryCriterion> = (input.acceptanceCriteria ?? []).map(
         (text, index) => ({ id: `AC${index + 1}`, text }),
       );
@@ -139,7 +151,8 @@ const make = Effect.gen(function* () {
         () => ({
           kind: "task.created",
           actor: "owner",
-          data: { title: input.title },
+          // The highest criterion number issued, so a removed id is never given out again.
+          data: { title: input.title, criteriaIssued: criteria.length },
           dedupeKey: `cmd:${input.requestId}`,
         }),
         {
@@ -180,14 +193,35 @@ const make = Effect.gen(function* () {
             "The description, acceptance criteria and base branch are fixed while the task runs.",
         });
       let criteria: ReadonlyArray<FactoryCriterion> | undefined;
+      let criteriaIssued: number | undefined;
       if (patch.acceptanceCriteria !== undefined) {
-        const used = new Set(task.criteria.map((criterion) => Number(criterion.id.slice(2))));
-        let next = Math.max(0, ...used) + 1;
+        // Ids are the task's own and never renumbered: a kept id must be one it has, once.
+        const held = new Set(task.criteria.map((criterion) => criterion.id));
+        const kept = patch.acceptanceCriteria.flatMap((criterion) =>
+          criterion.id === undefined ? [] : [criterion.id],
+        );
+        if (kept.some((id) => !held.has(id)) || new Set(kept).size !== kept.length)
+          return yield* new FactoryRequestError({
+            reason: "invalid-input",
+            message: "A kept acceptance criterion must be one this task has, listed once.",
+          });
+        const history = yield* store.eventsAfter({ taskId: task.taskId }, 0, 100_000);
+        const issued = Math.max(
+          0,
+          ...task.criteria.map((criterion) => Number(criterion.id.slice(2))),
+          ...history.map((event) => {
+            const value = (event.data as { readonly criteriaIssued?: unknown } | null)
+              ?.criteriaIssued;
+            return typeof value === "number" ? value : 0;
+          }),
+        );
+        let next = issued + 1;
         criteria = patch.acceptanceCriteria.map((criterion) =>
           criterion.id !== undefined
             ? { id: criterion.id, text: criterion.text }
             : { id: `AC${next++}`, text: criterion.text },
         );
+        criteriaIssued = next - 1;
       }
       const fields = Object.keys(patch).filter(
         (field) => patch[field as keyof typeof patch] !== undefined,
@@ -206,7 +240,7 @@ const make = Effect.gen(function* () {
         {
           kind: "task.updated",
           actor: "owner",
-          data: { fields },
+          data: criteriaIssued === undefined ? { fields } : { fields, criteriaIssued },
           dedupeKey: `cmd:${input.requestId}`,
         },
         {
@@ -298,6 +332,56 @@ const make = Effect.gen(function* () {
         revision: changed.value.task.revision,
         started: false,
       };
+    }),
+    archive: Effect.fn("FactoryTasks.archive")(function* (input, session) {
+      const task = yield* taskOf(input.taskId);
+      // A running task is stopped from its page first; archiving only hides one at rest.
+      if (factoryColumnOf(task) !== "backlog" && factoryColumnOf(task) !== "done")
+        return yield* new FactoryRequestError({
+          reason: "move-refused",
+          refusal: "only-backlog-or-ready",
+          taskId: task.taskId,
+          message: "Only a task in Backlog or Done can be archived.",
+        });
+      const changed = yield* store.changeTask(
+        task.taskId,
+        task.revision,
+        { state: "archived" },
+        { kind: "task.archived", actor: "owner", data: {}, dedupeKey: `cmd:${input.requestId}` },
+        {
+          requestId: input.requestId,
+          method: "factory.task.archive",
+          sessionId: session.sessionId,
+          payload: input,
+        },
+        (_archived, sequence) => ({ sequence, replayed: false }),
+      );
+      if (Option.isNone(changed)) return yield* stale();
+      return { sequence: changed.value.sequence, replayed: false };
+    }),
+    updateProject: Effect.fn("FactoryTasks.updateProject")(function* (project, input, session) {
+      const row = yield* store.getProject(project.projectId);
+      if (Option.isNone(row)) return yield* notEnabled();
+      if (row.value.revision !== input.expectedRevision)
+        return yield* new FactoryRequestError({
+          reason: "stale",
+          message: "This project's factory changed since it was shown. Look at it again and retry.",
+        });
+      const receipt = {
+        requestId: input.requestId,
+        method: "factory.project.update",
+        sessionId: session.sessionId,
+        payload: input,
+      };
+      if (input.patch.enabled === false)
+        yield* store.disableProject({ projectId: project.projectId, receipt });
+      else if (input.patch.enabled === true)
+        yield* store.enableProject({
+          projectId: project.projectId,
+          taskPrefix: row.value.taskPrefix,
+          receipt,
+        });
+      return { sequence: 0, replayed: false };
     }),
   });
 });

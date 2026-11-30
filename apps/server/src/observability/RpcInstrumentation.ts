@@ -289,6 +289,8 @@ const RPC_AGGREGATES = {
   [FACTORY_WS_METHODS.taskCreate]: "factory",
   [FACTORY_WS_METHODS.taskUpdate]: "factory",
   [FACTORY_WS_METHODS.taskMove]: "factory",
+  [FACTORY_WS_METHODS.taskArchive]: "factory",
+  [FACTORY_WS_METHODS.projectUpdate]: "factory",
   [FACTORY_WS_METHODS.definitionRead]: "factory",
   [FACTORY_WS_METHODS.projectEnable]: "factory",
 } as const satisfies Readonly<Record<WsRpcMethod, string>>;

@@ -30,11 +30,7 @@ export function factoryColumnOf(task: Pick<FactoryTaskRow, "state">): FactoryCol
 
 export const factoryTaskKey = (prefix: string, number: number) => `${prefix}-${number}`;
 
-export function factoryCardOf(
-  task: FactoryTaskRow,
-  prefix: string,
-  queuePosition: number | null,
-): FactoryCard {
+export function factoryCardOf(task: FactoryTaskRow, prefix: string): FactoryCard {
   const column = factoryColumnOf(task);
   return {
     taskId: task.taskId,
@@ -46,7 +42,8 @@ export function factoryCardOf(
     labels: task.labels,
     column,
     stageLabel: null,
-    queuePosition: column === "ready" ? queuePosition : null,
+    // Nothing starts yet, so no Ready task waits behind another; the scheduler fills this in.
+    queuePosition: null,
     attention: null,
     failed: false,
     criteria: { passed: 0, total: task.criteria.length },
@@ -111,13 +108,12 @@ export function factoryProjectStateOf(input: {
 export function factoryTaskDetailOf(input: {
   readonly task: FactoryTaskRow;
   readonly prefix: string;
-  readonly queuePosition: number | null;
   readonly definition: FactoryVersionRow | null;
   readonly instanceLabel: string;
 }): FactoryTaskDetail {
   const { task } = input;
   return {
-    card: factoryCardOf(task, input.prefix, input.queuePosition),
+    card: factoryCardOf(task, input.prefix),
     description: task.description,
     criteria: task.criteria.map((criterion) => ({
       ...criterion,
@@ -180,6 +176,8 @@ export function factoryTimelineEntryOf(event: FactoryEventRow): FactoryTimelineE
   switch (event.kind) {
     case "task.created":
       return { ...base, tone: "muted", text: "Task created" };
+    case "task.archived":
+      return { ...base, tone: "muted", text: "Archived" };
     case "task.updated": {
       const fields = Array.isArray(data.fields) ? (data.fields as ReadonlyArray<string>) : [];
       return {

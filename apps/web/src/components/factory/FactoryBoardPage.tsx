@@ -17,7 +17,7 @@ import {
   type ProjectId,
 } from "@t3tools/contracts";
 import { useNavigate } from "@tanstack/react-router";
-import { PlusIcon, TriangleAlertIcon } from "lucide-react";
+import { EllipsisIcon, PlusIcon, TriangleAlertIcon } from "lucide-react";
 import { T, useGT, useMessages, Var } from "gt-react";
 import { useState } from "react";
 
@@ -31,6 +31,7 @@ import {
   EmptyTitle,
 } from "~/components/ui/empty";
 import { Input } from "~/components/ui/input";
+import { Menu, MenuItem, MenuPopup, MenuTrigger } from "~/components/ui/menu";
 import { Skeleton } from "~/components/ui/skeleton";
 import { toastManager } from "~/components/ui/toast";
 import { ToggleGroup, ToggleGroupItem } from "~/components/ui/toggle-group";
@@ -143,6 +144,8 @@ export function FactoryBoardPage() {
     );
   return (
     <FactoryBoard
+      // Another project is another board: its form, search and pending moves start fresh.
+      key={`${target.environmentId}:${target.projectId}`}
       environmentId={target.environmentId}
       projectId={target.projectId}
       projectKey={target.projectKey}
@@ -180,6 +183,14 @@ export function FactoryBoard({
   });
   const enableProject = useAtomCommand(factory.enableProject, {
     label: "factory enable",
+    reportFailure: false,
+  });
+  const archiveTask = useAtomCommand(factory.archiveTask, {
+    label: "factory archive",
+    reportFailure: false,
+  });
+  const updateProject = useAtomCommand(factory.updateProject, {
+    label: "factory turn off",
     reportFailure: false,
   });
   const navigate = useNavigate();
@@ -249,6 +260,36 @@ export function FactoryBoard({
     else board.refresh();
   };
 
+  const archive = async (card: FactoryCardData) => {
+    if (offline) return sayOffline();
+    const result = await archiveTask({
+      environmentId,
+      input: { requestId: newRequestId(), taskId: card.taskId },
+    });
+    if (result._tag === "Failure")
+      toastManager.add({ type: "error", title: factoryFailureMessage(result) });
+    else say(gt("{key} archived.", { key: card.key }));
+  };
+
+  const turnOff = async () => {
+    if (offline || board.data === null) return sayOffline();
+    const result = await updateProject({
+      environmentId,
+      input: {
+        requestId: newRequestId(),
+        projectId,
+        expectedRevision: board.data.project.revision,
+        patch: { enabled: false },
+      },
+    });
+    if (result._tag === "Failure")
+      toastManager.add({ type: "error", title: factoryFailureMessage(result) });
+    else {
+      say(gt("The factory is off for {project}. Its tasks are kept.", { project: title }));
+      board.refresh();
+    }
+  };
+
   const failure = board.failure as { readonly _tag?: string; readonly reason?: string } | null;
   const state = board.data;
   const notEnabled =
@@ -294,6 +335,25 @@ export function FactoryBoard({
         <PlusIcon />
         <T>New task</T>
       </Button>
+      <Menu>
+        <MenuTrigger
+          render={
+            <Button
+              size="icon-sm"
+              variant="ghost-muted"
+              disabled={offline || !canEnable || state === null}
+              aria-label={gt("Factory options for this project")}
+            />
+          }
+        >
+          <EllipsisIcon />
+        </MenuTrigger>
+        <MenuPopup align="end">
+          <MenuItem onClick={() => void turnOff()}>
+            <T>Turn off the factory for this project</T>
+          </MenuItem>
+        </MenuPopup>
+      </Menu>
     </div>
   );
 
@@ -418,6 +478,7 @@ export function FactoryBoard({
                       pending={pending.has(card.taskId)}
                       disabled={offline || !canOperate}
                       onMove={(moved, to) => void move(moved, to)}
+                      onArchive={(archived) => void archive(archived)}
                     />
                   ))}
                   {teach ? (

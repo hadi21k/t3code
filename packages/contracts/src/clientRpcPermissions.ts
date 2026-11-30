@@ -114,7 +114,9 @@ export const CLIENT_GUARDED_RPC_SCOPES = {
   [FACTORY_WS_METHODS.taskCreate]: AuthOrchestrationOperateScope,
   [FACTORY_WS_METHODS.taskUpdate]: AuthOrchestrationOperateScope,
   [FACTORY_WS_METHODS.taskMove]: AuthOrchestrationOperateScope,
+  [FACTORY_WS_METHODS.taskArchive]: AuthOrchestrationOperateScope,
   [FACTORY_WS_METHODS.projectEnable]: AuthSettingsWriteScope,
+  [FACTORY_WS_METHODS.projectUpdate]: AuthSettingsWriteScope,
 } as const;
 export type ClientGuardedRpcTag = keyof typeof CLIENT_GUARDED_RPC_SCOPES;
 
