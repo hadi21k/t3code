@@ -5769,7 +5769,7 @@
   "c6040e1da0188a3d": "Markdown. The agent's own system instructions.",
   "0246f296a9647801": "Tools",
   "2a3d894cdcc3b29e": "None picked: Claude Code's default set",
-  "63c002c9cf671e2f": "No skills in .factory/skills/ yet",
+  "3e90360e13242d88": "No skills in {folder} yet",
   "66a6c4e925ec629b": "Not in the skills folder",
   "724baefb1716842b": "MCP servers",
   "693ca4253367a4b4": "Servers set up on this instance; the files only name them",
@@ -5778,9 +5778,11 @@
   "ca75f1e9f58aba8d": "Helpers it may launch",
   "3fc84af9e9422386": "No other agents yet",
   "a39841906f0bfe7e": "None by default",
+  "6925ccb3fe967538": "Can't launch itself",
   "fc8ad2b64f6e3d59": "No such agent",
   "4949497349754992": "Its thread gets {tools, plural, =0 {Claude Code''s default tools} one {{tools} tool} other {{tools} tools}}, {skills, plural, =0 {no skills of its own} one {{skills} skill} other {{skills} skills}}, {servers, plural, =0 {no MCP servers of its own} one {{servers} MCP server} other {{servers} MCP servers}} and may launch {helpers, plural, =0 {no helpers} one {{helpers} helper} other {{helpers} helpers}}.",
   "76dc0a33820e4b20": "Add agent",
+  "fcd31ed52c7a446a": "Loading the saved files…",
   "2666ca97791f474e": "Not used by any stage",
   "a6593c19052bca89": "New agent",
   "6e5c247d99532749": [
@@ -5937,7 +5939,15 @@
   ],
   "c8e5d8e9e51be6fb": "Reload",
   "9e82db7e79fd33c6": "You can look at this setup but not change it: saving needs permission to run commands on this environment, since the files hold the commands the factory runs.",
-  "7a48490ba79cb3b9": "This project has no .factory folder yet",
+  "132f9d9feaef5131": [
+    "This project has no ",
+    {
+      "i": 1,
+      "k": "_gt_value_1",
+      "v": "v"
+    },
+    " folder yet"
+  ],
   "06b6b6859d0b0c20": "Add one to the repository with factory.yaml, a workflow and its agents. This page edits it once it is there.",
   "0f76a2ffa2f2a770": "Agents",
   "3ab361f02f6be0a0": "Workflow and checks",

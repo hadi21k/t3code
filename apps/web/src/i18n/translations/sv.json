@@ -5768,7 +5768,7 @@
   "c6040e1da0188a3d": "Markdown. Agentens egna systeminstruktioner.",
   "0246f296a9647801": "Verktyg",
   "2a3d894cdcc3b29e": "Inga valda: Claude Codes standarduppsättning",
-  "63c002c9cf671e2f": "Inga färdigheter i .factory/skills/ ännu",
+  "3e90360e13242d88": "Inga färdigheter i {folder} än",
   "66a6c4e925ec629b": "Finns inte i mappen för färdigheter",
   "724baefb1716842b": "MCP-servrar",
   "693ca4253367a4b4": "Servrar som är uppsatta på den här instansen; filerna nämner dem bara vid namn",
@@ -5777,9 +5777,11 @@
   "ca75f1e9f58aba8d": "Hjälpare den får starta",
   "3fc84af9e9422386": "Inga andra agenter ännu",
   "a39841906f0bfe7e": "Inga som standard",
+  "6925ccb3fe967538": "Kan inte starta sig själv",
   "fc8ad2b64f6e3d59": "Ingen sådan agent",
   "4949497349754992": "Dess tråd får {tools, plural, =0 {Claude Codes standardverktyg} one {{tools} verktyg} other {{tools} verktyg}}, {skills, plural, =0 {inga egna färdigheter} one {{skills} färdighet} other {{skills} färdigheter}}, {servers, plural, =0 {inga egna MCP-servrar} one {{servers} MCP-server} other {{servers} MCP-servrar}} och får starta {helpers, plural, =0 {inga hjälpare} one {{helpers} hjälpare} other {{helpers} hjälpare}}.",
   "76dc0a33820e4b20": "Lägg till agent",
+  "fcd31ed52c7a446a": "Läser in de sparade filerna…",
   "2666ca97791f474e": "Används inte av något steg",
   "a6593c19052bca89": "Ny agent",
   "6e5c247d99532749": [
@@ -5936,7 +5938,15 @@
   ],
   "c8e5d8e9e51be6fb": "Läs in igen",
   "9e82db7e79fd33c6": "Du kan titta på den här setupen men inte ändra den: att spara kräver behörighet att köra kommandon i den här miljön, eftersom filerna innehåller de kommandon fabriken kör.",
-  "7a48490ba79cb3b9": "Det här projektet har ingen .factory-mapp ännu",
+  "132f9d9feaef5131": [
+    "Det här projektet har ingen mapp ",
+    {
+      "i": 1,
+      "k": "_gt_value_1",
+      "v": "v"
+    },
+    " än"
+  ],
   "06b6b6859d0b0c20": "Lägg till en i repositoriet med factory.yaml, ett arbetsflöde och dess agenter. Den här sidan redigerar den när den finns.",
   "0f76a2ffa2f2a770": "Agenter",
   "3ab361f02f6be0a0": "Arbetsflöde och kontroller",

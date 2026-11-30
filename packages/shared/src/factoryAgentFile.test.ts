@@ -1,4 +1,5 @@
 import { describe, expect, it } from "vite-plus/test";
+import { parse as parseYaml } from "yaml";
 
 import {
   factoryAgentFieldOf,
@@ -64,6 +65,38 @@ describe("agent files", () => {
     expect(written).toBe(
       "---\ndescription: Builds and tests the task.\n# keep on sonnet for cost\nmodel:\n  instanceId: claudeAgent\n  model: claude-sonnet-4-5\ntools: [Read]\n---\n\nBuild it.\n",
     );
+  });
+
+  it.each([
+    [
+      "an empty front matter block is filled, not repeated",
+      "---\n---\n\nBody\n",
+      (draft: ReturnType<typeof readFactoryAgent>) => ({ ...draft, description: "e" }),
+      "---\ndescription: e\n---\n\nBody\n",
+    ],
+    [
+      "a long value nobody touched stays on one line",
+      `---\ndescription: ${"word ".repeat(24).trim()}\n---\n\nx\n`,
+      (draft: ReturnType<typeof readFactoryAgent>) => ({ ...draft, tools: ["Read"] }),
+      `description: ${"word ".repeat(24).trim()}\n`,
+    ],
+  ])("%s", (_name, previous, change, expected) => {
+    expect(writeFactoryAgent(change(readFactoryAgent(previous)), previous)).toContain(expected);
+  });
+
+  it("writes an alias model's resolved options into the new model", () => {
+    const previous =
+      "---\ndescription: d\nbase: &m {instanceId: claudeAgent, model: a, options: {effort: high}}\nmodel: *m\n---\n\nx\n";
+    const written = writeFactoryAgent(
+      { ...readFactoryAgent(previous), model: { instanceId: "claudeAgent", model: "b" } },
+      previous,
+    );
+    const front = parseYaml(written.split("---\n")[1] ?? "") as { model?: unknown };
+    expect(front.model).toEqual({
+      instanceId: "claudeAgent",
+      model: "b",
+      options: { effort: "high" },
+    });
   });
 
   it("leaves out empty fields so the format's defaults apply", () => {

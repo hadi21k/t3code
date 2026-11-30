@@ -49,6 +49,7 @@ describe("FactoryAgentsPanel", () => {
         save={save}
         chosen={null}
         onChoose={() => {}}
+        refreshing={false}
       />,
     );
 
@@ -78,6 +79,7 @@ describe("FactoryAgentsPanel", () => {
         save={save}
         chosen={null}
         onChoose={() => {}}
+        refreshing={false}
       />,
     );
     await expect.element(screen.getByText("Coordinator · Runs Build")).toBeVisible();

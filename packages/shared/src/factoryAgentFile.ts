@@ -18,7 +18,7 @@ export interface FactoryAgentDraft {
 
 type Fields = Record<string, unknown>;
 
-const FRONT_MATTER = /^---\r?\n([\s\S]*?)\r?\n---(?:\r?\n([\s\S]*))?$/;
+const FRONT_MATTER = /^---\r?\n(?:([\s\S]*?)\r?\n)?---(?:\r?\n([\s\S]*))?$/;
 const AGENT_PATH = /^agents\/([a-z][a-z0-9-]{0,39})\.md$/;
 export const FACTORY_AGENT_NAME = /^[a-z][a-z0-9-]{0,39}$/;
 
@@ -110,7 +110,9 @@ export function writeFactoryAgent(draft: FactoryAgentDraft, previous = ""): stri
     for (const key of ["instanceId", "model"] as const)
       if (document.getIn(["model", key]) !== model[key]) document.setIn(["model", key], model[key]);
   } else {
-    set("model", { instanceId: model.instanceId, model: model.model }, false);
+    // A model written another way (an alias, say) is replaced, keeping what it resolved to.
+    const resolved = isObj(fields.model) ? fields.model : {};
+    set("model", { ...resolved, instanceId: model.instanceId, model: model.model }, false);
   }
   set("runtimeMode", draft.runtimeMode, draft.runtimeMode === "");
   set("interactionMode", draft.interactionMode, draft.interactionMode === "");
@@ -119,7 +121,8 @@ export function writeFactoryAgent(draft: FactoryAgentDraft, previous = ""): stri
   set("skills", [...draft.skills], draft.skills.length === 0);
   set("mcpServers", [...draft.mcpServers], draft.mcpServers.length === 0);
   set("canLaunch", [...draft.canLaunch], draft.canLaunch.length === 0);
-  const front = document.toString({ flowCollectionPadding: false }).trimEnd();
+  // No line width: a long value the user did not touch is never folded onto a new line.
+  const front = document.toString({ flowCollectionPadding: false, lineWidth: 0 }).trimEnd();
   const body = draft.instructions.trimEnd();
   return `---\n${front}\n---\n\n${body}${body === "" ? "" : "\n"}`;
 }

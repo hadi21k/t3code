@@ -5769,7 +5769,7 @@
   "c6040e1da0188a3d": "Markdown. Własne instrukcje systemowe agenta.",
   "0246f296a9647801": "Narzędzia",
   "2a3d894cdcc3b29e": "Nic nie wybrano: domyślny zestaw Claude Code",
-  "63c002c9cf671e2f": "W .factory/skills/ nie ma jeszcze umiejętności",
+  "3e90360e13242d88": "Brak jeszcze umiejętności w {folder}",
   "66a6c4e925ec629b": "Brak w folderze umiejętności",
   "724baefb1716842b": "Serwery MCP",
   "693ca4253367a4b4": "Serwery konfiguruje się na tej instancji; pliki tylko podają ich nazwy",
@@ -5778,9 +5778,11 @@
   "ca75f1e9f58aba8d": "Pomocnicy, których może uruchamiać",
   "3fc84af9e9422386": "Nie ma jeszcze innych agentów",
   "a39841906f0bfe7e": "Domyślnie brak",
+  "6925ccb3fe967538": "Nie może uruchomić samego siebie",
   "fc8ad2b64f6e3d59": "Nie ma takiego agenta",
   "4949497349754992": "Jego wątek otrzymuje: {tools, plural, =0 {domyślne narzędzia Claude Code} one {{tools} narzędzie} few {{tools} narzędzia} many {{tools} narzędzi} other {{tools} narzędzia}}, {skills, plural, =0 {brak własnych umiejętności} one {{skills} umiejętność} few {{skills} umiejętności} many {{skills} umiejętności} other {{skills} umiejętności}}, {servers, plural, =0 {brak własnych serwerów MCP} one {{servers} serwer MCP} few {{servers} serwery MCP} many {{servers} serwerów MCP} other {{servers} serwera MCP}}, a uruchamiać może: {helpers, plural, =0 {nikogo} one {{helpers} pomocnika} few {{helpers} pomocników} many {{helpers} pomocników} other {{helpers} pomocnika}}.",
   "76dc0a33820e4b20": "Dodaj agenta",
+  "fcd31ed52c7a446a": "Wczytywanie zapisanych plików…",
   "2666ca97791f474e": "Nieużywany w żadnym etapie",
   "a6593c19052bca89": "Nowy agent",
   "6e5c247d99532749": [
@@ -5937,7 +5939,15 @@
   ],
   "c8e5d8e9e51be6fb": "Przeładuj",
   "9e82db7e79fd33c6": "Ten setup możesz przeglądać, ale nie zmieniać: zapis wymaga uprawnienia do uruchamiania poleceń w tym środowisku, ponieważ pliki zawierają polecenia uruchamiane przez fabrykę.",
-  "7a48490ba79cb3b9": "Ten projekt nie ma jeszcze folderu .factory",
+  "132f9d9feaef5131": [
+    "Ten projekt nie ma jeszcze folderu ",
+    {
+      "i": 1,
+      "k": "_gt_value_1",
+      "v": "v"
+    },
+    ""
+  ],
   "06b6b6859d0b0c20": "Dodaj go do repozytorium wraz z factory.yaml, przepływem pracy i jego agentami. Ta strona go edytuje, gdy już tam będzie.",
   "0f76a2ffa2f2a770": "Agenci",
   "3ab361f02f6be0a0": "Przepływ pracy i kontrole",

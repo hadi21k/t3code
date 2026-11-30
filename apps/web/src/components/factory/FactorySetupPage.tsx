@@ -100,6 +100,8 @@ function FactorySetup({
   // Kept here, above the panels a save remounts, so the same agent or file stays open.
   const [chosenAgent, setChosenAgent] = useState<string | null>(null);
   const [chosenFile, setChosenFile] = useState<string | null>(null);
+  // The folder hash a written save started from: until a read brings another, the panels wait.
+  const [savedFrom, setSavedFrom] = useState<string | null>(null);
 
   const target = {
     kind: "ready" as const,
@@ -205,9 +207,11 @@ function FactorySetup({
           })
         : undefined,
     });
+    setSavedFrom(data.diskHash);
     definition.refresh();
     return { kind: "written" };
   };
+  const refreshing = savedFrom === data.diskHash;
 
   return (
     <FactoryPage target={target} crumbs={crumbs}>
@@ -252,7 +256,9 @@ function FactorySetup({
           <Empty>
             <EmptyHeader>
               <EmptyTitle>
-                <T>This project has no .factory folder yet</T>
+                <T>
+                  This project has no <Var>{`${data.folder}/`}</Var> folder yet
+                </T>
               </EmptyTitle>
               <EmptyDescription>
                 <T>
@@ -273,6 +279,7 @@ function FactorySetup({
             save={save}
             chosen={chosenAgent}
             onChoose={setChosenAgent}
+            refreshing={refreshing}
           />
         ) : tab === "files" ? (
           <FactoryFilesPanel
@@ -282,6 +289,7 @@ function FactorySetup({
             save={save}
             chosen={chosenFile}
             onChoose={setChosenFile}
+            refreshing={refreshing}
           />
         ) : (
           <FactoryOverridesPanel
@@ -384,12 +392,14 @@ function FactoryFilesPanel({
   save,
   chosen,
   onChoose,
+  refreshing,
 }: {
   readonly data: FactoryDefinitionReadResult;
   readonly readOnly: boolean;
   readonly save: FactorySave;
   readonly chosen: string | null;
   readonly onChoose: (path: string) => void;
+  readonly refreshing: boolean;
 }) {
   const gt = useGT();
   const files = factoryTextFilesOf(data.files);
@@ -438,7 +448,7 @@ function FactoryFilesPanel({
           aria-label={gt("Contents of {path}", { path })}
           className="min-h-96"
           value={text}
-          readOnly={readOnly}
+          readOnly={readOnly || refreshing}
           onChange={(event) => setEdits(new Map(edits).set(path, event.target.value))}
         />
         <div className="flex justify-end gap-2">
@@ -455,7 +465,7 @@ function FactoryFilesPanel({
           </Button>
           <Button
             size="sm"
-            disabled={readOnly || changed.length === 0 || busy}
+            disabled={readOnly || refreshing || changed.length === 0 || busy}
             onClick={() => void submit()}
           >
             <T>Save</T>

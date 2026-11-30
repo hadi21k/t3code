@@ -33,6 +33,10 @@ import * as FactoryStore from "./FactoryStore.ts";
 const MAX_FILES = 400;
 const MAX_FOLDER_BYTES = 8 * 1024 * 1024;
 
+export type FactorySaveHook = (
+  result: Omit<FactoryDefinitionSaveResult, "sequence" | "replayed">,
+) => Effect.Effect<void, FactoryStore.FactoryStoreError>;
+
 export interface FactoryProjectLocation {
   readonly projectId: ProjectId;
   /** The project's main checkout. */
@@ -69,6 +73,8 @@ export class FactoryDefinitions extends Context.Service<
     readonly save: (
       location: FactoryProjectLocation,
       input: Pick<FactoryDefinitionSaveInput, "baseDiskHash" | "changes">,
+      /** Runs after a write, before the next save may start: where a receipt is kept. */
+      afterWrite?: FactorySaveHook,
     ) => Effect.Effect<
       Omit<FactoryDefinitionSaveResult, "sequence" | "replayed">,
       FactoryStore.FactoryStoreError | FactoryRequestError
@@ -257,6 +263,7 @@ const make = Effect.gen(function* () {
   const save = Effect.fn("FactoryDefinitions.save")(function* (
     location: FactoryProjectLocation,
     input: Pick<FactoryDefinitionSaveInput, "baseDiskHash" | "changes">,
+    afterWrite?: FactorySaveHook,
   ) {
     const root = path.join(location.workspaceRoot, location.folder);
     const realWorkspace = yield* fileSystem
@@ -325,49 +332,68 @@ const make = Effect.gen(function* () {
       ...input.changes.filter((change) => change.content === null),
     ];
     const touched: Array<string> = [];
-    const restore = Effect.forEach(
-      touched,
-      (relative) => {
-        const target = path.join(root, relative);
-        const bytes = original.get(relative);
-        return (
-          bytes === undefined ? fileSystem.remove(target) : fileSystem.writeFile(target, bytes)
-        ).pipe(Effect.ignore);
-      },
-      { discard: true },
-    );
-    yield* Effect.forEach(
-      ordered,
-      (change) => {
-        const target = path.join(root, change.path);
-        const write =
-          change.content === null
-            ? fileSystem.remove(target)
-            : fileSystem
-                .makeDirectory(path.dirname(target), { recursive: true })
-                .pipe(Effect.andThen(fileSystem.writeFileString(target, change.content)));
-        return Effect.sync(() => touched.push(change.path)).pipe(
-          Effect.andThen(write),
-          Effect.mapError(
-            (cause) =>
-              new FactoryRequestError({
-                reason: "setup-problem",
-                message: `Could not write ${location.folder}/${change.path}, so nothing was saved: ${cause.message}`,
-              }),
+    // True when every touched file got its old bytes back.
+    const restore = Effect.forEach(touched, (relative) => {
+      const target = path.join(root, relative);
+      const bytes = original.get(relative);
+      return (
+        bytes === undefined ? fileSystem.remove(target) : fileSystem.writeFile(target, bytes)
+      ).pipe(
+        Effect.as(true),
+        Effect.orElseSucceed(() => false),
+      );
+    }).pipe(Effect.map((results) => results.every(Boolean)));
+    const failed = (change: { readonly path: string }, cause: { readonly message: string }) =>
+      restore.pipe(
+        Effect.tap(() => load(location)),
+        Effect.flatMap((restored) =>
+          Effect.fail(
+            new FactoryRequestError({
+              reason: "setup-problem",
+              message: restored
+                ? `Could not save ${location.folder}/${change.path}, so nothing was saved: ${cause.message}`
+                : `Could not save ${location.folder}/${change.path}, and some files could not be put back. Reload to see the folder as it is: ${cause.message}`,
+            }),
           ),
-        );
-      },
-      { discard: true },
-    ).pipe(Effect.tapError(() => restore.pipe(Effect.andThen(load(location)))));
+        ),
+      );
+    // Uninterruptible: a client that disconnects mid-save never leaves the folder half written.
+    yield* Effect.uninterruptible(
+      Effect.forEach(
+        ordered,
+        (change) => {
+          const target = path.join(root, change.path);
+          const write =
+            change.content === null
+              ? // Already gone is what a deletion wants.
+                fileSystem
+                  .exists(target)
+                  .pipe(
+                    Effect.flatMap((exists) => (exists ? fileSystem.remove(target) : Effect.void)),
+                  )
+              : fileSystem
+                  .makeDirectory(path.dirname(target), { recursive: true })
+                  .pipe(Effect.andThen(fileSystem.writeFileString(target, change.content)));
+          return Effect.sync(() => touched.push(change.path)).pipe(
+            Effect.andThen(write),
+            Effect.catch((cause) => failed(change, cause)),
+          );
+        },
+        { discard: true },
+      ),
+    );
     const loaded = yield* load(location);
     const { version } = yield* currentOf(location.projectId);
-    return {
+    const result = {
       written: true,
       problems: loaded.check.problems,
       current: Option.match(version, { onNone: () => null, onSome: summaryOf }),
       diskHash: factoryFolderHash(loaded.files),
       uncommitted: loaded.uncommitted,
     };
+    // Still under the save lock, so a duplicate of this request finds the answer kept.
+    if (afterWrite !== undefined) yield* afterWrite(result);
+    return result;
   });
 
   const decoder = new TextDecoder();
@@ -398,8 +424,8 @@ const make = Effect.gen(function* () {
         }),
       };
     }),
-    save: Effect.fn("FactoryDefinitions.saveOneAtATime")((location, input) =>
-      saveLock.withPermits(1)(save(location, input)),
+    save: Effect.fn("FactoryDefinitions.saveOneAtATime")((location, input, afterWrite) =>
+      saveLock.withPermits(1)(save(location, input, afterWrite)),
     ),
     currentBranch: Effect.fn("FactoryDefinitions.currentBranch")(function* (workspaceRoot) {
       const branch = yield* git("factory.branch", workspaceRoot, [

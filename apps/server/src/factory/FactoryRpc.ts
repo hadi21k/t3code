@@ -278,14 +278,16 @@ const make = Effect.gen(function* () {
       return yield* once(
         input.requestId,
         input,
-        Effect.gen(function* () {
-          const saved = yield* definitions.save(location, input);
-          const response = { ...saved, sequence: 0, replayed: false };
+        definitions
           // Only a write is kept: a refused save changed nothing, so its retry checks again.
-          if (saved.written)
-            yield* store.recordReceipt({ projectId: input.projectId, receipt, response });
-          return response;
-        }),
+          .save(location, input, (saved) =>
+            store.recordReceipt({
+              projectId: input.projectId,
+              receipt,
+              response: { ...saved, sequence: 0, replayed: false },
+            }),
+          )
+          .pipe(Effect.map((saved) => ({ ...saved, sequence: 0, replayed: false }))),
       );
     }),
     enableProject: Effect.fn("FactoryRpc.enableProject")(function* (input, session) {

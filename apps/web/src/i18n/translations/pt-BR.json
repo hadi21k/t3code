@@ -5767,7 +5767,7 @@
   "c6040e1da0188a3d": "Markdown. As instruções de sistema do próprio agente.",
   "0246f296a9647801": "Ferramentas",
   "2a3d894cdcc3b29e": "Nenhuma escolhida: o conjunto padrão do Claude Code",
-  "63c002c9cf671e2f": "Ainda não há skills em .factory/skills/",
+  "3e90360e13242d88": "Ainda não há skills em {folder}",
   "66a6c4e925ec629b": "Não está na pasta de skills",
   "724baefb1716842b": "Servidores MCP",
   "693ca4253367a4b4": "Servidores configurados nesta instância; os arquivos apenas os nomeiam",
@@ -5776,9 +5776,11 @@
   "ca75f1e9f58aba8d": "Auxiliares que ele pode iniciar",
   "3fc84af9e9422386": "Ainda não há outros agentes",
   "a39841906f0bfe7e": "Nenhum por padrão",
+  "6925ccb3fe967538": "Não pode iniciar a si mesmo",
   "fc8ad2b64f6e3d59": "Esse agente não existe",
   "4949497349754992": "A thread dele recebe {tools, plural, =0 {as ferramentas padrão do Claude Code} one {{tools} ferramenta} other {{tools} ferramentas}}, {skills, plural, =0 {nenhuma skill própria} one {{skills} skill} other {{skills} skills}}, {servers, plural, =0 {nenhum servidor MCP próprio} one {{servers} servidor MCP} other {{servers} servidores MCP}} e pode iniciar {helpers, plural, =0 {nenhum auxiliar} one {{helpers} auxiliar} other {{helpers} auxiliares}}.",
   "76dc0a33820e4b20": "Adicionar agente",
+  "fcd31ed52c7a446a": "Carregando os arquivos salvos…",
   "2666ca97791f474e": "Não usado por nenhuma etapa",
   "a6593c19052bca89": "Novo agente",
   "6e5c247d99532749": [
@@ -5935,7 +5937,15 @@
   ],
   "c8e5d8e9e51be6fb": "Recarregar",
   "9e82db7e79fd33c6": "Você pode ver este setup, mas não alterá-lo: salvar exige permissão para executar comandos neste ambiente, já que os arquivos contêm os comandos que a fábrica executa.",
-  "7a48490ba79cb3b9": "Este projeto ainda não tem uma pasta .factory",
+  "132f9d9feaef5131": [
+    "Este projeto ainda não tem a pasta ",
+    {
+      "i": 1,
+      "k": "_gt_value_1",
+      "v": "v"
+    },
+    ""
+  ],
   "06b6b6859d0b0c20": "Adicione uma ao repositório com factory.yaml, um fluxo de trabalho e seus agentes. Esta página a edita quando ela estiver lá.",
   "0f76a2ffa2f2a770": "Agentes",
   "3ab361f02f6be0a0": "Fluxo de trabalho e verificações",

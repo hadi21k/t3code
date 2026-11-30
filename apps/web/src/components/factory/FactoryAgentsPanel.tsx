@@ -56,6 +56,7 @@ export function FactoryAgentsPanel({
   save,
   chosen,
   onChoose,
+  refreshing,
 }: {
   readonly environmentId: EnvironmentId;
   readonly folder: string;
@@ -65,6 +66,8 @@ export function FactoryAgentsPanel({
   /** Held by the page, so a save that reloads the files keeps the same agent open. */
   readonly chosen: string | null;
   readonly onChoose: (name: string | null) => void;
+  /** A save was written and its files are not here yet; the editor waits for them. */
+  readonly refreshing: boolean;
 }) {
   const gt = useGT();
   const agents = factoryAgentsOf(files);
@@ -123,18 +126,24 @@ export function FactoryAgentsPanel({
           <T>Add agent</T>
         </Button>
       </section>
-      <AgentEditor
-        key={selected}
-        agent={selected === NEW_AGENT ? null : agent}
-        agents={agents}
-        uses={selected === NEW_AGENT ? [] : (uses.get(selected) ?? [])}
-        skills={factorySkillNames(files)}
-        instanceServers={instanceServers}
-        folder={folder}
-        readOnly={readOnly}
-        save={save}
-        onSaved={setSelected}
-      />
+      {refreshing ? (
+        <p role="status" className="rounded-xl border p-4 text-muted-foreground text-sm">
+          <T>Loading the saved files…</T>
+        </p>
+      ) : (
+        <AgentEditor
+          key={selected}
+          agent={selected === NEW_AGENT ? null : agent}
+          agents={agents}
+          uses={selected === NEW_AGENT ? [] : (uses.get(selected) ?? [])}
+          skills={factorySkillNames(files)}
+          instanceServers={instanceServers}
+          folder={folder}
+          readOnly={readOnly}
+          save={save}
+          onSaved={setSelected}
+        />
+      )}
     </div>
   );
 }
@@ -456,7 +465,11 @@ function AgentEditor({
         <CheckList
           id="agent-skills"
           label={gt("Skills")}
-          hint={skills.length === 0 ? gt("No skills in .factory/skills/ yet") : undefined}
+          hint={
+            skills.length === 0
+              ? gt("No skills in {folder} yet", { folder: `${folder}/skills/` })
+              : undefined
+          }
           options={skillOptions}
           warn={(skill) => (skills.includes(skill) ? null : gt("Not in the skills folder"))}
           picked={draft.skills}
@@ -509,7 +522,11 @@ function AgentEditor({
           hint={others.length === 0 ? gt("No other agents yet") : gt("None by default")}
           options={helperOptions}
           warn={(helper) =>
-            others.some((entry) => entry.name === helper) ? null : gt("No such agent")
+            helper === agent?.name
+              ? gt("Can't launch itself")
+              : agents.some((entry) => entry.name === helper)
+                ? null
+                : gt("No such agent")
           }
           picked={draft.canLaunch}
           readOnly={readOnly}
