@@ -6096,6 +6096,7 @@
   "f38dce4fd8d5cfee": "Bloqueado",
   "db75d84a1066d4db": "Error",
   "43c4f899378d873f": "No se pudo mover {key} a Listo",
+  "31b396ae9fd471f4": "No se pudo restaurar {key}",
   "c05c4a0495d91a1b": "No se pudo devolver {key} al backlog",
   "8ffbe522b71dd51e": "{key} vuelve a estar en Hecho.",
   "980eb1943c211a0b": "{key} vuelve a estar en el backlog.",

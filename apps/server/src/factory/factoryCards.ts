@@ -188,7 +188,11 @@ export function factoryTimelineEntryOf(event: FactoryEventRow): FactoryTimelineE
     case "task.archived":
       return { ...base, tone: "muted", text: "Archived" };
     case "task.restored":
-      return { ...base, tone: "muted", text: "Restored to Backlog" };
+      return {
+        ...base,
+        tone: "muted",
+        text: data.to === "done" ? "Restored to Done" : "Restored to Backlog",
+      };
     case "task.updated": {
       const fields = Array.isArray(data.fields) ? (data.fields as ReadonlyArray<string>) : [];
       return {

@@ -6097,6 +6097,7 @@
   "f38dce4fd8d5cfee": "Blockerad",
   "db75d84a1066d4db": "Fel",
   "43c4f899378d873f": "Det gick inte att flytta {key} till Redo",
+  "31b396ae9fd471f4": "Det gick inte att återställa {key}",
   "c05c4a0495d91a1b": "Det gick inte att flytta tillbaka {key} till backloggen",
   "8ffbe522b71dd51e": "{key} är tillbaka i Klart.",
   "980eb1943c211a0b": "{key} är tillbaka i backloggen.",

@@ -383,7 +383,9 @@ export function FactoryStagePermission({
 }) {
   const thread = { environmentId, threadId };
   const pending = useAtomValue(environmentThreadDetails.pendingRequestsAtom(thread));
-  const approvals = pending?.approvals ?? [];
+  // Nothing until the thread's requests are read, so the chat link does not flash first.
+  if (pending === null) return null;
+  const approvals = pending.approvals;
   // A question or another request the approval card does not show is answered in the chat.
   if (approvals.length === 0)
     return (

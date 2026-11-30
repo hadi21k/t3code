@@ -6100,6 +6100,7 @@
   "f38dce4fd8d5cfee": "Blocked",
   "db75d84a1066d4db": "Error",
   "43c4f899378d873f": "Could not move {key} to Ready",
+  "31b396ae9fd471f4": "Could not restore {key}",
   "c05c4a0495d91a1b": "Could not move {key} back to Backlog",
   "8ffbe522b71dd51e": "{key} is back in Done.",
   "980eb1943c211a0b": "{key} is back in Backlog.",

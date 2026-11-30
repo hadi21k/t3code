@@ -6097,6 +6097,7 @@
   "f38dce4fd8d5cfee": "Blockiert",
   "db75d84a1066d4db": "Fehler",
   "43c4f899378d873f": "{key} konnte nicht nach „Bereit“ verschoben werden",
+  "31b396ae9fd471f4": "{key} konnte nicht wiederhergestellt werden",
   "c05c4a0495d91a1b": "{key} konnte nicht zurück ins Backlog verschoben werden",
   "8ffbe522b71dd51e": "{key} ist wieder in Erledigt.",
   "980eb1943c211a0b": "{key} ist wieder im Backlog.",

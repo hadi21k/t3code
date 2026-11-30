@@ -86,15 +86,6 @@ export class WorkflowDefinitions extends Context.Service<
   }
 >()("t3/workflows/WorkflowRuntime/WorkflowDefinitions") {}
 
-/**
- * Whether the folder's files load beside the built-ins. Switched in place, so the engine restarts
- * only when the set of definitions it runs changes, as for any change to the folder.
- */
-export class WorkflowFiles extends Context.Service<
-  WorkflowFiles,
-  { readonly load: (on: boolean) => Effect.Effect<void> }
->()("t3/workflows/WorkflowRuntime/WorkflowFiles") {}
-
 /** Definitions that refuse every change and list no file, as Workflows is off. */
 const offDefinitionsOf = (directory: string, single: boolean) => {
   const off = { message: Workflows.OFF };
@@ -335,9 +326,8 @@ export const make = Effect.fn("WorkflowRuntime.make")(function* <E, R>(
   where: string,
   kept: Effect.Effect<boolean>,
   builtIns: ReadonlyArray<WorkflowDefinition> = [],
-  loadFiles = true,
+  files = true,
 ) {
-  let files = loadFiles;
   const fileSystem = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
   const target = path.resolve(where);
@@ -816,20 +806,6 @@ export const make = Effect.fn("WorkflowRuntime.make")(function* <E, R>(
   const offDefinitions = offDefinitionsOf(directory, single);
   return Context.make(Workflows.Workflows, service).pipe(
     Context.add(
-      WorkflowFiles,
-      WorkflowFiles.of({
-        load: Effect.fn("WorkflowFiles.load")(function* (on) {
-          yield* lock.withPermits(1)(
-            Effect.suspend(() => {
-              if (files === on) return Effect.void;
-              files = on;
-              return Effect.asVoid(reload());
-            }),
-          );
-        }),
-      }),
-    ),
-    Context.add(
       WorkflowDefinitions,
       WorkflowDefinitions.of({
         read: Effect.suspend(() => (files ? filesRead : offDefinitions.read)),
@@ -980,18 +956,8 @@ export const gate = Effect.fn("WorkflowRuntime.gate")(function* <E, R>(
     sweep: Effect.flatMap(current, (service) => service.sweep),
   });
 
-  /** Switches the running runtime's file set in place; off, there is none to switch. */
-  const loadFiles = (on: boolean) =>
-    Effect.flatMap(live, (context) =>
-      Option.match(Context.getOption(context, WorkflowFiles), {
-        onNone: () => Effect.void,
-        onSome: (files) => files.load(on),
-      }),
-    );
-
   return {
     turn,
-    loadFiles,
     context: Context.make(Workflows.Workflows, service).pipe(
       Context.add(
         WorkflowDefinitions,
@@ -1048,19 +1014,18 @@ export const layer = Layer.effectContext(
             Effect.orElseSucceed(() => true),
           ),
           builtIns,
-          // Read each time workflows turn on; `apply` switches it in place while they are on.
+          // Read each time the engine starts; `apply` restarts it when the mode changes.
           mode === "all",
         ),
       ),
       where,
     );
-    // Between "all" and "built-ins" the engine keeps running, so factory runs are not cut off.
+    // A change of mode restarts the engine; a factory run's journal carries it across.
     const apply = Effect.fn("WorkflowRuntime.apply")(function* (next: typeof mode) {
       if (next === mode) return;
-      const was = mode;
+      if (mode !== "off") yield* gated.turn(false);
       mode = next;
-      if (next === "off" || was === "off") return yield* gated.turn(next !== "off");
-      yield* gated.loadFiles(next === "all");
+      if (next !== "off") yield* gated.turn(true);
     });
     yield* apply(
       yield* settings.getSettings.pipe(

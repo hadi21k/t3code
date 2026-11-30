@@ -6098,6 +6098,7 @@
   "f38dce4fd8d5cfee": "Zablokowane",
   "db75d84a1066d4db": "Błąd",
   "43c4f899378d873f": "Nie udało się przenieść {key} do gotowych do startu",
+  "31b396ae9fd471f4": "Nie udało się przywrócić {key}",
   "c05c4a0495d91a1b": "Nie udało się przenieść {key} z powrotem do backlogu",
   "8ffbe522b71dd51e": "{key} wróciło do Gotowe.",
   "980eb1943c211a0b": "{key} wróciło do backlogu.",

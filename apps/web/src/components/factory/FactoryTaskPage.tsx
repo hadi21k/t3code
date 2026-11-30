@@ -316,7 +316,9 @@ function FactoryTask({
       factoryFailureToast(
         to === "ready"
           ? gt("Could not move {key} to Ready", { key: card.key })
-          : gt("Could not move {key} back to Backlog", { key: card.key }),
+          : task.archived
+            ? gt("Could not restore {key}", { key: card.key })
+            : gt("Could not move {key} back to Backlog", { key: card.key }),
         factoryFailureMessage(result),
       );
     else

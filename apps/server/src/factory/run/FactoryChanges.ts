@@ -21,8 +21,9 @@ import { FactoryRunStore } from "./FactoryRunStore.ts";
 const PATCH_LIMIT = 200_000;
 /** New files past this are left out of a worktree's changes. */
 const NEW_FILES_LIMIT = 200;
-/** Without renames or quoting, each numstat line names one path as it is on disk. */
+/** Without renames, and NUL-separated so each numstat entry names one path as it is on disk. */
 const DIFF = ["-c", "core.quotePath=false", "diff", "--no-renames"];
+const NUMSTAT = ["--numstat", "-z"];
 const PULL_URL = /^https?:\/\/([^/]+)\/(.+)\/(?:pull|merge_requests|pull-requests)\/(\d+)/;
 
 /** The branch a task's attempt works on, as the run names it. */
@@ -105,7 +106,7 @@ export const layer = Layer.effect(
             ? live.numstat
             : range === null
               ? null
-              : yield* git(project.workspaceRoot, [...DIFF, "--numstat", range]);
+              : yield* git(project.workspaceRoot, [...DIFF, ...NUMSTAT, range]);
         const patch =
           live !== null
             ? live.patch
@@ -113,7 +114,7 @@ export const layer = Layer.effect(
               ? null
               : yield* git(project.workspaceRoot, [...DIFF, range]);
         const files = (numstat ?? "")
-          .split("\n")
+          .split("\0")
           .filter((line) => line.trim().length > 0)
           .map((line) => {
             const [additions = "0", deletions = "0", ...path] = line.split("\t");
@@ -241,9 +242,15 @@ export const worktreeDiffOf = Effect.fn("FactoryChanges.worktreeDiff")(function*
     .slice(0, NEW_FILES_LIMIT);
   if (untracked.length > 0) {
     const add = ["add", "--intent-to-add", "--pathspec-from-file=-", "--pathspec-file-nul"];
-    yield* git(add, { env, stdin: untracked.join("\0") });
+    const added = yield* git(add, { env, stdin: untracked.join("\0") });
+    // git adds none when one path fails (a file the agent removed meanwhile), so each goes alone.
+    if (added === null) {
+      for (const file of untracked) {
+        yield* git(["add", "--intent-to-add", "--", file], { env });
+      }
+    }
   }
-  const numstat = (yield* git([...DIFF, "--numstat", mergeBase], { env })) ?? "";
+  const numstat = (yield* git([...DIFF, ...NUMSTAT, mergeBase], { env })) ?? "";
   const patch = (yield* git([...DIFF, mergeBase], { env })) ?? "";
   return { numstat, patch };
 }, Effect.scoped);

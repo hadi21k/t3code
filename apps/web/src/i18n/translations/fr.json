@@ -6097,6 +6097,7 @@
   "f38dce4fd8d5cfee": "Bloqué",
   "db75d84a1066d4db": "Erreur",
   "43c4f899378d873f": "Impossible de déplacer {key} dans Prêt",
+  "31b396ae9fd471f4": "Impossible de restaurer {key}",
   "c05c4a0495d91a1b": "Impossible de remettre {key} dans le backlog",
   "8ffbe522b71dd51e": "{key} est de retour dans Terminé.",
   "980eb1943c211a0b": "{key} est de retour dans le backlog.",

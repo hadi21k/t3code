@@ -304,7 +304,7 @@ const make = Effect.gen(function* () {
           {
             kind: "task.restored",
             actor: "owner",
-            data: {},
+            data: { to: column },
             dedupeKey: `cmd:${input.requestId}`,
           },
           {
