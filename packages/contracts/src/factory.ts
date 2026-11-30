@@ -21,6 +21,7 @@ export const FACTORY_WS_METHODS = {
   taskMove: "factory.task.move",
   taskArchive: "factory.task.archive",
   definitionRead: "factory.definition.read",
+  definitionSave: "factory.definition.save",
   projectEnable: "factory.project.enable",
   projectUpdate: "factory.project.update",
 } as const;
@@ -202,6 +203,8 @@ export class FactoryRequestError extends Schema.TaggedError<FactoryRequestError>
       "move-refused",
       "setup-problem",
       "request-reused",
+      // The definition folder changed on disk since the client read it.
+      "save-conflict",
     ]),
     message: Schema.String,
     taskId: Schema.optionalKey(FactoryTaskId),
@@ -438,12 +441,31 @@ export type FactoryTaskMoveResult = typeof FactoryTaskMoveResult.Type;
 export const FactoryTaskArchiveInput = Command({ taskId: FactoryTaskId });
 export type FactoryTaskArchiveInput = typeof FactoryTaskArchiveInput.Type;
 
+/**
+ * Personal overrides: kept on this instance, layered over `.factory/` when a task starts. They
+ * may change models and only make the factory stricter; they never remove a gate.
+ */
+export const FactoryOverrides = Schema.Struct({
+  /** Agent name to model, as an agent file's `model`. */
+  models: Schema.optionalKey(Schema.Record(Schema.String, Schema.Json)),
+  /** Gate stages the repository leaves off, switched on for every task here. */
+  gates: Schema.optionalKey(Schema.Struct({ enable: Schema.Array(FactoryName) })),
+  maxRuntimeMode: Schema.optionalKey(RuntimeMode),
+  runs: Schema.optionalKey(Schema.Struct({ autoStart: Schema.optionalKey(Schema.Literal(false)) })),
+});
+export type FactoryOverrides = typeof FactoryOverrides.Type;
+
 export const FactoryProjectUpdateInput = Command({
   projectId: ProjectId,
   expectedRevision: NonNegativeInt,
   patch: Schema.Struct({
     /** Off hides the project's board on this instance; tasks and history are kept. */
     enabled: Schema.optionalKey(Schema.Boolean),
+    /**
+     * The whole set, replacing the last one. Sent loose and decoded strictly by the server, so a
+     * field that would loosen the factory (say, switching a gate off) is refused, not dropped.
+     */
+    overrides: Schema.optionalKey(Schema.Record(Schema.String, Schema.Json)),
   }),
 });
 export type FactoryProjectUpdateInput = typeof FactoryProjectUpdateInput.Type;
@@ -456,16 +478,76 @@ export const FactoryDefinitionFile = Schema.Struct({
   content: Schema.String,
 });
 
+/** What the next task on this instance starts with: the current version under the overrides. */
+export const FactoryEffectiveSetup = Schema.Struct({
+  /** Over the applied overrides only, so a task can say which changed its run. */
+  overridesHash: Schema.String,
+  agents: Schema.Array(
+    Schema.Struct({
+      name: FactoryName,
+      /** The agent file's model, or the override's; null uses the project default. */
+      model: Schema.NullOr(Schema.Json),
+      modelOverridden: Schema.Boolean,
+    }),
+  ),
+  gates: Schema.Array(
+    Schema.Struct({
+      stage: FactoryName,
+      title: Schema.String,
+      on: Schema.Boolean,
+      /** `repository`: on in `.factory/`, so no override can switch it off. */
+      by: Schema.Literals(["repository", "override", "off"]),
+    }),
+  ),
+  /** The lowest of what the definition asks for and the override's cap. */
+  maxRuntimeMode: RuntimeMode,
+  /** Overrides naming an agent or gate the current version no longer has; they do nothing. */
+  ignored: Schema.Array(Schema.String),
+});
+export type FactoryEffectiveSetup = typeof FactoryEffectiveSetup.Type;
+
 export const FactoryDefinitionReadResult = Schema.Struct({
   folder: Schema.String,
   exists: Schema.Boolean,
   files: Schema.Array(FactoryDefinitionFile),
-  /** Hash of the files as read. */
+  /** Hash of the files as read; `save` sends it back to detect changes on disk. */
   diskHash: Schema.String,
   current: Schema.NullOr(FactoryDefinitionVersion),
   problems: Schema.Array(FactoryDefinitionProblem),
+  /** Paths under the folder that differ from the checkout's last commit. */
+  uncommitted: Schema.Array(Schema.String),
+  /** This instance's overrides and the project revision `factory.project.update` expects. */
+  overrides: FactoryOverrides,
+  revision: NonNegativeInt,
+  /** Null until the folder has had a valid version. */
+  effective: Schema.NullOr(FactoryEffectiveSetup),
 });
 export type FactoryDefinitionReadResult = typeof FactoryDefinitionReadResult.Type;
+
+const MAX_SAVE_CHANGES = 200;
+
+export const FactoryDefinitionSaveInput = Command({
+  projectId: ProjectId,
+  /** `diskHash` from the read this edit started from. */
+  baseDiskHash: Schema.String,
+  /** Files to write; `content: null` deletes the file. Paths stay inside the folder. */
+  changes: Schema.Array(
+    Schema.Struct({ path: Schema.String, content: Schema.NullOr(Schema.String) }),
+  ).check(Schema.isMaxLength(MAX_SAVE_CHANGES)),
+});
+export type FactoryDefinitionSaveInput = typeof FactoryDefinitionSaveInput.Type;
+
+export const FactoryDefinitionSaveResult = Schema.Struct({
+  ...FactoryCommandAck.fields,
+  /** False when the folder after the changes is invalid; nothing was written. */
+  written: Schema.Boolean,
+  problems: Schema.Array(FactoryDefinitionProblem),
+  current: Schema.NullOr(FactoryDefinitionVersion),
+  diskHash: Schema.String,
+  /** Paths under the folder that differ from the checkout's last commit. Never committed. */
+  uncommitted: Schema.Array(Schema.String),
+});
+export type FactoryDefinitionSaveResult = typeof FactoryDefinitionSaveResult.Type;
 
 export const FactoryTaskPrefix = Schema.String.check(Schema.isPattern(/^[A-Z][A-Z0-9]{0,7}$/));
 
@@ -522,6 +604,12 @@ export const FactoryProjectUpdateRpc = Rpc.make(FACTORY_WS_METHODS.projectUpdate
 export const FactoryDefinitionReadRpc = Rpc.make(FACTORY_WS_METHODS.definitionRead, {
   payload: FactoryDefinitionReadInput,
   success: FactoryDefinitionReadResult,
+  error: FactoryError,
+});
+
+export const FactoryDefinitionSaveRpc = Rpc.make(FACTORY_WS_METHODS.definitionSave, {
+  payload: FactoryDefinitionSaveInput,
+  success: FactoryDefinitionSaveResult,
   error: FactoryError,
 });
 

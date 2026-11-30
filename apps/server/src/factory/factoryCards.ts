@@ -10,6 +10,7 @@ import {
   type RuntimeMode,
 } from "@t3tools/contracts";
 
+import { storedFactoryOverrides } from "./FactoryOverrides.ts";
 import type {
   FactoryEventRow,
   FactoryProjectRow,
@@ -69,6 +70,10 @@ export interface FactoryInstanceState {
   readonly maxConcurrentRuns: number;
 }
 
+/** An unsealed instance grants at most auto; files only ask for a mode, never grant one. */
+export const factoryInstanceCap = (instance: Pick<FactoryInstanceState, "sealed">): RuntimeMode =>
+  instance.sealed ? "full-access" : "auto";
+
 export function factoryProjectStateOf(input: {
   readonly projectId: ProjectId;
   readonly title: string;
@@ -89,12 +94,14 @@ export function factoryProjectStateOf(input: {
       checkedAt: input.project.checkedAt,
     },
     runs: {
-      autoStart: content?.autoStart ?? true,
+      // A personal override may only turn auto-start off.
+      autoStart:
+        (content?.autoStart ?? true) &&
+        storedFactoryOverrides(input.project.overrides).runs?.autoStart !== false,
       backlogToReady: content?.backlogToReady ?? false,
       running: 0,
     },
-    // An unsealed instance grants at most auto; files only ask for a mode, never grant one.
-    permissionCap: input.instance.sealed ? "full-access" : "auto",
+    permissionCap: factoryInstanceCap(input.instance),
     permissionRequested: requested,
     instance: {
       label: input.instance.label,

@@ -1,7 +1,11 @@
-import type {
-  FactoryDefinitionProblem,
-  FactoryDefinitionReadResult,
-  ProjectId,
+import {
+  type FactoryDefinitionProblem,
+  type FactoryDefinitionReadResult,
+  type FactoryDefinitionSaveInput,
+  type FactoryDefinitionSaveResult,
+  type FactoryDefinitionVersion,
+  FactoryRequestError,
+  type ProjectId,
 } from "@t3tools/contracts";
 import * as Context from "effect/Context";
 import * as Duration from "effect/Duration";
@@ -11,6 +15,7 @@ import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Path from "effect/Path";
 import * as Schedule from "effect/Schedule";
+import * as Semaphore from "effect/Semaphore";
 import * as Stream from "effect/Stream";
 
 import * as VcsProcess from "../vcs/VcsProcess.ts";
@@ -20,6 +25,7 @@ import {
   type FactoryDefinitionCheck,
   type FactoryFile,
 } from "./FactoryDefinition.ts";
+import { layerFactoryOverrides, storedFactoryOverrides } from "./FactoryOverrides.ts";
 import * as FactoryStore from "./FactoryStore.ts";
 
 /** Bounds what one read takes in, so a stray large folder cannot stall the server. */
@@ -55,6 +61,17 @@ export class FactoryDefinitions extends Context.Service<
     readonly read: (
       location: FactoryProjectLocation,
     ) => Effect.Effect<FactoryDefinitionReadResult, FactoryStore.FactoryStoreError>;
+    /**
+     * Writes the changed files when the folder after them is valid, and records the new version.
+     * An invalid result writes nothing. Never stages or commits.
+     */
+    readonly save: (
+      location: FactoryProjectLocation,
+      input: Pick<FactoryDefinitionSaveInput, "baseDiskHash" | "changes">,
+    ) => Effect.Effect<
+      Omit<FactoryDefinitionSaveResult, "sequence" | "replayed">,
+      FactoryStore.FactoryStoreError | FactoryRequestError
+    >;
     /** The checkout's current branch, the default base branch of new tasks. */
     readonly currentBranch: (workspaceRoot: string) => Effect.Effect<string>;
     /** Signals each change under the folder, for live checks while a board is open. */
@@ -137,24 +154,188 @@ const make = Effect.gen(function* () {
     return { exists, files, check };
   });
 
+  /** Paths under the folder that differ from HEAD, as `git status` prints them; null off git. */
+  const uncommittedOf = Effect.fn("FactoryDefinitions.uncommitted")(function* (
+    location: FactoryProjectLocation,
+  ) {
+    // Not trimmed: each entry starts with a two-column status that may begin with a space.
+    const status = yield* vcs
+      .run({
+        operation: "factory.status",
+        command: "git",
+        args: ["status", "--porcelain=v1", "-z", "--untracked-files=all", "--", location.folder],
+        cwd: location.workspaceRoot,
+        allowNonZeroExit: true,
+        timeoutMs: 10_000,
+      })
+      .pipe(
+        Effect.map((output) => (output.exitCode === 0 ? output.stdout : null)),
+        Effect.orElseSucceed(() => null),
+      );
+    if (status === null) return null;
+    const entries = status.split("\0").filter((entry) => entry.length > 3);
+    const paths: Array<string> = [];
+    for (let index = 0; index < entries.length; index += 1) {
+      const entry = entries[index]!;
+      paths.push(entry.slice(3));
+      // A rename or copy is followed by its source path, which is not a separate change.
+      if (entry[0] === "R" || entry[0] === "C") index += 1;
+    }
+    return paths;
+  });
+
   const load = Effect.fn("FactoryDefinitions.load")(function* (location: FactoryProjectLocation) {
     const inspected = yield* inspect(location);
     const { check } = inspected;
     const commitSha = yield* git("factory.head", location.workspaceRoot, ["rev-parse", "HEAD"]);
     // Saves are left uncommitted, so a version can exist before it is committed.
-    const status = yield* git("factory.status", location.workspaceRoot, [
-      "status",
-      "--porcelain",
-      "--",
-      location.folder,
-    ]);
+    const uncommitted = yield* uncommittedOf(location);
     yield* store.recordDefinition({
       projectId: location.projectId,
       check,
       commitSha,
-      dirty: status === null || status.length > 0,
+      dirty: uncommitted === null || uncommitted.length > 0,
     });
-    return inspected;
+    return { ...inspected, uncommitted: uncommitted ?? [] };
+  });
+
+  const currentOf = Effect.fn("FactoryDefinitions.current")(function* (projectId: ProjectId) {
+    const project = yield* store.getProject(projectId);
+    const currentHash = Option.flatMapNullishOr(project, (row) => row.currentDefinitionHash);
+    const version = Option.isSome(currentHash)
+      ? yield* store.getVersion(projectId, currentHash.value)
+      : Option.none();
+    return { project, version };
+  });
+
+  const summaryOf = (version: FactoryStore.FactoryVersionRow): FactoryDefinitionVersion => ({
+    hash: version.hash,
+    ordinal: version.ordinal,
+    commitSha: version.commitSha,
+    dirty: version.dirty,
+    createdAt: version.createdAt,
+  });
+
+  const invalidPath = (path: string) =>
+    new FactoryRequestError({
+      reason: "invalid-input",
+      message: `"${path}" is not a path inside the factory folder.`,
+    });
+
+  /** Refuses a path that leaves the folder by its text, or through a symbolic link on disk. */
+  const checkInside = Effect.fn("FactoryDefinitions.checkInside")(function* (
+    root: string,
+    relative: string,
+  ) {
+    const parts = relative.split("/");
+    if (
+      relative.length === 0 ||
+      relative.length > 300 ||
+      relative.includes("\\") ||
+      relative.includes("\0") ||
+      /^[A-Za-z]:/.test(relative) ||
+      parts.some((part) => part === "" || part === "." || part === "..")
+    )
+      return yield* invalidPath(relative);
+    const realRoot = yield* fileSystem.realPath(root).pipe(Effect.option);
+    if (Option.isNone(realRoot)) return;
+    let at = root;
+    for (const part of parts) {
+      at = path.join(at, part);
+      const real = yield* fileSystem.realPath(at).pipe(Effect.option);
+      // The rest does not exist yet, so nothing below can be a link.
+      if (Option.isNone(real)) return;
+      if (real.value !== path.join(realRoot.value, path.relative(root, at)))
+        return yield* invalidPath(relative);
+    }
+  });
+
+  const saveLock = yield* Semaphore.make(1);
+  const encoder = new TextEncoder();
+
+  const save = Effect.fn("FactoryDefinitions.save")(function* (
+    location: FactoryProjectLocation,
+    input: Pick<FactoryDefinitionSaveInput, "baseDiskHash" | "changes">,
+  ) {
+    const root = path.join(location.workspaceRoot, location.folder);
+    const realWorkspace = yield* fileSystem
+      .realPath(location.workspaceRoot)
+      .pipe(Effect.orElseSucceed(() => location.workspaceRoot));
+    const realRoot = yield* fileSystem.realPath(root).pipe(Effect.option);
+    // The folder itself may not be a link out of the checkout.
+    if (Option.isSome(realRoot) && realRoot.value !== path.join(realWorkspace, location.folder))
+      return yield* invalidPath(".");
+    const seen = new Set<string>();
+    for (const change of input.changes) {
+      if (seen.has(change.path))
+        return yield* new FactoryRequestError({
+          reason: "invalid-input",
+          message: `"${change.path}" is changed twice in one save.`,
+        });
+      seen.add(change.path);
+      yield* checkInside(root, change.path);
+    }
+
+    const { files, check: before } = yield* inspect(location);
+    if (before.hash !== input.baseDiskHash)
+      return yield* new FactoryRequestError({
+        reason: "save-conflict",
+        message: `The ${location.folder}/ folder changed on disk since this page loaded it. Reload to see the changes, then edit again.`,
+      });
+
+    const next = new Map(files.map((file) => [file.path, file.bytes]));
+    for (const change of input.changes) {
+      if (change.content === null) next.delete(change.path);
+      else next.set(change.path, encoder.encode(change.content));
+    }
+    const nextFiles = [...next.entries()].map(([filePath, bytes]) => ({ path: filePath, bytes }));
+    const bytes = nextFiles.reduce((total, file) => total + file.bytes.byteLength, 0);
+    const check =
+      nextFiles.length > MAX_FILES || bytes > MAX_FOLDER_BYTES
+        ? {
+            valid: false,
+            problems: [tooLarge(location.folder)],
+          }
+        : checkFactoryDefinition(nextFiles);
+    if (!check.valid) {
+      const { version } = yield* currentOf(location.projectId);
+      return {
+        written: false,
+        problems: check.problems,
+        current: Option.match(version, { onNone: () => null, onSome: summaryOf }),
+        diskHash: before.hash,
+        uncommitted: (yield* uncommittedOf(location)) ?? [],
+      };
+    }
+
+    // Writes the files and stops there: the owner reviews and commits them (D19).
+    for (const change of input.changes) {
+      const target = path.join(root, change.path);
+      if (change.content === null) {
+        yield* fileSystem.remove(target).pipe(Effect.ignore);
+        continue;
+      }
+      const content = change.content;
+      yield* fileSystem.makeDirectory(path.dirname(target), { recursive: true }).pipe(
+        Effect.andThen(fileSystem.writeFileString(target, content)),
+        Effect.mapError(
+          (cause) =>
+            new FactoryRequestError({
+              reason: "setup-problem",
+              message: `Could not write ${location.folder}/${change.path}: ${cause.message}`,
+            }),
+        ),
+      );
+    }
+    const loaded = yield* load(location);
+    const { version } = yield* currentOf(location.projectId);
+    return {
+      written: true,
+      problems: loaded.check.problems,
+      current: Option.match(version, { onNone: () => null, onSome: summaryOf }),
+      diskHash: loaded.check.hash,
+      uncommitted: loaded.uncommitted,
+    };
   });
 
   const decoder = new TextDecoder();
@@ -164,30 +345,30 @@ const make = Effect.gen(function* () {
       return (yield* load(location)).check;
     }),
     read: Effect.fn("FactoryDefinitions.read")(function* (location) {
-      const { exists, files, check } = yield* load(location);
-      const project = yield* store.getProject(location.projectId);
-      const currentHash = Option.flatMapNullishOr(project, (row) => row.currentDefinitionHash);
-      const current = Option.isSome(currentHash)
-        ? yield* store.getVersion(location.projectId, currentHash.value)
-        : Option.none();
+      const { exists, files, check, uncommitted } = yield* load(location);
+      const { project, version } = yield* currentOf(location.projectId);
+      const overrides = storedFactoryOverrides(
+        Option.match(project, { onNone: () => ({}), onSome: (row) => row.overrides }),
+      );
       return {
         folder: location.folder,
         exists,
         files: files.map((file) => ({ path: file.path, content: decoder.decode(file.bytes) })),
         diskHash: check.hash,
-        current: Option.match(current, {
-          onNone: () => null,
-          onSome: (version) => ({
-            hash: version.hash,
-            ordinal: version.ordinal,
-            commitSha: version.commitSha,
-            dirty: version.dirty,
-            createdAt: version.createdAt,
-          }),
-        }),
+        current: Option.match(version, { onNone: () => null, onSome: summaryOf }),
         problems: check.problems,
+        uncommitted,
+        overrides,
+        revision: Option.match(project, { onNone: () => 0, onSome: (row) => row.revision }),
+        effective: Option.match(version, {
+          onNone: () => null,
+          onSome: (row) => layerFactoryOverrides(row.content, overrides),
+        }),
       };
     }),
+    save: Effect.fn("FactoryDefinitions.saveOneAtATime")((location, input) =>
+      saveLock.withPermits(1)(save(location, input)),
+    ),
     currentBranch: Effect.fn("FactoryDefinitions.currentBranch")(function* (workspaceRoot) {
       const branch = yield* git("factory.branch", workspaceRoot, [
         "rev-parse",

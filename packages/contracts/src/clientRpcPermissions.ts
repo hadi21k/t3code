@@ -117,6 +117,8 @@ export const CLIENT_GUARDED_RPC_SCOPES = {
   [FACTORY_WS_METHODS.taskArchive]: AuthOrchestrationOperateScope,
   [FACTORY_WS_METHODS.projectEnable]: AuthSettingsWriteScope,
   [FACTORY_WS_METHODS.projectUpdate]: AuthSettingsWriteScope,
+  // The saved files hold the commands the factory runs, as a workflow file does.
+  [FACTORY_WS_METHODS.definitionSave]: AuthTerminalOperateScope,
 } as const;
 export type ClientGuardedRpcTag = keyof typeof CLIENT_GUARDED_RPC_SCOPES;
 

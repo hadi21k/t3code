@@ -1,0 +1,291 @@
+import * as NodeServices from "@effect/platform-node/NodeServices";
+import { assert, it } from "@effect/vitest";
+import { type FactoryRequestError, FactoryRequestId, ProjectId } from "@t3tools/contracts";
+import * as NodeSqliteClient from "@t3tools/shared/nodeSqliteClient";
+import * as Effect from "effect/Effect";
+import * as FileSystem from "effect/FileSystem";
+import * as Layer from "effect/Layer";
+import * as Option from "effect/Option";
+import * as Path from "effect/Path";
+import * as SqlClient from "effect/sql/SqlClient";
+import { ChildProcess, ChildProcessSpawner } from "effect/process";
+
+import * as VcsProcess from "../vcs/VcsProcess.ts";
+import * as FactoryDefinitions from "./FactoryDefinitions.ts";
+import * as FactoryStore from "./FactoryStore.ts";
+import * as FactoryTasks from "./FactoryTasks.ts";
+
+const VALID: Readonly<Record<string, string>> = {
+  "factory.yaml": "format: 1\nworkflow: default\ncoordinator:\n  agent: coordinator\n",
+  "workflows/default.yaml": [
+    "start: review",
+    "stages:",
+    "  review:",
+    "    kind: gate",
+    "    title: Owner review",
+    "    choices: [approve, reject]",
+    "    requireReason: [reject]",
+    "    next: [build]",
+    "  build:",
+    "    kind: agent",
+    "    agent: builder",
+    "    next: [pr]",
+    "  pr:",
+    "    kind: pr",
+    "    next: []",
+    "",
+  ].join("\n"),
+  "agents/builder.md": "---\ndescription: Builds the task.\n---\n\nBuild it.\n",
+  "agents/coordinator.md": "---\ndescription: Picks the next stage.\n---\n\nPick one.\n",
+};
+
+const session = { sessionId: "session-1" };
+let requests = 0;
+const requestId = () => FactoryRequestId.make(`request-${++requests}`);
+
+const git = (cwd: string, ...args: Array<string>) =>
+  Effect.gen(function* () {
+    const spawner = yield* ChildProcessSpawner.ChildProcessSpawner;
+    return yield* spawner.string(ChildProcess.make("git", args, { cwd }));
+  }).pipe(Effect.scoped);
+
+/** A database and a committed Git checkout whose `.factory/` holds VALID. */
+const setup = Effect.fn("setup")(function* () {
+  const fileSystem = yield* FileSystem.FileSystem;
+  const path = yield* Path.Path;
+  const home = yield* fileSystem.makeTempDirectoryScoped({ prefix: "t3-factory-save-" });
+  const services = FactoryTasks.layer.pipe(
+    Layer.provideMerge(FactoryDefinitions.layer),
+    Layer.provideMerge(FactoryStore.layer),
+    Layer.provideMerge(NodeSqliteClient.layer({ filename: path.join(home, "state.sqlite") })),
+    Layer.provide(VcsProcess.layer),
+  );
+  const root = path.join(home, "shop");
+  for (const [file, content] of Object.entries(VALID)) {
+    const at = path.join(root, ".factory", file);
+    yield* fileSystem.makeDirectory(path.dirname(at), { recursive: true });
+    yield* fileSystem.writeFileString(at, content);
+  }
+  yield* git(root, "init", "-q", "-b", "main");
+  yield* git(root, "add", ".");
+  yield* git(root, "-c", "user.name=t", "-c", "user.email=t@t", "commit", "-q", "-m", "init");
+  const project = { projectId: ProjectId.make("project-shop"), title: "Shop", workspaceRoot: root };
+  const location = { projectId: project.projectId, workspaceRoot: root, folder: ".factory" };
+  return { services, project, location, root, fileSystem, path };
+});
+
+const reasonOf = <A>(
+  effect: Effect.Effect<A, FactoryStore.FactoryStoreError | FactoryRequestError>,
+) =>
+  effect.pipe(
+    Effect.as("written"),
+    Effect.catchTags({ FactoryRequestError: (error) => Effect.succeed(error.reason) }),
+  );
+
+it.live("a save writes the agent file, records a new version, and leaves it uncommitted", () =>
+  Effect.gen(function* () {
+    const { services, project, location, root, fileSystem, path } = yield* setup();
+    yield* Effect.gen(function* () {
+      const tasks = yield* FactoryTasks.FactoryTasks;
+      const definitions = yield* FactoryDefinitions.FactoryDefinitions;
+      const sql = yield* SqlClient.SqlClient;
+      yield* tasks.enableProject(
+        project,
+        { requestId: requestId(), projectId: project.projectId },
+        session,
+      );
+      const first = yield* definitions.read(location);
+      const headBefore = yield* git(root, "rev-parse", "HEAD");
+
+      const instructions =
+        "---\ndescription: Builds the task.\n---\n\nBuild it, then run the tests.\n";
+      const helper =
+        "---\ndescription: Looks things up.\ntools: [Read, Grep]\nskills: []\nmcpServers: [docs]\n---\n\nFind the answer.\n";
+      const saved = yield* definitions.save(location, {
+        baseDiskHash: first.diskHash,
+        changes: [
+          {
+            path: "agents/builder.md",
+            content: instructions.replace(
+              "---\n\n",
+              "mcpServers: [docs]\ncanLaunch: [researcher]\n---\n\n",
+            ),
+          },
+          { path: "agents/researcher.md", content: helper },
+        ],
+      });
+
+      const onDisk = yield* fileSystem.readFileString(
+        path.join(root, ".factory", "agents", "builder.md"),
+      );
+      const versions = yield* sql<{ readonly ordinal: number; readonly dirty: number }>`
+          SELECT ordinal, dirty FROM factory_definition_versions ORDER BY ordinal
+        `;
+      const status = yield* git(root, "status", "--porcelain", "--untracked-files=all");
+      assert.deepStrictEqual(
+        {
+          written: saved.written,
+          errors: saved.problems.filter((p) => p.severity === "error").map((p) => p.message),
+          onDisk: onDisk.includes("Build it, then run the tests."),
+          ordinals: versions.map((row) => [row.ordinal, row.dirty]),
+          current: saved.current?.ordinal,
+          uncommitted: saved.uncommitted,
+          status: status.trimEnd().split("\n"),
+          sameHead: (yield* git(root, "rev-parse", "HEAD")) === headBefore,
+        },
+        {
+          written: true,
+          errors: [],
+          onDisk: true,
+          ordinals: [
+            [1, 0],
+            [2, 1],
+          ],
+          current: 2,
+          uncommitted: [".factory/agents/builder.md", ".factory/agents/researcher.md"],
+          status: [" M .factory/agents/builder.md", "?? .factory/agents/researcher.md"],
+          sameHead: true,
+        },
+      );
+    }).pipe(Effect.provide(services));
+  }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
+);
+
+it.live("an invalid save, a stale base and a path out of the folder write nothing", () =>
+  Effect.gen(function* () {
+    const { services, project, location, root, fileSystem, path } = yield* setup();
+    yield* Effect.gen(function* () {
+      const tasks = yield* FactoryTasks.FactoryTasks;
+      const definitions = yield* FactoryDefinitions.FactoryDefinitions;
+      yield* tasks.enableProject(
+        project,
+        { requestId: requestId(), projectId: project.projectId },
+        session,
+      );
+      const { diskHash } = yield* definitions.read(location);
+
+      const removedInUse = yield* definitions.save(location, {
+        baseDiskHash: diskHash,
+        changes: [{ path: "agents/builder.md", content: null }],
+      });
+      const emptyRole = yield* definitions.save(location, {
+        baseDiskHash: diskHash,
+        changes: [
+          { path: "agents/builder.md", content: "---\ndescription: ''\n---\n\nBuild it.\n" },
+        ],
+      });
+      const stale = yield* reasonOf(
+        definitions.save(location, {
+          baseDiskHash: "not-the-disk",
+          changes: [{ path: "agents/builder.md", content: VALID["agents/builder.md"]! }],
+        }),
+      );
+      const outside = yield* reasonOf(
+        definitions.save(location, {
+          baseDiskHash: diskHash,
+          changes: [{ path: "../README.md", content: "x" }],
+        }),
+      );
+      yield* fileSystem.symlink(path.join(root, "..", ".."), path.join(root, ".factory", "out"));
+      const throughLink = yield* reasonOf(
+        definitions.save(location, {
+          baseDiskHash: (yield* definitions.read(location)).diskHash,
+          changes: [{ path: "out/escaped.md", content: "x" }],
+        }),
+      );
+
+      const status = yield* git(root, "status", "--porcelain", "--", ".factory/agents");
+      assert.deepStrictEqual(
+        {
+          removedInUse: [removedInUse.written, removedInUse.problems.map((p) => p.message)],
+          emptyRole: [emptyRole.written, emptyRole.problems.map((p) => [p.file, p.path])],
+          stale,
+          outside,
+          throughLink,
+          status,
+        },
+        {
+          removedInUse: [
+            false,
+            [
+              'The build stage is run by the agent "builder", but agents/builder.md does not exist.',
+            ],
+          ],
+          emptyRole: [false, [["agents/builder.md", "description"]]],
+          stale: "save-conflict",
+          outside: "invalid-input",
+          throughLink: "invalid-input",
+          status: "",
+        },
+      );
+    }).pipe(Effect.provide(services));
+  }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
+);
+
+it.live(
+  "a personal override is stored on the instance, leaves .factory/ alone, and can never remove a gate",
+  () =>
+    Effect.gen(function* () {
+      const { services, project, location, root } = yield* setup();
+      yield* Effect.gen(function* () {
+        const tasks = yield* FactoryTasks.FactoryTasks;
+        const definitions = yield* FactoryDefinitions.FactoryDefinitions;
+        const store = yield* FactoryStore.FactoryStore;
+        yield* tasks.enableProject(
+          project,
+          { requestId: requestId(), projectId: project.projectId },
+          session,
+        );
+        const revision = () =>
+          store
+            .getProject(project.projectId)
+            .pipe(Effect.map((row) => Option.getOrThrow(row).revision));
+        const override = (overrides: Record<string, unknown>) =>
+          Effect.gen(function* () {
+            return yield* reasonOf(
+              tasks.updateProject(
+                project,
+                {
+                  requestId: requestId(),
+                  projectId: project.projectId,
+                  expectedRevision: yield* revision(),
+                  patch: { overrides: overrides as never },
+                },
+                session,
+                "auto",
+              ),
+            );
+          });
+        const before = yield* definitions.read(location);
+        const haiku = { instanceId: "claudeAgent", model: "claude-haiku-4-5" };
+
+        const model = yield* override({ models: { builder: haiku } });
+        const removeGate = yield* override({ gates: { enable: [], disable: ["review"] } });
+        const raise = yield* override({ maxRuntimeMode: "full-access" });
+        const after = yield* definitions.read(location);
+
+        assert.deepStrictEqual(
+          {
+            model,
+            removeGate,
+            raise,
+            stored: after.overrides,
+            builder: after.effective?.agents.find((agent) => agent.name === "builder"),
+            gate: after.effective?.gates,
+            sameFolder: after.diskHash === before.diskHash,
+            status: yield* git(root, "status", "--porcelain"),
+          },
+          {
+            model: "written",
+            removeGate: "invalid-input",
+            raise: "invalid-input",
+            stored: { models: { builder: haiku } },
+            builder: { name: "builder", model: haiku, modelOverridden: true },
+            gate: [{ stage: "review", title: "Owner review", on: true, by: "repository" }],
+            sameFolder: true,
+            status: "",
+          },
+        );
+      }).pipe(Effect.provide(services));
+    }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
+);

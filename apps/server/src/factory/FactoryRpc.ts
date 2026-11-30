@@ -3,6 +3,8 @@ import {
   type FactoryBoardSubscribeInput,
   type FactoryCommandAck,
   type FactoryDefinitionReadResult,
+  type FactoryDefinitionSaveInput,
+  type FactoryDefinitionSaveResult,
   type FactoryProjectEnableInput,
   type FactoryProjectUpdateInput,
   FactoryRequestError,
@@ -27,7 +29,11 @@ import * as ProjectStore from "../orchestration-v2/ProjectStore.ts";
 import * as ServerSettings from "../serverSettings.ts";
 import * as VcsProcess from "../vcs/VcsProcess.ts";
 import * as FactoryBoard from "./FactoryBoard.ts";
-import type { FactoryInstanceState } from "./factoryCards.ts";
+import {
+  factoryInstanceCap,
+  type FactoryInstanceState,
+  factoryProjectUnavailable,
+} from "./factoryCards.ts";
 import * as FactoryDefinitions from "./FactoryDefinitions.ts";
 import * as FactoryStore from "./FactoryStore.ts";
 import * as FactoryTasks from "./FactoryTasks.ts";
@@ -63,6 +69,10 @@ export class FactoryRpc extends Context.Service<
     readonly readDefinition: (input: {
       readonly projectId: ProjectId;
     }) => Effect.Effect<FactoryDefinitionReadResult, FactoryRequestError>;
+    readonly saveDefinition: (
+      input: FactoryDefinitionSaveInput,
+      session: FactoryTasks.FactorySession,
+    ) => Effect.Effect<FactoryDefinitionSaveResult, FactoryRequestError>;
     readonly enableProject: (
       input: FactoryProjectEnableInput,
       session: FactoryTasks.FactorySession,
@@ -128,6 +138,17 @@ const make = Effect.gen(function* () {
       projectId,
       title: row.value.title,
       workspaceRoot: row.value.workspaceRoot,
+    };
+  });
+
+  /** The project's main checkout and its definition folder on this instance. */
+  const locationOf = Effect.fn("FactoryRpc.location")(function* (projectId: ProjectId) {
+    const project = yield* projectOf(projectId);
+    const row = yield* orDieOnStore(store.getProject(projectId));
+    return {
+      projectId,
+      workspaceRoot: project.workspaceRoot,
+      folder: Option.match(row, { onNone: () => ".factory", onSome: (value) => value.folder }),
     };
   });
 
@@ -233,13 +254,30 @@ const make = Effect.gen(function* () {
     }),
     readDefinition: Effect.fn("FactoryRpc.readDefinition")(function* (input) {
       yield* open();
-      const project = yield* projectOf(input.projectId);
+      return yield* orDieOnStore(definitions.read(yield* locationOf(input.projectId)));
+    }),
+    saveDefinition: Effect.fn("FactoryRpc.saveDefinition")(function* (input, session) {
+      yield* open();
+      const location = yield* locationOf(input.projectId);
       const row = yield* orDieOnStore(store.getProject(input.projectId));
-      return yield* orDieOnStore(
-        definitions.read({
-          projectId: input.projectId,
-          workspaceRoot: project.workspaceRoot,
-          folder: Option.match(row, { onNone: () => ".factory", onSome: (value) => value.folder }),
+      if (Option.isNone(row) || !row.value.enabled)
+        return yield* factoryProjectUnavailable(Option.isSome(row));
+      const receipt = {
+        requestId: input.requestId,
+        method: "factory.definition.save",
+        sessionId: session.sessionId,
+        payload: input,
+      };
+      return yield* once(
+        input.requestId,
+        input,
+        Effect.gen(function* () {
+          const saved = yield* definitions.save(location, input);
+          const response = { ...saved, sequence: 0, replayed: false };
+          // Only a write is kept: a refused save changed nothing, so its retry checks again.
+          if (saved.written)
+            yield* store.recordReceipt({ projectId: input.projectId, receipt, response });
+          return response;
         }),
       );
     }),
@@ -253,9 +291,13 @@ const make = Effect.gen(function* () {
       return yield* once(input.requestId, input, tasks.archive(input, session));
     }),
     updateProject: Effect.fn("FactoryRpc.updateProject")(function* (input, session) {
-      yield* open();
+      const state = yield* open();
       const project = yield* projectOf(input.projectId);
-      return yield* once(input.requestId, input, tasks.updateProject(project, input, session));
+      return yield* once(
+        input.requestId,
+        input,
+        tasks.updateProject(project, input, session, factoryInstanceCap(state)),
+      );
     }),
   });
 });
