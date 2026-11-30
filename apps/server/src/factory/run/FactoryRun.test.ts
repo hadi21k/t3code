@@ -776,3 +776,174 @@ it.effect("a run uses the instance's overrides of its start, and keeps them when
     }),
   ),
 );
+
+it.effect(
+  "a running task keeps the skill and agent text it started with when the setup changes",
+  () =>
+    run(
+      Effect.gen(function* () {
+        const withSkill = (notes: string, builder: string): Record<string, string> => ({
+          ...DEFAULT_SETUP,
+          "agents/builder.md": AGENT(builder, "skills: [notes]\n"),
+          "skills/notes/SKILL.md": `---\ndescription: Notes.\n---\n\n${notes}\n`,
+        });
+        const harness = yield* setup(withSkill("Original notes.", "Builds the task."), {
+          agents: {},
+          checks: [],
+        });
+        harness.approvedCommands.hash = harness.definition.commandsHash;
+        harness.agents.hold.stage = "build";
+        const runId = yield* harness.boot(
+          Effect.gen(function* () {
+            const id = yield* harness.startTask;
+            const workflows = yield* Workflows.Workflows;
+            yield* workflows.waitFor(
+              id,
+              (r) => r.status === "waiting" && (r.detail ?? "").startsWith("agent stage:build"),
+            );
+            // The owner edits the skill and the agent, and the next task starts under that version.
+            const edited = Object.entries(withSkill("Edited notes.", "Builds it differently.")).map(
+              ([filePath, text]) => ({ path: filePath, bytes: encoder.encode(text) }),
+            );
+            const next = freezeDefinition(edited);
+            assert.notEqual(next.hash, harness.definition.hash);
+            const sql = yield* SqlClient.SqlClient;
+            const runs = yield* FactoryRunStore.FactoryRunStore;
+            const at = "2026-01-01T00:00:00.000Z";
+            yield* sql`INSERT INTO factory_definition_versions (project_id, hash, ordinal, format, dirty, content_json, commands_hash, created_at) VALUES ('project-1', ${next.hash}, 2, 1, 0, '{}', ${next.commandsHash}, ${at})`;
+            yield* sql`INSERT INTO factory_tasks (task_id, project_id, number, title, description, priority, repository, base_branch, state, ready_at, created_at, updated_at) VALUES ('task-2', 'project-1', 2, 'Later', '', 'normal', 'shop', 'main', 'ready', ${at}, ${at}, ${at})`;
+            yield* runs.startTask(FactoryTaskId.make("task-2"), next.hash, storeFiles(edited));
+            const pinned = Option.getOrThrow(
+              yield* runs.definitionFiles(ProjectId.make("project-1"), harness.definition.hash),
+            );
+            const skill = filesOf(pinned).find((file) => file.path === "skills/notes/SKILL.md")!;
+            assert.include(new TextDecoder().decode(skill.bytes), "Original notes.");
+            return id;
+          }),
+        );
+        harness.agents.hold.stage = null;
+        yield* harness.boot(harness.waiting(runId, "sleep pr:wait:1:1"));
+        // Every build launch of the run reads the agent as pinned, not as edited since.
+        const builds = harness.agents.started.filter((start) => start.key.includes("stage:build"));
+        assert.isAbove(builds.length, 0);
+        for (const build of builds) {
+          assert.include(build.launch?.agentProfile?.instructions ?? "", "Builds the task.");
+        }
+      }),
+    ),
+);
+
+it.effect(
+  "an agent naming an MCP server the instance lacks stops the run in Needs you, naming it",
+  () =>
+    run(
+      Effect.gen(function* () {
+        const harness = yield* setup(
+          {
+            ...DEFAULT_SETUP,
+            "agents/builder.md": AGENT("Builds the task.", "mcpServers: [wiki]\n"),
+          },
+          { agents: {}, checks: [] },
+        );
+        harness.approvedCommands.hash = harness.definition.commandsHash;
+        yield* harness.boot(
+          Effect.gen(function* () {
+            const runId = yield* harness.startTask;
+            yield* harness.waiting(runId, "question:build:1:blocked");
+            const workflows = yield* Workflows.Workflows;
+            const [question] = (yield* workflows.questions).filter((q) => q.runId === runId);
+            assert.include(
+              (question!.request as { title: string }).title,
+              "needs the MCP server wiki, which this instance does not define",
+            );
+            // The stage never started: no agent turn, no result for build.
+            assert.isFalse(
+              harness.agents.started.some((start) => start.key.includes("stage:build")),
+            );
+            const runs = yield* FactoryRunStore.FactoryRunStore;
+            const results = yield* runs.stageResults(FactoryTaskId.make("task-1"));
+            assert.isFalse(results.some((result) => result.stage === "build"));
+          }),
+        );
+      }),
+    ),
+);
+
+it.effect("a stage held below what it asked for records both modes and says so", () =>
+  run(
+    Effect.gen(function* () {
+      const harness = yield* setup(
+        {
+          ...DEFAULT_SETUP,
+          "factory.yaml": `${DEFAULT_SETUP["factory.yaml"]}permissions:\n  maxRuntimeMode: full-access\n`,
+          "agents/builder.md": AGENT(
+            "Builds the task.",
+            "runtimeMode: full-access\ntools: [Read, Edit, Write, Bash]\n",
+          ),
+        },
+        { agents: {}, checks: [] },
+      );
+      harness.approvedCommands.hash = harness.definition.commandsHash;
+      yield* harness.boot(
+        Effect.gen(function* () {
+          const runId = yield* harness.startTask;
+          yield* harness.waiting(runId, "sleep pr:wait:1:1");
+          const runs = yield* FactoryRunStore.FactoryRunStore;
+          const results = yield* runs.stageResults(FactoryTaskId.make("task-1"));
+          const build = results.find((result) => result.stage === "build")!;
+          // The instance's cap is auto, below the full access the agent asked for.
+          assert.equal(build.requestedRuntimeMode, "full-access");
+          assert.equal(build.runtimeMode, "auto");
+          assert.include(yield* harness.eventKinds, "stage.capped");
+        }),
+      );
+    }),
+  ),
+);
+
+it.effect("after the review-round limit, a further new comment stops the task in Needs you", () =>
+  run(
+    Effect.gen(function* () {
+      const harness = yield* setup(DEFAULT_SETUP, { agents: {}, checks: [] });
+      harness.approvedCommands.hash = harness.definition.commandsHash;
+      yield* harness.boot(
+        Effect.gen(function* () {
+          const runId = yield* harness.startTask;
+          const comment = (id: string) =>
+            harness.forge.pullRequests[0]!.comments.push({
+              id,
+              author: "owner",
+              body: `Change ${id}`,
+              path: "src/export.ts",
+              line: 12,
+              url: `https://forge.invalid/pull/7#${id}`,
+            });
+          yield* harness.waiting(runId, "sleep pr:wait:1:1");
+          // Three rounds fit the default limit: each goes back to build and returns to the pull request.
+          for (const round of [1, 2, 3]) {
+            comment(`c-${round}`);
+            yield* harness.waiting(runId, `sleep pr:wait:${round + 1}:1`);
+          }
+          assert.equal(
+            (yield* harness.eventKinds).filter((kind) => kind === "pr.feedback").length,
+            3,
+          );
+          // The fourth is not taken: the task waits for the owner, who is asked.
+          comment("c-4");
+          yield* harness.waiting(runId, "budget:pr:4");
+          assert.equal(
+            (yield* harness.eventKinds).filter((kind) => kind === "pr.feedback").length,
+            3,
+          );
+          const workflows = yield* Workflows.Workflows;
+          const [question] = (yield* workflows.questions).filter((q) => q.runId === runId);
+          assert.equal(question!.kind, "budget");
+          assert.equal(
+            harness.agents.started.filter((start) => start.key.includes("stage:build")).length,
+            4,
+          );
+        }),
+      );
+    }),
+  ),
+);

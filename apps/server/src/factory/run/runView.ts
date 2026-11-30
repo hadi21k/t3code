@@ -171,6 +171,7 @@ export function runOverlayOf(input: RunOverlayInput): CardOverlay {
       ? {
           ...base,
           column: "needs-you",
+          failed: true,
           stageLabel: "The run is missing",
           attention: attention(
             "run-missing",

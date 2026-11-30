@@ -417,6 +417,9 @@ const layerRunsStarted = Layer.effectDiscard(
   }),
 );
 
+/** The same service over services the caller provides, for tests of its own rules. */
+export const layerForTest = Layer.effect(FactoryRpc, make);
+
 /** The factory module with its own services; the rest comes from the server. */
 export const layer = Layer.merge(Layer.effect(FactoryRpc, make), layerRunsStarted).pipe(
   Layer.provide(FactoryTasks.layer),

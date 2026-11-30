@@ -142,6 +142,18 @@ describe("checkFactoryDefinition", () => {
       'In agents/builder.md, tools has "Bash(npm test *)", which should be a bare tool name like Read or Bash, without a rule.',
     ],
     [
+      "an agent naming an unknown skill",
+      { "agents/builder.md": "---\ndescription: B.\nskills: [ghost]\n---\n\nB.\n" },
+      "unknown-skill",
+      'The agent builder uses the skill "ghost", but skills/ghost/ does not exist.',
+    ],
+    ...["Agent", "Task", "Skill"].map((tool): [string, Record<string, string>, string, string] => [
+      `a tools list holding ${tool}`,
+      { "agents/builder.md": `---\ndescription: B.\ntools: [Read, ${tool}]\n---\n\nB.\n` },
+      "invalid-value",
+      `In agents/builder.md, tools has "${tool}", which is added by the factory itself, so it may not be listed.`,
+    ]),
+    [
       "a skill folder with no SKILL.md",
       { "skills/notes/SKILL.md": null, "skills/notes/readme.txt": "x" },
       "skill-missing-file",
