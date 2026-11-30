@@ -177,5 +177,15 @@ export function createFactoryAtoms<R, E>(
       tag: FACTORY_WS_METHODS.taskChanges,
       staleTimeMs: 0,
     }),
+    /** The `.factory/` folder as files, read from disk each time the setup page opens. */
+    definition: createEnvironmentRpcQueryAtomFamily(runtime, {
+      label: "environment-data:factory:definition",
+      tag: FACTORY_WS_METHODS.definitionRead,
+      staleTimeMs: 0,
+    }),
+    saveDefinition: createEnvironmentRpcCommand(runtime, {
+      label: "environment-data:factory:save-definition",
+      tag: FACTORY_WS_METHODS.definitionSave,
+    }),
   };
 }

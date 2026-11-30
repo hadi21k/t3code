@@ -16,8 +16,8 @@ import {
   type FactoryPriority,
   type ProjectId,
 } from "@t3tools/contracts";
-import { useNavigate } from "@tanstack/react-router";
-import { EllipsisIcon, PlusIcon, TriangleAlertIcon } from "lucide-react";
+import { Link, useNavigate } from "@tanstack/react-router";
+import { EllipsisIcon, PlusIcon, SlidersHorizontalIcon, TriangleAlertIcon } from "lucide-react";
 import { T, useGT, useMessages, Var } from "gt-react";
 import { useState } from "react";
 
@@ -352,7 +352,22 @@ export function FactoryBoard({
       </ToggleGroup>
       <Button
         size="sm"
+        variant="outline"
         className="ms-auto"
+        disabled={state === null}
+        render={
+          <Link
+            to="/projects/$projectKey/factory/setup"
+            params={{ projectKey }}
+            search={{ env: environmentId }}
+          />
+        }
+      >
+        <SlidersHorizontalIcon />
+        <T context="opens the factory setup screens">Setup</T>
+      </Button>
+      <Button
+        size="sm"
         disabled={offline || !canOperate || state === null}
         onClick={() => (offline ? sayOffline() : setFormOpen((open) => !open))}
       >

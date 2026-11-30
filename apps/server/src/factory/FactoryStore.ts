@@ -44,6 +44,8 @@ export interface FactoryProjectRow {
   readonly currentDefinitionHash: string | null;
   readonly problems: ReadonlyArray<FactoryDefinitionProblem>;
   readonly checkedAt: string | null;
+  /** Personal overrides as stored; `FactoryOverrides.storedFactoryOverrides` reads them. */
+  readonly overrides: unknown;
   readonly revision: number;
 }
 
@@ -172,6 +174,19 @@ export class FactoryStore extends Context.Service<
       { readonly applied: boolean; readonly changed: boolean },
       FactoryStoreError
     >;
+    /** Keeps a command's answer for a command that writes files rather than rows. */
+    readonly recordReceipt: (input: {
+      readonly projectId: ProjectId;
+      readonly receipt: FactoryReceipt;
+      readonly response: unknown;
+    }) => Effect.Effect<void, FactoryStoreError>;
+    /** Replaces the project's personal overrides, only at `expectedRevision`. */
+    readonly setProjectOverrides: (input: {
+      readonly projectId: ProjectId;
+      readonly overrides: unknown;
+      readonly expectedRevision: number;
+      readonly receipt: FactoryReceipt;
+    }) => Effect.Effect<{ readonly applied: boolean }, FactoryStoreError>;
     /** The highest acceptance criterion number ever given to the task. */
     readonly criteriaIssued: (taskId: FactoryTaskId) => Effect.Effect<number, FactoryStoreError>;
     /**
@@ -385,6 +400,7 @@ const make = Effect.gen(function* () {
           readonly current_definition_hash: string | null;
           readonly definition_problem_json: string | null;
           readonly definition_checked_at: string | null;
+          readonly overrides_json: string;
           readonly revision: number;
         }>`SELECT * FROM factory_projects WHERE project_id = ${projectId}`.pipe(
           Effect.map((rows) =>
@@ -399,6 +415,7 @@ const make = Effect.gen(function* () {
                 [],
               ),
               checkedAt: row.definition_checked_at,
+              overrides: parseJson<unknown>(row.overrides_json, {}),
               revision: row.revision,
             })),
           ),
@@ -471,6 +488,35 @@ const make = Effect.gen(function* () {
           if (row === undefined) return { applied: false, changed: false };
           yield* insertReceipt(input.receipt, input.projectId, null, { sequence: 0 }, at);
           return { applied: true, changed: row.changed === 1 };
+        }),
+      );
+    }),
+    recordReceipt: Effect.fn("FactoryStore.recordReceipt")(function* (input) {
+      return yield* commit(
+        "keep a command's answer",
+        () => null,
+        Effect.gen(function* () {
+          const at = yield* nowIso;
+          yield* insertReceipt(input.receipt, input.projectId, null, input.response, at);
+        }),
+      );
+    }),
+    setProjectOverrides: Effect.fn("FactoryStore.setProjectOverrides")(function* (input) {
+      return yield* commit(
+        "save this instance's overrides for a project",
+        ({ applied }) => (applied ? { projectId: input.projectId, taskId: null } : null),
+        Effect.gen(function* () {
+          const at = yield* nowIso;
+          const updated = yield* sql<{ readonly revision: number }>`
+            UPDATE factory_projects
+            SET overrides_json = ${jsonText(input.overrides)}, revision = revision + 1,
+                updated_at = ${at}
+            WHERE project_id = ${input.projectId} AND revision = ${input.expectedRevision}
+            RETURNING revision
+          `;
+          if (updated.length === 0) return { applied: false };
+          yield* insertReceipt(input.receipt, input.projectId, null, { sequence: 0 }, at);
+          return { applied: true };
         }),
       );
     }),

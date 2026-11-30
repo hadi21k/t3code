@@ -8,6 +8,8 @@ import {
   type FactoryBoardSubscribeInput,
   type FactoryCommandAck,
   type FactoryDefinitionReadResult,
+  type FactoryDefinitionSaveInput,
+  type FactoryDefinitionSaveResult,
   type FactoryProjectEnableInput,
   type FactoryProjectUpdateInput,
   FactoryRequestError,
@@ -32,7 +34,11 @@ import * as ProjectStore from "../orchestration-v2/ProjectStore.ts";
 import * as ServerSettings from "../serverSettings.ts";
 import * as VcsProcess from "../vcs/VcsProcess.ts";
 import * as FactoryBoard from "./FactoryBoard.ts";
-import type { FactoryInstanceState } from "./factoryCards.ts";
+import {
+  factoryInstanceCap,
+  type FactoryInstanceState,
+  factoryProjectUnavailable,
+} from "./factoryCards.ts";
 import * as FactoryDefinitions from "./FactoryDefinitions.ts";
 import * as FactoryStore from "./FactoryStore.ts";
 import * as FactoryTasks from "./FactoryTasks.ts";
@@ -72,6 +78,10 @@ export class FactoryRpc extends Context.Service<
     readonly readDefinition: (input: {
       readonly projectId: ProjectId;
     }) => Effect.Effect<FactoryDefinitionReadResult, FactoryRequestError>;
+    readonly saveDefinition: (
+      input: FactoryDefinitionSaveInput,
+      session: FactoryTasks.FactorySession,
+    ) => Effect.Effect<FactoryDefinitionSaveResult, FactoryRequestError>;
     readonly enableProject: (
       input: FactoryProjectEnableInput,
       session: FactoryTasks.FactorySession,
@@ -157,6 +167,17 @@ const make = Effect.gen(function* () {
     };
   });
 
+  /** The project's main checkout and its definition folder on this instance. */
+  const locationOf = Effect.fn("FactoryRpc.location")(function* (projectId: ProjectId) {
+    const project = yield* projectOf(projectId);
+    const row = yield* orDieOnStore(store.getProject(projectId));
+    return {
+      projectId,
+      workspaceRoot: project.workspaceRoot,
+      folder: Option.match(row, { onNone: () => ".factory", onSome: (value) => value.folder }),
+    };
+  });
+
   const open = Effect.fn("FactoryRpc.open")(function* () {
     const state = yield* instance;
     yield* orDieOnStore(store.ready);
@@ -223,9 +244,11 @@ const make = Effect.gen(function* () {
               ),
             ),
           // Only the refusals a winning duplicate causes (stale; not found once it archived the
-          // task) are answered from its receipt; any other refusal stands.
+          // task; a save conflict with its own write) are answered from its receipt.
           FactoryRequestError: (error) =>
-            error.reason !== "stale" && error.reason !== "not-found"
+            error.reason !== "stale" &&
+            error.reason !== "not-found" &&
+            error.reason !== "save-conflict"
               ? Effect.fail(error)
               : replay.pipe(
                   Effect.flatMap((answer) =>
@@ -259,14 +282,38 @@ const make = Effect.gen(function* () {
     }),
     readDefinition: Effect.fn("FactoryRpc.readDefinition")(function* (input) {
       yield* open();
-      const project = yield* projectOf(input.projectId);
+      const location = yield* locationOf(input.projectId);
       const row = yield* orDieOnStore(store.getProject(input.projectId));
-      return yield* orDieOnStore(
-        definitions.read({
-          projectId: input.projectId,
-          workspaceRoot: project.workspaceRoot,
-          folder: Option.match(row, { onNone: () => ".factory", onSome: (value) => value.folder }),
-        }),
+      // Its setup is edited only while the factory is on for the project, as the board is shown.
+      if (Option.isNone(row) || !row.value.enabled)
+        return yield* factoryProjectUnavailable(Option.isSome(row));
+      return yield* orDieOnStore(definitions.read(location));
+    }),
+    saveDefinition: Effect.fn("FactoryRpc.saveDefinition")(function* (input, session) {
+      yield* open();
+      const location = yield* locationOf(input.projectId);
+      const row = yield* orDieOnStore(store.getProject(input.projectId));
+      if (Option.isNone(row) || !row.value.enabled)
+        return yield* factoryProjectUnavailable(Option.isSome(row));
+      const receipt = {
+        requestId: input.requestId,
+        method: "factory.definition.save",
+        sessionId: session.sessionId,
+        payload: input,
+      };
+      return yield* once(
+        input.requestId,
+        input,
+        definitions
+          // Only a write is kept: a refused save changed nothing, so its retry checks again.
+          .save(location, input, (saved) =>
+            store.recordReceipt({
+              projectId: input.projectId,
+              receipt,
+              response: { ...saved, sequence: 0, replayed: false },
+            }),
+          )
+          .pipe(Effect.map((saved) => ({ ...saved, sequence: 0, replayed: false }))),
       );
     }),
     enableProject: Effect.fn("FactoryRpc.enableProject")(function* (input, session) {
@@ -279,9 +326,13 @@ const make = Effect.gen(function* () {
       return yield* once(input.requestId, input, tasks.archive(input, session));
     }),
     updateProject: Effect.fn("FactoryRpc.updateProject")(function* (input, session) {
-      yield* open();
+      const state = yield* open();
       const project = yield* projectOf(input.projectId);
-      return yield* once(input.requestId, input, tasks.updateProject(project, input, session));
+      return yield* once(
+        input.requestId,
+        input,
+        tasks.updateProject(project, input, session, factoryInstanceCap(state)),
+      );
     }),
     cancelTask: Effect.fn("FactoryRpc.cancelTask")(function* (input, session) {
       yield* open();

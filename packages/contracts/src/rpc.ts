@@ -505,6 +505,7 @@ import { Project, ProjectMutation, ProjectMutationError } from "./project.ts";
 import {
   FactoryBoardSubscribeRpc,
   FactoryDefinitionReadRpc,
+  FactoryDefinitionSaveRpc,
   FactoryProjectEnableRpc,
   FactoryProjectUpdateRpc,
   FactoryApprovalAnswerRpc,
@@ -2867,6 +2868,7 @@ export const WsRpcGroup = RpcGroup.make(
   FactoryTaskMoveRpc,
   FactoryTaskArchiveRpc,
   FactoryDefinitionReadRpc,
+  FactoryDefinitionSaveRpc,
   FactoryProjectEnableRpc,
   FactoryProjectUpdateRpc,
   FactoryTaskCancelRpc,
