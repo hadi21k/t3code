@@ -4,7 +4,9 @@ import type { RuntimeMode } from "@t3tools/contracts";
 import { serversOf, skillsOf, stageLaunchOf } from "./agentProfile.ts";
 import { holdsSlot } from "./FactoryRuns.ts";
 import { lowerMode, resolveStage } from "./factoryTask.ts";
-import { freezeDefinition } from "./frozen.ts";
+import { checkFactoryDefinition } from "../FactoryDefinition.ts";
+import { layerFactoryOverrides } from "../FactoryOverrides.ts";
+import { applyRunOverrides, freezeDefinition, runOverridesOf } from "./frozen.ts";
 import { runOverlayOf, type RunOverlayInput } from "./runView.ts";
 
 const encoder = new TextEncoder();
@@ -115,6 +117,33 @@ describe("factory run rules", () => {
       },
     });
     assert.include(launch.blocked ?? "", reason);
+  });
+
+  it("launches a stage with the model an instance override saved, and switches on its gates", () => {
+    const factoryFiles = Object.entries(files).map(([path, text]) => ({
+      path,
+      bytes: encoder.encode(text),
+    }));
+    const content = checkFactoryDefinition(factoryFiles).content!;
+    const saved = {
+      models: { builder: { instanceId: "claudeAgent", model: "claude-opus-override" } },
+      gates: { enable: ["approve"] },
+    };
+    const overrides = runOverridesOf(layerFactoryOverrides(content, saved));
+    const definition = applyRunOverrides(definitionOf(files), overrides);
+    const launch = stageLaunchOf({
+      definition,
+      stage: definition.stages.find((stage) => stage.name === "build")!,
+      pluginDir: null,
+      instance: {
+        cap: "auto",
+        mcpServers: ["docs", "tickets"],
+        supportsProfiles: () => true,
+        deniedTools: [],
+      },
+    });
+    assert.equal(launch.model?.model, "claude-opus-override");
+    assert.equal(resolveStage(definition, "approve", []), "approve");
   });
 
   it("gives the coordinator no servers and no helpers whatever its file says", () => {

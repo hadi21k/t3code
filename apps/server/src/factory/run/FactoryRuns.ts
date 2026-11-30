@@ -26,7 +26,8 @@ import * as FactoryDefinitions from "../FactoryDefinitions.ts";
 import { FactoryStore } from "../FactoryStore.ts";
 import { FACTORY_WORKFLOW } from "./factoryTask.ts";
 import { FactoryRunStore, type StartedTask } from "./FactoryRunStore.ts";
-import { storeFiles } from "./frozen.ts";
+import { layerFactoryOverrides, storedFactoryOverrides } from "../FactoryOverrides.ts";
+import { runOverridesOf, storeFiles } from "./frozen.ts";
 
 /** Who answered, as the WebSocket handler knows the session. */
 export interface FactorySession {
@@ -127,7 +128,18 @@ const make = Effect.gen(function* () {
     yield* launchRun(started.value);
   });
 
+  /** The instance's overrides as they stand now, layered over the pinned version (D20). */
+  const overridesAtStart = Effect.fn("FactoryRuns.overridesAtStart")(function* (task: StartedTask) {
+    const project = yield* store.getProject(task.projectId);
+    const version = yield* store.getVersion(task.projectId, task.definitionHash);
+    if (Option.isNone(project) || Option.isNone(version)) return undefined;
+    return runOverridesOf(
+      layerFactoryOverrides(version.value.content, storedFactoryOverrides(project.value.overrides)),
+    );
+  });
+
   const launchRun = Effect.fn("FactoryRuns.launchRun")(function* (task: StartedTask) {
+    const overrides = yield* overridesAtStart(task);
     const { runId } = yield* workflows
       .start(
         FACTORY_WORKFLOW,
@@ -136,6 +148,7 @@ const make = Effect.gen(function* () {
           projectId: task.projectId,
           attempt: task.attempt,
           definitionHash: task.definitionHash,
+          ...(overrides === undefined ? {} : { overrides }),
         },
         { idempotencyKey: `${FACTORY_WORKFLOW}:${task.taskId}:${task.attempt}` },
       )

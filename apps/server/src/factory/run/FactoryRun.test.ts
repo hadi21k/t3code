@@ -28,7 +28,8 @@ import { stageLaunchOf } from "./agentProfile.ts";
 import * as FactoryRunStore from "./FactoryRunStore.ts";
 import { FactoryStepPort, type PullRequestOpened, type ReviewComment } from "./FactoryStepPort.ts";
 import { factoryTask } from "./factoryTask.ts";
-import { filesOf, freezeDefinition, storeFiles } from "./frozen.ts";
+import { applyRunOverrides, filesOf, freezeDefinition, storeFiles } from "./frozen.ts";
+import type { RunOverrides } from "./FactoryStepPort.ts";
 import { runOverlayOf } from "./runView.ts";
 
 const encoder = new TextEncoder();
@@ -162,7 +163,9 @@ const setup = Effect.fn("setup")(function* (files: Record<string, string>, scrip
       return FactoryStepPort.of({
         definition: (p) =>
           runs.definitionFiles(ProjectId.make(p.projectId), p.definitionHash).pipe(
-            Effect.map((stored) => freezeDefinition(filesOf(Option.getOrThrow(stored)))),
+            Effect.map((stored) =>
+              applyRunOverrides(freezeDefinition(filesOf(Option.getOrThrow(stored))), p.overrides),
+            ),
             Effect.orDie,
           ),
         setup: (p) =>
@@ -310,6 +313,8 @@ const setup = Effect.fn("setup")(function* (files: Record<string, string>, scrip
       );
     }).pipe(Effect.scoped);
 
+  /** The instance's overrides a start reads, as `FactoryRuns` takes them at that moment. */
+  const startOverrides: { value: RunOverrides | undefined } = { value: undefined };
   /** A Ready task on a project with a factory, started under the setup's version. */
   const startTask = Effect.gen(function* () {
     const sql = yield* SqlClient.SqlClient;
@@ -335,6 +340,7 @@ const setup = Effect.fn("setup")(function* (files: Record<string, string>, scrip
         projectId: "project-1",
         attempt: started.attempt,
         definitionHash: definition.hash,
+        ...(startOverrides.value === undefined ? {} : { overrides: startOverrides.value }),
       },
       { idempotencyKey: `factory-task:task-1:${started.attempt}` },
     );
@@ -411,6 +417,7 @@ const setup = Effect.fn("setup")(function* (files: Record<string, string>, scrip
     definition,
     approvedCommands,
     clock,
+    startOverrides,
   };
 });
 
@@ -722,6 +729,45 @@ it.effect("a cancel returns the task to Backlog once, whoever reports it", () =>
           assert.equal(kinds.filter((kind) => kind === "run.cancelled").length, 1);
         }),
       );
+    }),
+  ),
+);
+
+it.effect("a run uses the instance's overrides of its start, and keeps them when they change", () =>
+  run(
+    Effect.gen(function* () {
+      const harness = yield* setup(DEFAULT_SETUP, { agents: {}, checks: [] });
+      harness.approvedCommands.hash = harness.definition.commandsHash;
+      const override = (model: string): RunOverrides => ({
+        models: { builder: { instanceId: "claudeAgent", model } },
+        gates: [],
+        maxRuntimeMode: "auto",
+      });
+      harness.startOverrides.value = override("claude-opus-override");
+      harness.agents.hold.stage = "build";
+      const runId = yield* harness.boot(
+        Effect.gen(function* () {
+          const id = yield* harness.startTask;
+          const workflows = yield* Workflows.Workflows;
+          yield* workflows.waitFor(
+            id,
+            (r) => r.status === "waiting" && (r.detail ?? "").startsWith("agent stage:build"),
+          );
+          return id;
+        }),
+      );
+      // The owner saves another override while the task runs; the server restarts.
+      harness.startOverrides.value = override("claude-haiku-later");
+      harness.agents.hold.stage = null;
+      yield* harness.boot(harness.waiting(runId, "sleep pr:wait:1:1"));
+      const builds = harness.agents.started.filter((start) => start.key.includes("stage:build"));
+      assert.isAbove(builds.length, 0);
+      for (const build of builds) assert.equal(build.model?.model, "claude-opus-override");
+      // Agents the override does not name keep their own model.
+      const spec = harness.agents.started.find((start) =>
+        start.key.includes("stage:specification"),
+      );
+      assert.equal(spec?.model?.model, "claude-sonnet-4-6");
     }),
   ),
 );

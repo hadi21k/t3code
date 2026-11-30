@@ -1,4 +1,4 @@
-import type { AgentProfile, RuntimeMode, ThreadToolOverrides } from "@t3tools/contracts";
+import { type AgentProfile, RuntimeMode, type ThreadToolOverrides } from "@t3tools/contracts";
 import * as Context from "effect/Context";
 import type * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
@@ -14,11 +14,23 @@ export class FactoryStepError extends Schema.TaggedError<FactoryStepError>()("Fa
   }
 }
 
+/** The instance's personal overrides as they stood when the task started (D20). */
+export const RunOverrides = Schema.Struct({
+  /** Agent name to model, in an agent file's `model` form. */
+  models: Schema.Record(Schema.String, Schema.Json),
+  /** Gates the repository leaves off and this instance switches on. */
+  gates: Schema.Array(Schema.String),
+  maxRuntimeMode: RuntimeMode,
+});
+export type RunOverrides = typeof RunOverrides.Type;
+
 export const FactoryRunPayload = Schema.Struct({
   taskId: Schema.String,
   projectId: Schema.String,
   attempt: Schema.Number,
   definitionHash: Schema.String,
+  /** Part of the payload, so the run keeps them however the instance's overrides change. */
+  overrides: Schema.optional(RunOverrides),
 });
 export type FactoryRunPayload = typeof FactoryRunPayload.Type;
 

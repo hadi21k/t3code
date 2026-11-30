@@ -1,8 +1,9 @@
-import type { RuntimeMode } from "@t3tools/contracts";
+import type { FactoryEffectiveSetup, RuntimeMode } from "@t3tools/contracts";
 import * as Schema from "effect/Schema";
 import { parse as parseYaml } from "yaml";
 
 import { checkFactoryDefinition, type FactoryFile } from "../FactoryDefinition.ts";
+import type { RunOverrides } from "./FactoryStepPort.ts";
 
 /** A model as `.factory/` names it, with options in T3's `{ id, value }` form. */
 export interface FrozenModel {
@@ -249,6 +250,47 @@ export function freezeDefinition(files: ReadonlyArray<FactoryFile>): FrozenDefin
     stages,
     agents,
     checks,
+  };
+}
+
+/** What a run keeps of the effective setup (`layerFactoryOverrides`) at its start. */
+export function runOverridesOf(effective: FactoryEffectiveSetup): RunOverrides {
+  return {
+    models: Object.fromEntries(
+      effective.agents
+        .filter((agent) => agent.modelOverridden && agent.model !== null)
+        .map((agent) => [agent.name, agent.model as Schema.Json]),
+    ),
+    gates: effective.gates.filter((gate) => gate.by === "override").map((gate) => gate.stage),
+    maxRuntimeMode: effective.maxRuntimeMode,
+  };
+}
+
+/**
+ * The frozen definition with the instance's overrides of the run's start applied: models
+ * replaced, gates switched on, the permission cap lowered. Overrides only ever tighten (D20).
+ */
+export function applyRunOverrides(
+  definition: FrozenDefinition,
+  overrides: RunOverrides | undefined,
+): FrozenDefinition {
+  if (overrides === undefined) return definition;
+  const agents = Object.fromEntries(
+    Object.entries(definition.agents).map(([name, agent]) => {
+      const model = overrides.models[name];
+      const replaced = model === undefined ? null : modelOf(model);
+      return [name, replaced === null ? agent : { ...agent, model: replaced }];
+    }),
+  );
+  return {
+    ...definition,
+    agents,
+    maxRuntimeMode: overrides.maxRuntimeMode,
+    stages: definition.stages.map((stage) =>
+      stage.kind === "gate" && overrides.gates.includes(stage.name)
+        ? { ...stage, enabled: true }
+        : stage,
+    ),
   };
 }
 

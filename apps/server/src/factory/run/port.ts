@@ -17,7 +17,7 @@ import { FactoryStore } from "../FactoryStore.ts";
 import { pluginSkillsOf, stageLaunchOf } from "./agentProfile.ts";
 import { FactoryForge } from "./FactoryForge.ts";
 import { FactoryRunStore } from "./FactoryRunStore.ts";
-import { filesOf, freezeDefinition, stageOf } from "./frozen.ts";
+import { applyRunOverrides, filesOf, freezeDefinition, stageOf } from "./frozen.ts";
 import { type CheckCommandResult, FactoryStepError, FactoryStepPort } from "./FactoryStepPort.ts";
 import { factoryDeniedToolNames } from "./t3ToolPolicy.ts";
 
@@ -123,7 +123,10 @@ export const layer = Layer.effect(
 
     return FactoryStepPort.of({
       definition: Effect.fn("FactoryStepPort.definition")(function* (p) {
-        return (yield* frozenOf(p.projectId, p.definitionHash)).definition;
+        return applyRunOverrides(
+          (yield* frozenOf(p.projectId, p.definitionHash)).definition,
+          p.overrides,
+        );
       }),
       setup: Effect.fn("FactoryStepPort.setup")(function* (p) {
         const task = yield* store
