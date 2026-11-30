@@ -66,8 +66,18 @@ const presentation = (environmentId: EnvironmentId, label: string): EnvironmentP
   refusedRouteIds: [],
   serverConfig: configs.get(environmentId)!,
 });
-const environments = [presentation(laptopId, "Laptop"), presentation(serverId, "Server")];
+const environments: EnvironmentPresentation[] = [];
 const terminalDenied = new Set<EnvironmentId>();
+
+/** Resets the state the mocks read: both servers connected, terminal access everywhere. */
+function setup(options: { readonly serverPhase?: "connected" | "offline" } = {}) {
+  const server = presentation(serverId, "Server");
+  environments.splice(0, environments.length, presentation(laptopId, "Laptop"), {
+    ...server,
+    connection: { ...server.connection, phase: options.serverPhase ?? "connected" },
+  });
+  terminalDenied.clear();
+}
 
 vi.mock(import("../../state/environments"), async (original) => ({
   ...(await original()),
@@ -97,50 +107,53 @@ vi.mock(import("../../state/entities"), async (original) => ({
 import { FactorySettingsRows } from "./FactorySettingsRows";
 import { SettingsScopeProvider } from "./SettingsScopeContext";
 
-const inert = (element: Element) => element.closest("[inert]") !== null;
-
-it("sets the sealed flag and the run limit one server at a time", async () => {
-  {
-    await using screen = await render(
-      <SettingsScopeProvider search={{}} onChange={() => {}}>
-        <FactorySettingsRows />
-      </SettingsScopeProvider>,
-      { router: "/settings/labs" },
-    );
-    expect(inert(screen.getByRole("switch", { name: "Software Factory" }).element())).toBe(false);
-    expect(inert(screen.getByRole("switch", { name: "This instance is sealed" }).element())).toBe(
-      true,
-    );
-    expect(inert(screen.getByRole("textbox", { name: "Factory tasks at once" }).element())).toBe(
-      true,
-    );
-  }
-
-  await using screen = await render(
-    <SettingsScopeProvider search={{ machine: serverId }} onChange={() => {}}>
+const renderRows = (search: { readonly machine?: EnvironmentId }) =>
+  render(
+    <SettingsScopeProvider search={search} onChange={() => {}}>
       <FactorySettingsRows />
     </SettingsScopeProvider>,
     { router: "/settings/labs" },
   );
-  expect(inert(screen.getByRole("switch", { name: "This instance is sealed" }).element())).toBe(
-    false,
-  );
-  expect(inert(screen.getByRole("textbox", { name: "Factory tasks at once" }).element())).toBe(
-    false,
-  );
+
+/** Waits until each named control is, or is not, inside an inert wrapper. */
+async function expectInert(
+  screen: Awaited<ReturnType<typeof renderRows>>,
+  expected: Readonly<Record<string, boolean>>,
+) {
+  await vi.waitFor(() => {
+    for (const [name, isInert] of Object.entries(expected)) {
+      const control =
+        name === "Factory tasks at once"
+          ? screen.getByRole("textbox", { name })
+          : screen.getByRole("switch", { name });
+      expect(control.element().closest("[inert]") !== null, name).toBe(isInert);
+    }
+  });
+}
+
+it("sets the sealed flag and the run limit one server at a time", async () => {
+  setup();
+  {
+    await using screen = await renderRows({});
+    await expectInert(screen, {
+      "Software Factory": false,
+      "This instance is sealed": true,
+      "Factory tasks at once": true,
+    });
+  }
+  await using screen = await renderRows({ machine: serverId });
+  await expectInert(screen, { "This instance is sealed": false, "Factory tasks at once": false });
+});
+
+it("counts a disconnected server when all servers are selected", async () => {
+  setup({ serverPhase: "offline" });
+  await using screen = await renderRows({});
+  await expectInert(screen, { "This instance is sealed": true, "Factory tasks at once": true });
 });
 
 it("keeps the sealed flag read-only without terminal access on that server", async () => {
+  setup();
   terminalDenied.add(serverId);
-  await using screen = await render(
-    <SettingsScopeProvider search={{ machine: serverId }} onChange={() => {}}>
-      <FactorySettingsRows />
-    </SettingsScopeProvider>,
-    { router: "/settings/labs" },
-  );
-  expect(inert(screen.getByRole("switch", { name: "This instance is sealed" }).element())).toBe(
-    true,
-  );
-  expect(inert(screen.getByRole("switch", { name: "Software Factory" }).element())).toBe(false);
-  terminalDenied.clear();
+  await using screen = await renderRows({ machine: serverId });
+  await expectInert(screen, { "This instance is sealed": true, "Software Factory": false });
 });

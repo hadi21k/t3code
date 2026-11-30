@@ -105,4 +105,18 @@ docker run -d --name t3code --restart unless-stopped \
   ghcr.io/hadi21k/t3code-server:sha-<new-commit>
 ```
 
-The volume carries the database, settings, projects, worktrees and logs across. Runs interrupted by the restart resume as after any server restart. To go back, restore the copy into the volume and run the previous tag.
+The volume carries the database, settings, projects, worktrees and logs across. Runs interrupted by the restart resume as after any server restart.
+
+To go back, empty the volume before restoring the copy (files the newer build wrote, such as the database's write-ahead log, must not survive next to the older database), then run the previous tag:
+
+```sh
+docker stop t3code && docker rm t3code
+docker run --rm -v t3code-data:/data -v "$PWD":/backup busybox \
+  sh -c 'rm -rf /data/* /data/.[!.]* && tar xzf /backup/t3code-data.tgz -C /'
+docker run -d --name t3code --restart unless-stopped \
+  -p 127.0.0.1:3773:3773 \
+  -v t3code-data:/data \
+  ghcr.io/hadi21k/t3code-server:sha-<previous-commit>
+```
+
+Name each copy after the tag it came from when keeping more than one.

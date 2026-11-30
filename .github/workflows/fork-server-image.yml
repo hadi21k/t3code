@@ -42,11 +42,24 @@ jobs:
           context: .
           file: packaging/server/Dockerfile
           push: true
-          tags: |
-            ${{ env.IMAGE }}:sha-${{ github.sha }}
-            ${{ env.IMAGE }}:main
+          tags: ${{ env.IMAGE }}:sha-${{ github.sha }}
           labels: |
             org.opencontainers.image.source=${{ github.server_url }}/${{ github.repository }}
             org.opencontainers.image.revision=${{ github.sha }}
           cache-from: type=gha
           cache-to: type=gha,mode=max
+
+      # Builds of back-to-back pushes run side by side; only a build of main's current head may
+      # move :main, so a slower build of an older commit never moves it back.
+      - name: Point main at this build if it is still the newest commit
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPOSITORY: ${{ github.repository }}
+          SHA: ${{ github.sha }}
+        run: |
+          head="$(gh api "repos/$REPOSITORY/commits/main" --jq .sha)"
+          if [ "$head" = "$SHA" ]; then
+            docker buildx imagetools create -t "$IMAGE:main" "$IMAGE:sha-$SHA"
+          else
+            echo "main is now at $head; its own build moves :main."
+          fi

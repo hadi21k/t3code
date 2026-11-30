@@ -1,6 +1,6 @@
 # Upstream T3 Code files this fork changes. Every line here is a place a merge from upstream can
-# conflict. Files only the fork adds are not listed. scripts/fork-sync.sh fails when this list and
-# `git diff --name-only --diff-filter=MDR upstream/main...HEAD` disagree.
+# conflict. Files only the fork adds are not listed. `node scripts/fork-sync.ts --check` fails when
+# this list and `git diff --name-only --diff-filter=MDR upstream/main...HEAD` disagree.
 
 # Fork notice (D28)
 README.md
@@ -10,6 +10,7 @@ apps/server/src/telemetry/AnalyticsService.ts
 apps/server/src/telemetry/AnalyticsService.test.ts
 docs/internals/08_product-analytics.md
 docs/user/telemetry.md
+docs/user/faq.md
 packages/shared/src/cliRelease.ts
 apps/server/src/cli/update.ts
 apps/server/src/cli/update.test.ts

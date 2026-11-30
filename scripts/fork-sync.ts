@@ -14,12 +14,17 @@ import { Command, Flag } from "effect/cli";
 import { ChildProcess, ChildProcessSpawner } from "effect/process";
 
 export const UPSTREAM_URL = "https://github.com/pingdotgg/t3code.git";
-const UPSTREAM_URLS = new Set([
-  UPSTREAM_URL,
-  "https://github.com/pingdotgg/t3code",
-  "git@github.com:pingdotgg/t3code.git",
-  "ssh://git@github.com/pingdotgg/t3code.git",
-]);
+
+/** Whether a remote URL names upstream T3 Code on GitHub, in any of git's HTTPS or SSH spellings. */
+export function isUpstreamUrl(url: string): boolean {
+  const repository = url
+    .trim()
+    .replace(/\/+$/, "")
+    .replace(/\.git$/, "")
+    .replace(/^(?:https:\/\/|ssh:\/\/git@|git@)github\.com[:/]/, "");
+  return repository.toLowerCase() === "pingdotgg/t3code";
+}
+
 export const TOUCH_POINTS_FILE = "docs/operations/fork-touch-points.txt";
 
 export class ForkSyncError extends Schema.TaggedError<ForkSyncError>()("ForkSyncError", {
@@ -65,7 +70,10 @@ const capture = Effect.fn("forkSync.capture")(function* (
   args: ReadonlyArray<string>,
 ) {
   const spawner = yield* ChildProcessSpawner.ChildProcessSpawner;
-  const child = yield* spawner.spawn(ChildProcess.make(command, args, { cwd }));
+  // Attached, with the terminal's stdin, so git can still ask for a password or key passphrase.
+  const child = yield* spawner.spawn(
+    ChildProcess.make(command, args, { cwd, detached: false, stdin: "inherit" }),
+  );
   const [stdout, stderr, exitCode] = yield* Effect.all(
     [collect(child.stdout), collect(child.stderr), child.exitCode.pipe(Effect.map(Number))],
     { concurrency: "unbounded" },
@@ -91,7 +99,13 @@ const runVisible = Effect.fn("forkSync.runVisible")(function* (
   yield* Effect.log(`$ ${command} ${args.join(" ")}`);
   const spawner = yield* ChildProcessSpawner.ChildProcessSpawner;
   const child = yield* spawner.spawn(
-    ChildProcess.make(command, args, { cwd, stdout: "inherit", stderr: "inherit" }),
+    ChildProcess.make(command, args, {
+      cwd,
+      detached: false,
+      stdin: "inherit",
+      stdout: "inherit",
+      stderr: "inherit",
+    }),
   );
   return Number(yield* child.exitCode);
 }, Effect.scoped);
@@ -101,7 +115,7 @@ const ensureUpstream = Effect.fn("forkSync.ensureUpstream")(function* (root: str
   if (current.exitCode !== 0) {
     yield* git(root, ["remote", "add", "upstream", UPSTREAM_URL]);
     yield* Effect.log(`Added remote upstream -> ${UPSTREAM_URL}`);
-  } else if (!UPSTREAM_URLS.has(current.stdout)) {
+  } else if (!isUpstreamUrl(current.stdout)) {
     return yield* new ForkSyncError({
       reason: `Remote upstream points at ${current.stdout}, expected ${UPSTREAM_URL}.`,
     });
@@ -115,6 +129,8 @@ const checkTouchPoints = Effect.fn("forkSync.checkTouchPoints")(function* (root:
   const listText = yield* fs.readFileString(path.join(root, TOUCH_POINTS_FILE));
   // Modified, deleted or renamed upstream files; files only the fork adds are not touch points.
   const diff = yield* git(root, [
+    "-c",
+    "core.quotePath=false",
     "diff",
     "--name-only",
     "--diff-filter=MDR",
@@ -145,11 +161,29 @@ const catchUpWithOrigin = Effect.fn("forkSync.catchUpWithOrigin")(function* (
   root: string,
   branch: string,
 ) {
-  const fetched = yield* capture(root, "git", ["fetch", "--quiet", "origin", branch]);
-  if (fetched.exitCode !== 0) {
+  const listed = yield* capture(root, "git", [
+    "ls-remote",
+    "--exit-code",
+    "--heads",
+    "origin",
+    branch,
+  ]);
+  // Exit 2 is git's "no such ref"; any other failure (auth, network) must stop the sync.
+  if (listed.exitCode === 2) {
     yield* Effect.log(`origin has no ${branch}; merging into the local branch only.`);
     return;
   }
+  if (listed.exitCode !== 0) {
+    return yield* new ForkSyncError({
+      reason: `Cannot reach origin: ${listed.stderr || listed.stdout}`,
+    });
+  }
+  yield* git(root, [
+    "fetch",
+    "--quiet",
+    "origin",
+    `+refs/heads/${branch}:refs/remotes/origin/${branch}`,
+  ]);
   const behind = Number(yield* git(root, ["rev-list", "--count", `HEAD..origin/${branch}`]));
   const ahead = Number(yield* git(root, ["rev-list", "--count", `origin/${branch}..HEAD`]));
   if (behind > 0 && ahead > 0) {
@@ -192,8 +226,12 @@ export const forkSync = Effect.fn("forkSync")(function* (input: {
     lacking > 0 &&
     (yield* runVisible(root, "git", ["merge", "--no-edit", "upstream/main"])) !== 0
   ) {
+    const conflicted = yield* git(root, ["diff", "--name-only", "--diff-filter=U"]);
     return yield* new ForkSyncError({
-      reason: `Merge conflicts: resolve them (the fork's edits are listed in ${TOUCH_POINTS_FILE}), commit, then run node scripts/fork-sync.ts --check and vp run check:changed upstream/main.`,
+      reason:
+        conflicted !== ""
+          ? `Merge conflicts: resolve them (the fork's edits are listed in ${TOUCH_POINTS_FILE}), commit, then run node scripts/fork-sync.ts --check and vp run check:changed upstream/main.`
+          : "git merge upstream/main failed before merging anything; see git's message above.",
     });
   }
 
