@@ -350,7 +350,8 @@ const make = Effect.gen(function* () {
             WHERE task_id = ${taskId} AND state = 'started' AND run_id IS ${runId}
             RETURNING task_id
           `;
-          yield* insertEvent(projectId, taskId, runId, event, at);
+          // A cancel the owner already applied is not written again by the run's end.
+          if (moved.length > 0) yield* insertEvent(projectId, taskId, runId, event, at);
           return { projectId, moved: moved.length > 0 };
         }),
       );

@@ -698,3 +698,30 @@ it.effect("a server stopped mid-build resumes the task with no duplicate history
     }),
   ),
 );
+
+it.effect("a cancel returns the task to Backlog once, whoever reports it", () =>
+  run(
+    Effect.gen(function* () {
+      const harness = yield* setup(DEFAULT_SETUP, { agents: {}, checks: [] });
+      harness.agents.hold.stage = "specification";
+      yield* harness.boot(
+        Effect.gen(function* () {
+          const runId = yield* harness.startTask;
+          const runs = yield* FactoryRunStore.FactoryRunStore;
+          const cancel = (key: string) =>
+            runs.returnToBacklog(FactoryTaskId.make("task-1"), runId, {
+              kind: "run.cancelled",
+              actor: "owner",
+              data: { runId },
+              dedupeKey: key,
+            });
+          // The owner's cancel, then the run's own end reporting the same cancel.
+          assert.isTrue(yield* cancel("cmd:cancel-1"));
+          assert.isFalse(yield* cancel(`run:${runId}:cancelled`));
+          const kinds = yield* harness.eventKinds;
+          assert.equal(kinds.filter((kind) => kind === "run.cancelled").length, 1);
+        }),
+      );
+    }),
+  ),
+);
