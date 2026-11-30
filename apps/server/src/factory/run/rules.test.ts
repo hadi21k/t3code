@@ -281,6 +281,14 @@ describe("factory run rules", () => {
     if ("limitedUntil" in input) assert.equal(card.waitingUntil, input.limitedUntil);
   });
 
+  it("shows a lost run as failed with its reason, in Needs you and not Working", () => {
+    const card = overlay({ run: null, reconciled: true });
+    assert.isTrue(card.failed);
+    assert.equal(card.attention?.kind, "run-missing");
+    assert.equal(card.attention?.title, "The run is missing");
+    assert.equal(overlay({ run: null, reconciled: false }).column, "working");
+  });
+
   it("marks the pull request step done once it is merged, and nothing as current", () => {
     const steps = [
       { name: "build", title: "Build", kind: "agent" as const },

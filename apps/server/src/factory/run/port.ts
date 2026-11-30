@@ -314,6 +314,7 @@ export const layer = Layer.effect(
                 args: windows ? ["/c", command.run] : ["-c", command.run],
                 cwd: command.cwd === null ? worktree : path.join(worktree, command.cwd),
                 env: { ...environment, ...command.env },
+                extendEnv: false,
                 timeout: `${secondsOf(command.timeout, 600)} seconds`,
                 timeoutBehavior: "timedOutResult",
                 outputMode: "truncate",

@@ -80,6 +80,8 @@ apps/server/src/orchestration-v2/Adapters/AcpAdapterV2.test.ts
 # Factory run on the workflow engine (built-in workflow, engine on with the factory)
 apps/server/src/workflows/WorkflowRuntime.ts
 apps/server/src/orchestration-v2/runtimeLayer.ts
+# Check commands run with the filtered environment alone (an opt-out of extending the server's)
+apps/server/src/processRunner.ts
 
 # Software Factory setup screens: the agent-file reader and writer is a shared subpath export
 packages/shared/package.json
