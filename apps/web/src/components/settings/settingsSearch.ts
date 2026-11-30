@@ -597,6 +597,27 @@ export const SETTINGS_SEARCH_ITEMS = [
     searchTerms: [msg("workflow history retention delete old skipped runs webhook")],
   },
   {
+    id: "software-factory",
+    title: msg("Software Factory"),
+    to: "/settings/labs",
+    scope: "environment",
+    searchTerms: [msg("factory automation tasks board agents unattended pull requests")],
+  },
+  {
+    id: "factory-sealed-instance",
+    title: msg("This instance is sealed"),
+    to: "/settings/labs",
+    scope: "environment",
+    searchTerms: [msg("factory sealed server container full access permission host")],
+  },
+  {
+    id: "factory-max-concurrent-runs",
+    title: msg("Factory tasks at once"),
+    to: "/settings/labs",
+    scope: "environment",
+    searchTerms: [msg("factory run limit concurrent parallel tasks capacity")],
+  },
+  {
     id: "prompt-suggestions-beta",
     title: msg("Suggest next prompt"),
     to: "/settings/labs",

@@ -339,6 +339,17 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("AnalyticsService
     }),
   );
 
+  it.effect("sends nothing on any machine unless the environment opts in", () =>
+    Effect.gen(function* () {
+      const onDesktop = (telemetryEnv: Parameters<typeof analyticsLayerWith>[2]) =>
+        sendFor(1, respondWithStatus(204), recordTwentyEvents, undefined, telemetryEnv).pipe(
+          Effect.provideService(HostProcess.Environment, {}),
+        );
+      assert.deepEqual(yield* onDesktop({}), []);
+      assert.equal((yield* onDesktop({ T3CODE_TELEMETRY_ENABLED: true })).length, 1);
+    }),
+  );
+
   it.effect("drops a batch the endpoint rejects without sending it again", () =>
     Effect.gen(function* () {
       const batches = yield* sendFor(10, respondWithStatus(400));

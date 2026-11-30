@@ -4,6 +4,7 @@ import {
   AuthAccessWriteScope,
   AuthSettingsWriteScope,
   AuthProvidersManageScope,
+  AuthTerminalOperateScope,
   type AuthEnvironmentScope,
 } from "./auth.ts";
 import * as Effect from "effect/Effect";
@@ -1416,6 +1417,12 @@ const WorkflowSkippedRunsKept = Schema.Int.check(
   Schema.isBetween({ minimum: 0, maximum: MAX_WORKFLOW_SKIPPED_RUNS_KEPT }),
 );
 
+export const DEFAULT_FACTORY_MAX_CONCURRENT_RUNS = 1;
+export const MAX_FACTORY_MAX_CONCURRENT_RUNS = 16;
+const FactoryMaxConcurrentRuns = Schema.Int.check(
+  Schema.isBetween({ minimum: 1, maximum: MAX_FACTORY_MAX_CONCURRENT_RUNS }),
+);
+
 const UsageHistoryRetentionDays = Schema.Union([
   Schema.Int.check(Schema.isGreaterThan(0)),
   Schema.Literal("unlimited"),
@@ -1559,6 +1566,14 @@ export const ServerSettings = Schema.Struct({
   /** Skipped top-level runs kept per workflow; older ones are deleted. */
   workflowSkippedRunsKept: WorkflowSkippedRunsKept.pipe(
     Schema.withDecodingDefault(Effect.succeed(DEFAULT_WORKFLOW_SKIPPED_RUNS_KEPT)),
+  ),
+  /** Labs: the Software Factory. Off hides it and starts no factory run. */
+  factoryEnabled: Schema.Boolean.pipe(Schema.withDecodingDefault(Effect.succeed(false))),
+  /** This instance is sealed (a dedicated machine or container): factory stages may use full access. */
+  factorySealedInstance: Schema.Boolean.pipe(Schema.withDecodingDefault(Effect.succeed(false))),
+  /** How many factory tasks run at once on this instance, across all its projects. */
+  factoryMaxConcurrentRuns: FactoryMaxConcurrentRuns.pipe(
+    Schema.withDecodingDefault(Effect.succeed(DEFAULT_FACTORY_MAX_CONCURRENT_RUNS)),
   ),
   /** Beta: Claude and Codex predict the next prompt after completed turns. Codex follows a change at once; open Claude threads after they restart. */
   promptSuggestionsEnabled: Schema.Boolean.pipe(Schema.withDecodingDefault(Effect.succeed(false))),
@@ -2003,6 +2018,9 @@ export const ServerSettingsPatch = Schema.Struct({
   linkedEnvironmentsEnabled: Schema.optionalKey(Schema.Boolean),
   workflowsEnabled: Schema.optionalKey(Schema.Boolean),
   workflowSkippedRunsKept: Schema.optionalKey(WorkflowSkippedRunsKept),
+  factoryEnabled: Schema.optionalKey(Schema.Boolean),
+  factorySealedInstance: Schema.optionalKey(Schema.Boolean),
+  factoryMaxConcurrentRuns: Schema.optionalKey(FactoryMaxConcurrentRuns),
   promptSuggestionsEnabled: Schema.optionalKey(Schema.Boolean),
   backgroundActivity: Schema.optionalKey(
     Schema.Struct({
@@ -2145,6 +2163,8 @@ export function requiredScopesForServerSettingsPatch(
     ...(changesAccess ? [AuthAccessWriteScope] : []),
     // Saving a script is choosing a command for the host to run, wherever the patch carries it.
     ...(carriesProjectScripts(patch) ? [AuthOrchestrationOperateScope] : []),
+    // Sealing lets unattended factory agents run with full access, which is a shell on the host.
+    ...(patch.factorySealedInstance === undefined ? [] : [AuthTerminalOperateScope]),
   ];
 }
 

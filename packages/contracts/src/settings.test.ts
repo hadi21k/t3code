@@ -17,6 +17,7 @@ import {
   idleCompactionPatch,
   PROJECT_SCOPED_SERVER_SETTING_KEYS,
   requiredScopesForProjectMutation,
+  requiredScopesForServerSettingsPatch,
   resolveIdleCompaction,
   resolveProjectProviderInstanceEnabled,
   resolveProviderInstanceEnabled,
@@ -553,5 +554,52 @@ describe("server model preferences", () => {
     const input = { favorites: [], providerModelPreferences: {} };
     expect(encodeServerSettings(decodeServerSettings(input))).toMatchObject(input);
     expect(decodeServerSettingsPatch(input)).toEqual(input);
+  });
+});
+
+describe("ServerSettings factory settings", () => {
+  it("defaults the factory switch and the sealed flag to off and the run limit to 1 for older settings", () => {
+    const settings = decodeServerSettings({});
+    expect(settings.factoryEnabled).toBe(false);
+    expect(settings.factorySealedInstance).toBe(false);
+    expect(settings.factoryMaxConcurrentRuns).toBe(1);
+    expect(DEFAULT_SERVER_SETTINGS.factoryEnabled).toBe(false);
+    expect(DEFAULT_SERVER_SETTINGS.factorySealedInstance).toBe(false);
+  });
+
+  it("keeps stored values", () => {
+    const settings = decodeServerSettings({
+      factoryEnabled: true,
+      factorySealedInstance: true,
+      factoryMaxConcurrentRuns: 4,
+    });
+    expect([
+      settings.factoryEnabled,
+      settings.factorySealedInstance,
+      settings.factoryMaxConcurrentRuns,
+    ]).toEqual([true, true, 4]);
+  });
+
+  it("refuses a run limit below 1, above 16 or not a whole number", () => {
+    expect(decodeServerSettingsPatch({ factoryMaxConcurrentRuns: 16 })).toEqual({
+      factoryMaxConcurrentRuns: 16,
+    });
+    for (const factoryMaxConcurrentRuns of [0, 17, 1.5]) {
+      expect(() => decodeServerSettingsPatch({ factoryMaxConcurrentRuns })).toThrow();
+    }
+  });
+
+  it("keeps the run limit and the sealed flag instance-wide, never a project override", () => {
+    expect(PROJECT_SCOPED_SERVER_SETTING_KEYS).not.toContain("factoryMaxConcurrentRuns");
+    expect(PROJECT_SCOPED_SERVER_SETTING_KEYS).not.toContain("factorySealedInstance");
+  });
+
+  it("needs the terminal scope to change the sealed flag, and only the settings scope for the rest", () => {
+    expect(requiredScopesForServerSettingsPatch({ factorySealedInstance: false })).toContain(
+      "terminal:operate",
+    );
+    expect(
+      requiredScopesForServerSettingsPatch({ factoryEnabled: true, factoryMaxConcurrentRuns: 2 }),
+    ).toEqual(["settings:write"]);
   });
 });

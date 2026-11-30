@@ -13280,5 +13280,15 @@
   "38785e57e9d383b9": "Ajouter le projet et déplacer",
   "47d674b1232b75b5": "{count, plural, =1 {Pull requests recherchées} other {Recherche de pull requests effectuée {count} fois}}",
   "bd9130b2a7ca2500": "{count, plural, =1 {Tentative de recherche de pull requests} other {{count} tentatives de recherche de pull requests}}",
-  "f0dd2a6ab5be5bf0": "{status, select, inProgress {Recherche de pull requests} completed {Pull requests recherchées} failed {Échec de la recherche de pull requests} declined {Recherche de pull requests refusée} stopped {Recherche de pull requests arrêtée} other {Recherche de pull requests}}"
+  "f0dd2a6ab5be5bf0": "{status, select, inProgress {Recherche de pull requests} completed {Pull requests recherchées} failed {Échec de la recherche de pull requests} declined {Recherche de pull requests refusée} stopped {Recherche de pull requests arrêtée} other {Recherche de pull requests}}",
+  "d5abade67b9195f8": "Laisse les agents prendre des tâches pour les projets de ce serveur et les mener jusqu'à une pull request. Désactivée, la factory reste masquée et ne lance rien.",
+  "8419f67e9e20503f": "Software Factory",
+  "9c509379937bfe78": "N'active ceci que si ce serveur tourne sur une machine ou dans un conteneur qui ne contient rien d'autre que ses projets. Les agents de la factory pourront alors y utiliser l'accès complet.",
+  "05c42e5e140d8ef1": "Cette instance est isolée",
+  "04c629068a4968b7": "Nombre de tâches de la factory exécutées en même temps sur ce serveur, tous projets confondus. Augmente-le selon le processeur et la mémoire de la machine.",
+  "faab50bc6bdaef8b": "Rétablir la valeur par défaut des tâches de la factory simultanées",
+  "5ea8043da7f670b3": "Tâches de la factory simultanées",
+  "a47e275be2603d50": "factory automatisation tâches tableau agents sans surveillance pull requests",
+  "eea4b0dd77574c5f": "factory isolée sealed serveur conteneur accès complet permission hôte",
+  "0f603c448510a63b": "factory limite simultanées parallèles tâches capacité"
 }

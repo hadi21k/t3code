@@ -8,6 +8,8 @@
 
 <p align="center">The open-source control plane for coding agents.</p>
 
+<p align="center"><em>An unofficial fork based on the T3 Code source code. Not affiliated with, endorsed by or maintained by T3 Tools, Inc.</em></p>
+
 <p align="center">
   <a href="https://t3.codes/download"><strong>Download</strong></a> ·
   <a href="https://apps.apple.com/us/app/t3-code-remote-claude-more/id6787819824">iOS</a> ·

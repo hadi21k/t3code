@@ -13275,5 +13275,15 @@
   "38785e57e9d383b9": "Añadir proyecto y mover",
   "47d674b1232b75b5": "{count, plural, =1 {Se buscaron pull requests} other {Se buscaron pull requests {count} veces}}",
   "bd9130b2a7ca2500": "{count, plural, =1 {Se intentó buscar pull requests} other {Se intentó buscar pull requests {count} veces}}",
-  "f0dd2a6ab5be5bf0": "{status, select, inProgress {Buscando pull requests} completed {Se buscaron pull requests} failed {No se pudieron buscar pull requests} declined {Se rechazó la búsqueda de pull requests} stopped {Se detuvo la búsqueda de pull requests} other {Buscando pull requests}}"
+  "f0dd2a6ab5be5bf0": "{status, select, inProgress {Buscando pull requests} completed {Se buscaron pull requests} failed {No se pudieron buscar pull requests} declined {Se rechazó la búsqueda de pull requests} stopped {Se detuvo la búsqueda de pull requests} other {Buscando pull requests}}",
+  "d5abade67b9195f8": "Deja que los agentes tomen tareas de los proyectos de este servidor y las lleven hasta un pull request. Mientras está desactivado, la factoría queda oculta y no inicia nada.",
+  "8419f67e9e20503f": "Software Factory",
+  "9c509379937bfe78": "Actívalo solo cuando este servidor se ejecute en una máquina o en un contenedor que no contenga nada más que sus proyectos. Los agentes de la factoría podrán usar acceso total aquí.",
+  "05c42e5e140d8ef1": "Esta instancia está aislada",
+  "04c629068a4968b7": "Cuántas tareas de la factoría se ejecutan a la vez en este servidor, entre todos sus proyectos. Súbelo según la CPU y la memoria de la máquina.",
+  "faab50bc6bdaef8b": "Restablecer las tareas de la factoría a la vez al valor predeterminado",
+  "5ea8043da7f670b3": "Tareas de la factoría a la vez",
+  "a47e275be2603d50": "factoría factory automatización tareas tablero agentes desatendido pull requests",
+  "eea4b0dd77574c5f": "factoría aislada sealed servidor contenedor acceso total permiso host",
+  "0f603c448510a63b": "factoría límite simultáneas paralelas tareas capacidad"
 }
