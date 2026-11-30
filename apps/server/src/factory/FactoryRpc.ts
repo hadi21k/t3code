@@ -196,14 +196,16 @@ const make = Effect.gen(function* () {
                 Option.isSome(answer) ? Effect.succeed(answer.value) : Effect.die(error),
               ),
             ),
-          // A refusal caused by the winner's change (stale, or the task already archived) is
-          // not this request's answer when the winner was this same request.
+          // Only the refusals a winning duplicate causes (stale; not found once it archived the
+          // task) are answered from its receipt; any other refusal stands.
           FactoryRequestError: (error) =>
-            replay.pipe(
-              Effect.flatMap((answer) =>
-                Effect.fromOption(answer).pipe(Effect.mapError(() => error)),
-              ),
-            ),
+            error.reason !== "stale" && error.reason !== "not-found"
+              ? Effect.fail(error)
+              : replay.pipe(
+                  Effect.flatMap((answer) =>
+                    Effect.fromOption(answer).pipe(Effect.mapError(() => error)),
+                  ),
+                ),
         }),
       );
     });

@@ -149,9 +149,34 @@ function FactoryTask({
   if (page.data === null) {
     const notFound =
       number <= 0 || (failure?._tag === "FactoryRequestError" && failure.reason === "not-found");
+    const turnedOff =
+      failure?._tag === "FactoryRequestError" &&
+      (failure.reason === "project-off" || failure.reason === "project-not-enabled");
     return (
       <FactoryPage target={target} crumbs={crumbs}>
-        {notFound ? (
+        {turnedOff ? (
+          <Empty>
+            <EmptyHeader>
+              <EmptyTitle>
+                <T>The factory is off in this project</T>
+              </EmptyTitle>
+            </EmptyHeader>
+            <EmptyContent>
+              <Button
+                variant="outline"
+                render={
+                  <Link
+                    to="/projects/$projectKey/factory"
+                    params={{ projectKey }}
+                    search={{ env: environmentId }}
+                  />
+                }
+              >
+                <T>Back to the board</T>
+              </Button>
+            </EmptyContent>
+          </Empty>
+        ) : notFound ? (
           <Empty>
             <EmptyHeader>
               <EmptyTitle>
@@ -199,7 +224,6 @@ function FactoryTask({
   const column = FACTORY_COLUMNS.find((entry) => entry.id === card.column)!;
   const priority = FACTORY_PRIORITIES.find((entry) => entry.id === card.priority)!;
 
-  /** Start sends a Backlog task to Ready; Restore brings an archived task back to Backlog. */
   const moveTo = async (to: "ready" | "backlog") => {
     if (offline) {
       toastManager.add({

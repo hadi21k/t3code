@@ -183,6 +183,7 @@ const make = Effect.gen(function* () {
     }),
     update: Effect.fn("FactoryTasks.update")(function* (input, session) {
       const task = yield* taskOf(input.taskId);
+      yield* enabledProject(task.projectId);
       if (task.revision !== input.expectedRevision) return yield* stale();
       const patch = input.patch;
       const basisFields = ["description", "acceptanceCriteria", "baseBranch"] as const;
@@ -216,7 +217,7 @@ const make = Effect.gen(function* () {
         if (issued + added.length > 999)
           return yield* new FactoryRequestError({
             reason: "invalid-input",
-            message: "This task has used all 999 acceptance criterion ids. Create a new task.",
+            message: `A task has at most 999 acceptance criterion ids, and this one can take ${Math.max(0, 999 - issued)} more.`,
           });
         let next = issued + 1;
         criteria = patch.acceptanceCriteria.map((criterion) =>
@@ -267,6 +268,13 @@ const make = Effect.gen(function* () {
       if (Option.isSome(stored) && stored.value.state === "archived" && input.to === "backlog") {
         yield* enabledProject(stored.value.projectId);
         if (stored.value.revision !== input.expectedRevision) return yield* stale();
+        // Backlog means never started; a task that has run would carry a finished run there.
+        if (stored.value.runId !== null)
+          return yield* new FactoryRequestError({
+            reason: "move-refused",
+            taskId: stored.value.taskId,
+            message: "A task that has run cannot go back to Backlog. Create a new task instead.",
+          });
         const restored = yield* store.changeTask(
           stored.value.taskId,
           input.expectedRevision,

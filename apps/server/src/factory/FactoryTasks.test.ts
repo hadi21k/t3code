@@ -1,6 +1,6 @@
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { assert, it } from "@effect/vitest";
-import { FactoryRequestId, ProjectId } from "@t3tools/contracts";
+import { type FactoryRequestError, FactoryRequestId, ProjectId } from "@t3tools/contracts";
 import * as NodeSqliteClient from "@t3tools/shared/nodeSqliteClient";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
@@ -347,7 +347,6 @@ it.live("keeps criterion ids the task's own, never reused, and archives only a t
       const backlog = yield* create(tasks, project, "Not needed");
       yield* tasks.archive({ requestId: requestId(), taskId: backlog.taskId }, session);
       const board = (yield* store.listBoardTasks(project.projectId)).map((task) => task.title);
-      // Archive's way back: the archived task returns to Backlog.
       const archived = Option.getOrThrow(yield* store.getTask(backlog.taskId));
       yield* tasks.move(
         () => Effect.succeed(project),
@@ -368,4 +367,78 @@ it.live("keeps criterion ids the task's own, never reused, and archives only a t
       );
     }).pipe(Effect.provide(services));
   }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
+);
+
+it.live(
+  "turns a project's factory off and on at its revision, and refuses task changes while off",
+  () =>
+    Effect.gen(function* () {
+      const { services, checkout } = yield* setup();
+      yield* Effect.gen(function* () {
+        const tasks = yield* FactoryTasks.FactoryTasks;
+        const store = yield* FactoryStore.FactoryStore;
+        const project = yield* checkout("shop", VALID);
+        yield* enable(tasks, project);
+        const task = yield* create(tasks, project, "Kept while off");
+        const revision = () =>
+          store
+            .getProject(project.projectId)
+            .pipe(Effect.map((row) => Option.getOrThrow(row).revision));
+        const reasonOf = <A>(
+          effect: Effect.Effect<A, FactoryStore.FactoryStoreError | FactoryRequestError>,
+        ) =>
+          effect.pipe(
+            Effect.as("ok"),
+            Effect.catchTags({ FactoryRequestError: (error) => Effect.succeed(error.reason) }),
+          );
+        const turn = (enabled: boolean, expectedRevision: number) =>
+          reasonOf(
+            tasks.updateProject(
+              project,
+              {
+                requestId: requestId(),
+                projectId: project.projectId,
+                expectedRevision,
+                patch: { enabled },
+              },
+              session,
+            ),
+          );
+
+        const start = yield* revision();
+        const alreadyOn = yield* turn(true, start);
+        const unchanged = (yield* revision()) === start;
+        const staleOff = yield* turn(false, start - 1);
+        const off = yield* turn(false, start);
+        const whileOff = [
+          yield* reasonOf(create(tasks, project, "Not while off")),
+          yield* reasonOf(
+            tasks.update(
+              {
+                requestId: requestId(),
+                taskId: task.taskId,
+                expectedRevision: 0,
+                patch: { title: "x" },
+              },
+              session,
+            ),
+          ),
+          yield* reasonOf(tasks.archive({ requestId: requestId(), taskId: task.taskId }, session)),
+        ];
+        const backOn = yield* turn(true, yield* revision());
+        const titles = (yield* store.listBoardTasks(project.projectId)).map((row) => row.title);
+        assert.deepStrictEqual(
+          { alreadyOn, unchanged, staleOff, off, whileOff, backOn, titles },
+          {
+            alreadyOn: "ok",
+            unchanged: true,
+            staleOff: "stale",
+            off: "ok",
+            whileOff: ["project-off", "project-off", "project-off"],
+            backOn: "ok",
+            titles: ["Kept while off"],
+          },
+        );
+      }).pipe(Effect.provide(services));
+    }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
 );

@@ -168,7 +168,10 @@ export class FactoryStore extends Context.Service<
       readonly enabled: boolean;
       readonly expectedRevision: number;
       readonly receipt: FactoryReceipt;
-    }) => Effect.Effect<{ readonly applied: boolean }, FactoryStoreError>;
+    }) => Effect.Effect<
+      { readonly applied: boolean; readonly changed: boolean },
+      FactoryStoreError
+    >;
     /** The highest acceptance criterion number ever given to the task. */
     readonly criteriaIssued: (taskId: FactoryTaskId) => Effect.Effect<number, FactoryStoreError>;
     /**
@@ -451,18 +454,23 @@ const make = Effect.gen(function* () {
     setProjectEnabled: Effect.fn("FactoryStore.setProjectEnabled")(function* (input) {
       return yield* commit(
         "turn the factory on or off for a project",
-        ({ applied }) => (applied ? { projectId: input.projectId, taskId: null } : null),
+        ({ changed }) => (changed ? { projectId: input.projectId, taskId: null } : null),
         Effect.gen(function* () {
           const at = yield* nowIso;
-          const updated = yield* sql<{ readonly project_id: string }>`
+          const target = input.enabled ? 1 : 0;
+          // Asking for the state it already has is answered, and changes nothing.
+          const updated = yield* sql<{ readonly changed: number }>`
             UPDATE factory_projects
-            SET enabled = ${input.enabled ? 1 : 0}, revision = revision + 1, updated_at = ${at}
+            SET revision = revision + (enabled <> ${target}),
+                updated_at = CASE WHEN enabled <> ${target} THEN ${at} ELSE updated_at END,
+                enabled = ${target}
             WHERE project_id = ${input.projectId} AND revision = ${input.expectedRevision}
-            RETURNING project_id
+            RETURNING revision <> ${input.expectedRevision} AS changed
           `;
-          if (updated.length === 0) return { applied: false };
+          const [row] = updated;
+          if (row === undefined) return { applied: false, changed: false };
           yield* insertReceipt(input.receipt, input.projectId, null, { sequence: 0 }, at);
-          return { applied: true };
+          return { applied: true, changed: row.changed === 1 };
         }),
       );
     }),
@@ -606,7 +614,9 @@ const make = Effect.gen(function* () {
               change.state === undefined
                 ? null
                 : set("ready_at", change.state === "ready" ? at : null),
-              change.state === "archived" ? set("archived_at", at) : null,
+              change.state === undefined
+                ? null
+                : set("archived_at", change.state === "archived" ? at : null),
             ].filter((assignment) => assignment !== null);
             const updated = yield* sql<{ readonly project_id: string }>`
             UPDATE factory_tasks SET ${sql.csv([...assignments, sql`revision = revision + 1`, sql`updated_at = ${at}`])}

@@ -266,9 +266,31 @@ export function FactoryBoard({
       environmentId,
       input: { requestId: newRequestId(), taskId: card.taskId },
     });
-    if (result._tag === "Failure")
+    if (result._tag === "Failure") {
       toastManager.add({ type: "error", title: factoryFailureMessage(result) });
-    else say(gt("{key} archived.", { key: card.key }));
+      return;
+    }
+    // The board leaves archived tasks out, so the way back is offered here.
+    toastManager.add({
+      type: "info",
+      title: gt("{key} archived.", { key: card.key }),
+      actionProps: {
+        children: gt("Undo", { $context: "verb, brings an archived task back" }),
+        onClick: () =>
+          void moveTask({
+            environmentId,
+            input: {
+              requestId: newRequestId(),
+              taskId: card.taskId,
+              expectedRevision: card.revision + 1,
+              to: "backlog",
+            },
+          }).then((undone) => {
+            if (undone._tag === "Failure")
+              toastManager.add({ type: "error", title: factoryFailureMessage(undone) });
+          }),
+      },
+    });
   };
 
   const turnOff = async () => {
@@ -292,14 +314,12 @@ export function FactoryBoard({
   };
 
   const failure = board.failure as { readonly _tag?: string; readonly reason?: string } | null;
-  const state = board.data;
-  const turnedOff =
-    state === null && failure?._tag === "FactoryRequestError" && failure.reason === "project-off";
+  // A failed stream keeps its last board, so these are read from the failure alone.
+  const turnedOff = failure?._tag === "FactoryRequestError" && failure.reason === "project-off";
   const notEnabled =
     turnedOff ||
-    (state === null &&
-      failure?._tag === "FactoryRequestError" &&
-      failure.reason === "project-not-enabled");
+    (failure?._tag === "FactoryRequestError" && failure.reason === "project-not-enabled");
+  const state = notEnabled ? null : board.data;
 
   const header = (
     <div className="flex flex-wrap items-center gap-2">
