@@ -7,14 +7,14 @@ import { requestConfirmDialog } from "~/confirmDialog";
 export function useUnsavedChangesGuard(dirty: boolean) {
   const gt = useGT();
   useBlocker({
-    shouldBlockFn: async () =>
-      dirty &&
-      !(await (requestConfirmDialog(
-        gt("Leave without saving? Your changes to the setup are lost."),
-        {
-          variant: "destructive",
-        },
-      ) ?? Promise.resolve(false))),
+    shouldBlockFn: async () => {
+      if (!dirty) return false;
+      const message = gt("Leave without saving? Your changes to the setup are lost.");
+      const leave =
+        (await requestConfirmDialog(message, { variant: "destructive" })) ??
+        window.confirm(message);
+      return !leave;
+    },
     enableBeforeUnload: () => dirty,
   });
 }

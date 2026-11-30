@@ -450,8 +450,10 @@ function FactoryFilesPanel({
         : [],
     );
   };
-  useUnsavedChangesGuard(changed.length > 0);
-  const status = busy ? gt("Checking…") : changed.length > 0 ? gt("Unsaved changes") : null;
+  // A written save keeps its edits until the reloaded files replace them; they are not unsaved.
+  const dirty = changed.length > 0 && !refreshing;
+  useUnsavedChangesGuard(dirty);
+  const status = busy ? gt("Checking…") : dirty ? gt("Unsaved changes") : null;
   return (
     <div className="grid gap-4 md:grid-cols-[16rem_minmax(0,1fr)]">
       <ul aria-label={gt("Setup files")} className="divide-y self-start rounded-lg border">
@@ -498,9 +500,11 @@ function FactoryFilesPanel({
         >
           <FactoryFileEditor
             key={`${path}:${discards}`}
+            scope={data.folder}
             path={path}
             text={text}
             readOnly={readOnly || refreshing}
+            dirty={dirty}
             problems={[...problems, ...data.problems.filter((problem) => problem.file === path)]}
             onChange={(next) => setEdits(new Map(edits).set(path, next))}
             onSave={() => {

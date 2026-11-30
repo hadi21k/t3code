@@ -242,7 +242,6 @@ export function FactoryOverridesPanel({
                 key={gate.stage}
                 title={gate.title}
                 description={gt("On in the repository. It can't be switched off here.")}
-                managed={gt("On in the repository. It can't be switched off here.")}
                 control={<Switch checked disabled aria-label={gate.title} />}
               />
             ) : (

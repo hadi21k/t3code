@@ -363,16 +363,24 @@ function AgentEditor({
           />
         </Field>
         <Field id="agent-model" label={gt("Model")} problems={byField.get("model")}>
-          <FactoryModelPicker
-            environmentId={environmentId}
-            projectId={projectId}
-            value={draft.model}
-            emptyLabel={gt("The project's default")}
-            resetLabel={gt("Use the project default")}
-            ariaLabel={gt("Model")}
-            readOnly={readOnly}
-            onChange={(model) => edit({ model })}
-          />
+          {/* The picker's trigger takes no id, so the label and the problem attach to its group. */}
+          <div
+            id="agent-model"
+            role="group"
+            aria-labelledby="agent-model-label"
+            aria-describedby={byField.has("model") ? "agent-model-problem" : undefined}
+          >
+            <FactoryModelPicker
+              environmentId={environmentId}
+              projectId={projectId}
+              value={draft.model}
+              emptyLabel={gt("The project's default")}
+              resetLabel={gt("Use the project default")}
+              ariaLabel={gt("Model")}
+              readOnly={readOnly}
+              onChange={(model) => edit({ model })}
+            />
+          </div>
         </Field>
         <Field
           id="agent-runtime"
@@ -573,7 +581,7 @@ function Field({
 }) {
   return (
     <div className="flex min-w-0 flex-col gap-1.5">
-      <Label htmlFor={id}>
+      <Label htmlFor={id} id={`${id}-label`}>
         {label}
         {hint === undefined ? null : (
           <span className="font-normal text-muted-foreground"> · {hint}</span>

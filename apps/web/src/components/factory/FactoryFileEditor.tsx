@@ -10,6 +10,7 @@ import { PREFERRED_HIGHLIGHTER } from "~/lib/syntaxHighlighting";
 import { isMacPlatform } from "~/lib/utils";
 
 import { DiffWorkerPoolProvider } from "../DiffWorkerPoolProvider";
+import { projectFileCacheKey } from "../files/fileContentRevision";
 import { useEditableAfterHighlight } from "../files/useEditableAfterHighlight";
 
 type SetupFileEditor = Editor<"file", undefined, undefined>;
@@ -39,14 +40,20 @@ const markersOf = (
  * One setup file in the editor the workflow definitions use. It starts from `text` when mounted
  * and reports each edit; the parent keys it by file so another file starts fresh.
  */
-export default function FactoryFileEditor(props: {
+type FactoryFileEditorProps = {
+  /** Keeps the shared highlight cache apart from other projects' files of the same path. */
+  readonly scope: string;
   readonly path: string;
   readonly text: string;
   readonly readOnly: boolean;
+  /** Unsaved edits stay editable while the page is briefly read-only, so they are never lost. */
+  readonly dirty: boolean;
   readonly problems: ReadonlyArray<FactoryDefinitionProblem>;
   readonly onChange: (text: string) => void;
   readonly onSave: () => void;
-}) {
+};
+
+export default function FactoryFileEditor(props: FactoryFileEditorProps) {
   return (
     <DiffWorkerPoolProvider>
       <Surface {...props} />
@@ -55,38 +62,35 @@ export default function FactoryFileEditor(props: {
 }
 
 function Surface({
+  scope,
   path,
   text,
   readOnly,
+  dirty,
   problems,
   onChange,
   onSave,
-}: {
-  readonly path: string;
-  readonly text: string;
-  readonly readOnly: boolean;
-  readonly problems: ReadonlyArray<FactoryDefinitionProblem>;
-  readonly onChange: (text: string) => void;
-  readonly onSave: () => void;
-}) {
+}: FactoryFileEditorProps) {
   const { resolvedTheme } = useTheme();
   const [shown] = useState<FileContents>(() => ({
     name: path,
     contents: text,
-    cacheKey: `factory-setup:${path}:${text.length}`,
+    cacheKey: `factory-setup:${projectFileCacheKey(scope, path, text)}`,
   }));
   const { ready: editable, onPostRender } = useEditableAfterHighlight(shown);
   const editorRef = useRef<SetupFileEditor | null>(null);
+  const markers = markersOf(path, problems);
+  const markersKey = JSON.stringify(markers);
 
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- the editor draws markers itself and takes them only through its own method
   useEffect(() => {
-    editorRef.current?.setMarkers(markersOf(path, problems));
-  }, [path, problems]);
+    editorRef.current?.setMarkers(JSON.parse(markersKey) as Array<Marker>);
+  }, [markersKey]);
 
   const editorOptions: EditorOptions<"file", undefined, undefined> = {
     onAttach: (editor) => {
       editorRef.current = editor;
-      editor.setMarkers(markersOf(path, problems));
+      editor.setMarkers(markers);
     },
     onComplete: () => {
       editorRef.current = null;
@@ -111,7 +115,7 @@ function Surface({
         >
           <File
             file={shown}
-            edit={editable && !readOnly}
+            edit={editable && (!readOnly || dirty)}
             editorOptions={editorOptions}
             onEditChange={({ file }) => onChange(file.contents)}
             options={{
