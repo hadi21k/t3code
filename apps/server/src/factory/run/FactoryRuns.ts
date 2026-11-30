@@ -377,14 +377,16 @@ const make = Effect.gen(function* () {
     yield* workflows.resume(runId).pipe(Effect.orDie);
   });
 
-  /** Refuses a write attempt in a read-only factory stage (D24); anything else is left alone. */
+  /**
+   * Refuses a write attempt in a read-only factory stage (D24). A request from a stage that may
+   * write is the owner's to answer in the stage's thread; the task shows it in Needs you.
+   */
   const guard = Effect.fn("FactoryRuns.guard")(function* (threadId: ThreadId, requestId: string) {
     const shell = yield* projections
       .getThreadShell(threadId)
       .pipe(Effect.orElseSucceed(() => null));
     const origin = shell?.workflowRun;
     if (shell === null || origin === undefined || origin.workflow !== FACTORY_WORKFLOW) return;
-    if (shell.interactionMode !== "plan") return;
     const task = yield* runs
       .taskOfRun(origin.runId)
       .pipe(Effect.orElseSucceed(() => Option.none()));
@@ -392,7 +394,23 @@ const make = Effect.gen(function* () {
     const request = yield* projections
       .getRuntimeRequest(threadId, RuntimeRequestId.make(requestId))
       .pipe(Effect.orElseSucceed(() => null));
-    if (request === null || request === undefined || request.status !== "pending") return;
+    if (request === null || request === undefined) return;
+    if (shell.interactionMode !== "plan") {
+      const pending = request.status === "pending";
+      yield* runs.appendEvent(task.value.taskId, origin.runId, {
+        kind: pending ? "permission.asked" : "permission.answered",
+        actor: pending ? "agent" : "owner",
+        data: {
+          stage: origin.step.split(":")[1] ?? origin.step,
+          threadId,
+          requestId,
+          tool: request.kind,
+        },
+        dedupeKey: `${pending ? "perm-ask" : "perm-done"}:${threadId}:${requestId}`,
+      });
+      return;
+    }
+    if (request.status !== "pending") return;
     const fresh = yield* runs.appendEvent(task.value.taskId, origin.runId, {
       kind: "permission.refused",
       actor: "factory",
@@ -425,7 +443,7 @@ const make = Effect.gen(function* () {
   });
 
   const onDomainEvent = (event: OrchestrationV2DomainEvent) =>
-    event.type === "runtime-request.updated" && event.payload.status === "pending"
+    event.type === "runtime-request.updated"
       ? guard(event.threadId, event.payload.id)
       : Effect.void;
 

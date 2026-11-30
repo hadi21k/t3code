@@ -183,6 +183,29 @@ describe("factory run rules", () => {
       "Build",
     ],
     [
+      "a write stage's open request is Needs you",
+      {
+        events: [
+          build,
+          { kind: "permission.asked", data: { requestId: "r1", tool: "file-change" } },
+        ],
+      },
+      "needs-you",
+      "Waiting for your answer",
+    ],
+    [
+      "an answered request is not",
+      {
+        events: [
+          build,
+          { kind: "permission.asked", data: { requestId: "r1" } },
+          { kind: "permission.answered", data: { requestId: "r1" } },
+        ],
+      },
+      "working",
+      "Build",
+    ],
+    [
       "a paused run is Needs you",
       { events: [build], run: { status: "paused", detail: "agent gave up" } },
       "needs-you",

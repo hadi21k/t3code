@@ -101,6 +101,18 @@ const pendingAsk = (events: ReadonlyArray<TaskEvent>) => {
   return [...open.values()].at(-1) ?? null;
 };
 
+/** A request of a stage that may write, which only the owner answers (events.md 7, rule 10). */
+const pendingPermission = (events: ReadonlyArray<TaskEvent>) => {
+  const open = new Map<string, TaskEvent>();
+  for (const event of events) {
+    const requestId = record(event.data).requestId;
+    if (typeof requestId !== "string") continue;
+    if (event.kind === "permission.asked") open.set(requestId, event);
+    if (event.kind === "permission.answered") open.delete(requestId);
+  }
+  return [...open.values()].at(-1) ?? null;
+};
+
 const kindOfAsk = (eventKind: string): FactoryAttention["kind"] =>
   eventKind === "gate.asked"
     ? "gate"
@@ -216,6 +228,19 @@ export function runOverlayOf(input: RunOverlayInput): CardOverlay {
         question: input.question?.name ?? String(record(asked?.data).question ?? ""),
         canResume: kind === "budget",
       }),
+    };
+  }
+  const waitingPermission = pendingPermission(events);
+  if (waitingPermission !== null) {
+    return {
+      ...base,
+      column: "needs-you",
+      stageLabel: "Waiting for your answer",
+      attention: attention(
+        "permission",
+        "Waiting for your answer",
+        `${stageTitle ?? "A stage"} asks to ${String(record(waitingPermission.data).tool ?? "act")}; answer it in the stage's thread.`,
+      ),
     };
   }
   if (pullRequest !== null && pullRequest.state === "open") {

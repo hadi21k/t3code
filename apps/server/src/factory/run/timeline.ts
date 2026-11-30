@@ -64,6 +64,20 @@ export function factoryRunEntryOf(
         text: `${str(data.stage, "A read-only stage")} tried to change files and was refused: it is read-only`,
         link: linkThread,
       };
+    case "permission.asked":
+      return {
+        ...base,
+        tone: "warn",
+        text: `${str(data.stage, "A stage")} asks for your answer in its thread (${str(data.tool, "an action")})`,
+        link: linkThread,
+      };
+    case "permission.answered":
+      return {
+        ...base,
+        tone: "muted",
+        text: `${str(data.stage, "A stage")}'s request was answered`,
+        link: linkThread,
+      };
     case "gate.asked":
       return { ...base, tone: "warn", text: str(data.text, "Waiting for your approval") };
     case "budget.spent":
