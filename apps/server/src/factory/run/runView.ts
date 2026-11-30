@@ -301,6 +301,7 @@ export function pipelineOf(
   results: ReadonlyArray<Pick<FactoryStageResult, "stage" | "outcome">>,
   current: string | null,
   gateOpen: boolean,
+  merged = false,
 ): ReadonlyArray<FactoryPipelineStep> {
   return stages.map((stage) => {
     const ran = results.filter((result) => result.stage === stage.name);
@@ -310,11 +311,13 @@ export function pipelineOf(
         ? stage.kind === "gate" && gateOpen
           ? "gate"
           : "now"
-        : last === undefined
-          ? "todo"
-          : last.outcome === "pass"
-            ? "done"
-            : "failed";
+        : stage.kind === "pr" && merged
+          ? "done"
+          : last === undefined
+            ? "todo"
+            : last.outcome === "pass"
+              ? "done"
+              : "failed";
     return {
       stage: stage.name,
       title: stage.title,

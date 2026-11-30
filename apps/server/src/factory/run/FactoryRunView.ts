@@ -105,8 +105,9 @@ export const layer = Layer.effect(
             ? ((state.question.request as { readonly data?: { readonly stage?: string } }).data
                 ?.stage ?? null)
             : null;
+        const merged = state.events.some((event) => event.kind === "pr.merged");
         const currentStage =
-          task.state !== "started"
+          task.state !== "started" || merged
             ? null
             : asking !== null
               ? asking
@@ -141,6 +142,7 @@ export const layer = Layer.effect(
             stages,
             currentStage,
             state.question?.kind === "gate",
+            merged,
           ),
           branch: taskBranch(`${prefix}-${task.number}`, task.attempt),
           stages,

@@ -7,7 +7,7 @@ import { lowerMode, resolveStage } from "./factoryTask.ts";
 import { checkFactoryDefinition } from "../FactoryDefinition.ts";
 import { layerFactoryOverrides } from "../FactoryOverrides.ts";
 import { applyRunOverrides, freezeDefinition, runOverridesOf } from "./frozen.ts";
-import { runOverlayOf, type RunOverlayInput } from "./runView.ts";
+import { pipelineOf, runOverlayOf, type RunOverlayInput } from "./runView.ts";
 
 const encoder = new TextEncoder();
 const definitionOf = (files: Record<string, string>) =>
@@ -278,6 +278,22 @@ describe("factory run rules", () => {
     assert.equal(card.column, column);
     assert.equal(card.stageLabel, label);
     if ("limitedUntil" in input) assert.equal(card.waitingUntil, input.limitedUntil);
+  });
+
+  it("marks the pull request step done once it is merged, and nothing as current", () => {
+    const steps = [
+      { name: "build", title: "Build", kind: "agent" as const },
+      { name: "pr", title: "Pull request", kind: "pr" as const },
+    ];
+    const results = [{ stage: "build", outcome: "pass" as const }];
+    assert.deepEqual(
+      pipelineOf(steps, results, "pr", false).map((step) => step.state),
+      ["done", "now"],
+    );
+    assert.deepEqual(
+      pipelineOf(steps, results, null, false, true).map((step) => step.state),
+      ["done", "done"],
+    );
   });
 
   it("puts no log text on a card, whatever the run's events hold", () => {
