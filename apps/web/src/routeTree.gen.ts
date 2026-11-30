@@ -55,6 +55,7 @@ import { Route as ChatSettingsAboutRouteImport } from './routes/_chat.settings.a
 import { Route as ChatDraftDraftIdRouteImport } from './routes/_chat.draft.$draftId'
 import { Route as ChatEnvironmentIdThreadIdRouteImport } from './routes/_chat.$environmentId.$threadId'
 import { Route as ChatProjectsProjectKeyFactoryIndexRouteImport } from './routes/_chat.projects.$projectKey.factory.index'
+import { Route as ChatProjectsProjectKeyFactorySetupRouteImport } from './routes/_chat.projects.$projectKey.factory.setup'
 import { Route as ChatProjectsProjectKeyFactoryNumberRouteImport } from './routes/_chat.projects.$projectKey.factory.$number'
 import { Route as ChatLinkedViaEnvironmentIdLinkedEnvironmentIdLinkedThreadIdRouteImport } from './routes/_chat.linked.$viaEnvironmentId.$linkedEnvironmentId.$linkedThreadId'
 
@@ -294,6 +295,12 @@ const ChatProjectsProjectKeyFactoryIndexRoute =
     path: '/projects/$projectKey/factory/',
     getParentRoute: () => ChatRoute,
   } as any)
+const ChatProjectsProjectKeyFactorySetupRoute =
+  ChatProjectsProjectKeyFactorySetupRouteImport.update({
+    id: '/projects/$projectKey/factory/setup',
+    path: '/projects/$projectKey/factory/setup',
+    getParentRoute: () => ChatRoute,
+  } as any)
 const ChatProjectsProjectKeyFactoryNumberRoute =
   ChatProjectsProjectKeyFactoryNumberRouteImport.update({
     id: '/projects/$projectKey/factory/$number',
@@ -356,6 +363,7 @@ export interface FileRoutesByFullPath {
   '/threads/$environmentId/$threadId': typeof ThreadsEnvironmentIdThreadIdRoute
   '/linked/$viaEnvironmentId/$linkedEnvironmentId/$linkedThreadId': typeof ChatLinkedViaEnvironmentIdLinkedEnvironmentIdLinkedThreadIdRoute
   '/projects/$projectKey/factory/$number': typeof ChatProjectsProjectKeyFactoryNumberRoute
+  '/projects/$projectKey/factory/setup': typeof ChatProjectsProjectKeyFactorySetupRoute
   '/projects/$projectKey/factory/': typeof ChatProjectsProjectKeyFactoryIndexRoute
 }
 export interface FileRoutesByTo {
@@ -405,6 +413,7 @@ export interface FileRoutesByTo {
   '/threads/$environmentId/$threadId': typeof ThreadsEnvironmentIdThreadIdRoute
   '/linked/$viaEnvironmentId/$linkedEnvironmentId/$linkedThreadId': typeof ChatLinkedViaEnvironmentIdLinkedEnvironmentIdLinkedThreadIdRoute
   '/projects/$projectKey/factory/$number': typeof ChatProjectsProjectKeyFactoryNumberRoute
+  '/projects/$projectKey/factory/setup': typeof ChatProjectsProjectKeyFactorySetupRoute
   '/projects/$projectKey/factory': typeof ChatProjectsProjectKeyFactoryIndexRoute
 }
 export interface FileRoutesById {
@@ -456,6 +465,7 @@ export interface FileRoutesById {
   '/threads/$environmentId/$threadId': typeof ThreadsEnvironmentIdThreadIdRoute
   '/_chat/linked/$viaEnvironmentId/$linkedEnvironmentId/$linkedThreadId': typeof ChatLinkedViaEnvironmentIdLinkedEnvironmentIdLinkedThreadIdRoute
   '/_chat/projects/$projectKey/factory/$number': typeof ChatProjectsProjectKeyFactoryNumberRoute
+  '/_chat/projects/$projectKey/factory/setup': typeof ChatProjectsProjectKeyFactorySetupRoute
   '/_chat/projects/$projectKey/factory/': typeof ChatProjectsProjectKeyFactoryIndexRoute
 }
 export interface FileRouteTypes {
@@ -507,6 +517,7 @@ export interface FileRouteTypes {
     | '/threads/$environmentId/$threadId'
     | '/linked/$viaEnvironmentId/$linkedEnvironmentId/$linkedThreadId'
     | '/projects/$projectKey/factory/$number'
+    | '/projects/$projectKey/factory/setup'
     | '/projects/$projectKey/factory/'
   fileRoutesByTo: FileRoutesByTo
   to:
@@ -556,6 +567,7 @@ export interface FileRouteTypes {
     | '/threads/$environmentId/$threadId'
     | '/linked/$viaEnvironmentId/$linkedEnvironmentId/$linkedThreadId'
     | '/projects/$projectKey/factory/$number'
+    | '/projects/$projectKey/factory/setup'
     | '/projects/$projectKey/factory'
   id:
     | '__root__'
@@ -606,6 +618,7 @@ export interface FileRouteTypes {
     | '/threads/$environmentId/$threadId'
     | '/_chat/linked/$viaEnvironmentId/$linkedEnvironmentId/$linkedThreadId'
     | '/_chat/projects/$projectKey/factory/$number'
+    | '/_chat/projects/$projectKey/factory/setup'
     | '/_chat/projects/$projectKey/factory/'
   fileRoutesById: FileRoutesById
 }
@@ -945,6 +958,13 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof ChatProjectsProjectKeyFactoryIndexRouteImport
       parentRoute: typeof ChatRoute
     }
+    '/_chat/projects/$projectKey/factory/setup': {
+      id: '/_chat/projects/$projectKey/factory/setup'
+      path: '/projects/$projectKey/factory/setup'
+      fullPath: '/projects/$projectKey/factory/setup'
+      preLoaderRoute: typeof ChatProjectsProjectKeyFactorySetupRouteImport
+      parentRoute: typeof ChatRoute
+    }
     '/_chat/projects/$projectKey/factory/$number': {
       id: '/_chat/projects/$projectKey/factory/$number'
       path: '/projects/$projectKey/factory/$number'
@@ -1038,6 +1058,7 @@ interface ChatRouteChildren {
   ChatDraftDraftIdRoute: typeof ChatDraftDraftIdRoute
   ChatLinkedViaEnvironmentIdLinkedEnvironmentIdLinkedThreadIdRoute: typeof ChatLinkedViaEnvironmentIdLinkedEnvironmentIdLinkedThreadIdRoute
   ChatProjectsProjectKeyFactoryNumberRoute: typeof ChatProjectsProjectKeyFactoryNumberRoute
+  ChatProjectsProjectKeyFactorySetupRoute: typeof ChatProjectsProjectKeyFactorySetupRoute
   ChatProjectsProjectKeyFactoryIndexRoute: typeof ChatProjectsProjectKeyFactoryIndexRoute
 }
 
@@ -1055,6 +1076,8 @@ const ChatRouteChildren: ChatRouteChildren = {
     ChatLinkedViaEnvironmentIdLinkedEnvironmentIdLinkedThreadIdRoute,
   ChatProjectsProjectKeyFactoryNumberRoute:
     ChatProjectsProjectKeyFactoryNumberRoute,
+  ChatProjectsProjectKeyFactorySetupRoute:
+    ChatProjectsProjectKeyFactorySetupRoute,
   ChatProjectsProjectKeyFactoryIndexRoute:
     ChatProjectsProjectKeyFactoryIndexRoute,
 }

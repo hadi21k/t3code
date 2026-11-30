@@ -477,6 +477,7 @@ export const FactoryDefinitionFile = Schema.Struct({
   path: Schema.String,
   content: Schema.String,
 });
+export type FactoryDefinitionFile = typeof FactoryDefinitionFile.Type;
 
 /** What the next task on this instance starts with: the current version under the overrides. */
 export const FactoryEffectiveSetup = Schema.Struct({
