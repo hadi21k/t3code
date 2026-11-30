@@ -12,7 +12,6 @@ import { useState } from "react";
 
 import { Alert, AlertDescription } from "~/components/ui/alert";
 import { Button } from "~/components/ui/button";
-import { Input } from "~/components/ui/input";
 import { Label } from "~/components/ui/label";
 import {
   Select,
@@ -27,6 +26,7 @@ import { factory } from "~/state/factory";
 import { useAtomCommand } from "~/state/use-atom-command";
 
 import { factoryFailureMessage, newFactoryRequestId } from "./factoryBoard.logic";
+import { FactoryModelPicker } from "./FactoryModelPicker";
 import { FACTORY_RUNTIME_MODES, factoryAgentsOf, modeLabel } from "./factorySetup.logic";
 
 /** The two fields the form edits, over whatever else a stored override holds (its options). */
@@ -216,27 +216,15 @@ export function FactoryOverridesPanel({
                     ? gt("Repository: {model}", { model: repository.model })
                     : gt("Repository: project default")}
                 </span>
-                <Input
-                  size="sm"
-                  aria-label={gt("Provider instance for {agent} on this instance", {
-                    agent: agent.name,
-                  })}
-                  font="mono"
-                  className="w-32"
-                  placeholder="claudeAgent"
-                  value={override.instanceId}
+                <FactoryModelPicker
+                  environmentId={environmentId}
+                  projectId={projectId}
+                  value={override}
+                  emptyLabel={gt("Same as the repository")}
+                  resetLabel={gt("Use the repository's model for {agent}", { agent: agent.name })}
+                  ariaLabel={gt("Model for {agent} on this instance", { agent: agent.name })}
                   readOnly={readOnly}
-                  onChange={(event) => set({ instanceId: event.target.value })}
-                />
-                <Input
-                  size="sm"
-                  aria-label={gt("Model for {agent} on this instance", { agent: agent.name })}
-                  font="mono"
-                  className="w-48 flex-1"
-                  placeholder={gt("Same as the repository")}
-                  value={override.model}
-                  readOnly={readOnly}
-                  onChange={(event) => set({ model: event.target.value })}
+                  onChange={(model) => set(model ?? { instanceId: "", model: "" })}
                 />
               </div>
             );

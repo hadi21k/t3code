@@ -288,6 +288,7 @@ function FactorySetup({
             // A save or a reload brings new files; the open editor starts over from them.
             key={data.diskHash}
             environmentId={environmentId}
+            projectId={projectId}
             folder={data.folder}
             files={data.files}
             readOnly={readOnly}

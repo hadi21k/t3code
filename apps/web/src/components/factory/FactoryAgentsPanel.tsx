@@ -2,6 +2,7 @@ import type {
   EnvironmentId,
   FactoryDefinitionFile,
   FactoryDefinitionProblem,
+  ProjectId,
 } from "@t3tools/contracts";
 import {
   EMPTY_FACTORY_AGENT,
@@ -44,12 +45,14 @@ import {
   modeLabel,
   splitFactoryAgentProblems,
 } from "./factorySetup.logic";
+import { FactoryModelPicker } from "./FactoryModelPicker";
 import { type FactorySave, FactoryProblemList } from "./FactoryProblemList";
 
 const NEW_AGENT = "\0new";
 
 export function FactoryAgentsPanel({
   environmentId,
+  projectId,
   folder,
   files,
   readOnly,
@@ -59,6 +62,7 @@ export function FactoryAgentsPanel({
   refreshing,
 }: {
   readonly environmentId: EnvironmentId;
+  readonly projectId: ProjectId;
   readonly folder: string;
   readonly files: ReadonlyArray<FactoryDefinitionFile>;
   readonly readOnly: boolean;
@@ -138,6 +142,8 @@ export function FactoryAgentsPanel({
           uses={selected === NEW_AGENT ? [] : (uses.get(selected) ?? [])}
           skills={factorySkillNames(files)}
           instanceServers={instanceServers}
+          environmentId={environmentId}
+          projectId={projectId}
           folder={folder}
           readOnly={readOnly}
           save={save}
@@ -177,6 +183,8 @@ function AgentEditor({
   uses,
   skills,
   instanceServers,
+  environmentId,
+  projectId,
   folder,
   readOnly,
   save,
@@ -187,6 +195,8 @@ function AgentEditor({
   readonly uses: ReadonlyArray<FactoryAgentUse>;
   readonly skills: ReadonlyArray<string>;
   readonly instanceServers: ReadonlyArray<string>;
+  readonly environmentId: EnvironmentId;
+  readonly projectId: ProjectId;
   readonly folder: string;
   readonly readOnly: boolean;
   readonly save: FactorySave;
@@ -339,39 +349,17 @@ function AgentEditor({
             onChange={(event) => edit({ description: event.target.value })}
           />
         </Field>
-        <Field
-          id="agent-model"
-          label={gt("Model")}
-          hint={gt("Empty uses the project default")}
-          problems={byField.get("model")}
-        >
-          <div className="flex gap-2">
-            <Input
-              aria-label={gt("Provider instance")}
-              font="mono"
-              className="w-40 shrink-0"
-              value={draft.model?.instanceId ?? ""}
-              readOnly={readOnly}
-              placeholder="claudeAgent"
-              aria-invalid={byField.has("model") || undefined}
-              onChange={(event) =>
-                edit({ model: { instanceId: event.target.value, model: draft.model?.model ?? "" } })
-              }
-            />
-            <Input
-              id="agent-model"
-              font="mono"
-              value={draft.model?.model ?? ""}
-              readOnly={readOnly}
-              placeholder="claude-sonnet-5-5"
-              aria-invalid={byField.has("model") || undefined}
-              onChange={(event) =>
-                edit({
-                  model: { instanceId: draft.model?.instanceId ?? "", model: event.target.value },
-                })
-              }
-            />
-          </div>
+        <Field id="agent-model" label={gt("Model")} problems={byField.get("model")}>
+          <FactoryModelPicker
+            environmentId={environmentId}
+            projectId={projectId}
+            value={draft.model}
+            emptyLabel={gt("The project's default")}
+            resetLabel={gt("Use the project default")}
+            ariaLabel={gt("Model")}
+            readOnly={readOnly}
+            onChange={(model) => edit({ model })}
+          />
         </Field>
         <Field
           id="agent-runtime"
