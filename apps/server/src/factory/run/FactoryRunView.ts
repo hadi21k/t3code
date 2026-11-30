@@ -22,6 +22,7 @@ import {
   pipelineOf,
   runOverlayOf,
   type RunState,
+  skippedStagesOf,
 } from "./runView.ts";
 
 /**
@@ -173,6 +174,7 @@ export const layer = Layer.effect(
             currentStage,
             state.question?.kind === "gate",
             merged,
+            skippedStagesOf(state.events),
           ),
           branch: taskBranch(`${prefix}-${task.number}`, task.attempt),
           stages,

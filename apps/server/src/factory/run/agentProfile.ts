@@ -46,6 +46,34 @@ const helperOf = (definition: FrozenDefinition, helper: FrozenAgent): AgentProfi
   };
 };
 
+/** A coordinator turn as a stage: its agent, read-only, 15 minutes unless the agent says less. */
+export const coordinatorStageOf = (definition: FrozenDefinition): FrozenStage => {
+  const agent = definition.agents[definition.coordinatorAgent];
+  return {
+    name: "coordinator",
+    kind: "agent",
+    title: "Coordinator",
+    next: [],
+    optional: false,
+    onFail: null,
+    retries: 0,
+    agent: definition.coordinatorAgent,
+    inputs: [],
+    criteria: "optional",
+    session: "new",
+    interactionMode: "plan",
+    timeout: agent?.timeout ?? "15 minutes",
+    check: null,
+    enabled: true,
+    choices: [],
+    requireReason: [],
+    shows: [],
+    onChanges: null,
+    draft: false,
+    watch: false,
+  };
+};
+
 export interface InstanceFacts {
   /** The highest mode this instance grants a factory stage (D25). */
   readonly cap: RuntimeMode;

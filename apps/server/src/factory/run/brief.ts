@@ -74,6 +74,8 @@ export function buildBrief(input: {
   readonly latest: { readonly [stage: string]: StageRecord };
   readonly sendBack: SendBack | null;
   readonly continuing: boolean;
+  /** The coordinator's note for this move (factory-format 4.1, item 5). */
+  readonly note?: string | null;
 }): string {
   const { setup, stage } = input;
   const parts: Array<string> = [];
@@ -96,6 +98,9 @@ export function buildBrief(input: {
     }
   }
   if (input.sendBack !== null) parts.push(section("Sent back", sendBackText(input.sendBack)));
+  if (input.note !== undefined && input.note !== null) {
+    parts.push(section("Note from the coordinator", input.note));
+  }
   parts.push(
     section(
       "Your result",

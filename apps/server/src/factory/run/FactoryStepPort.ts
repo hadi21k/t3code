@@ -134,7 +134,7 @@ export interface ApprovalRecord {
 
 export interface FactoryEventWrite {
   readonly kind: string;
-  readonly actor: "factory" | "agent" | "engine" | "owner";
+  readonly actor: "factory" | "coordinator" | "agent" | "engine" | "owner";
   readonly data: unknown;
 }
 
@@ -162,11 +162,13 @@ export class FactoryStepPort extends Context.Service<
       step: string,
       event: FactoryEventWrite,
     ) => Op<void>;
+    /** A stage's thread, or with `coordinator` a coordinator turn's, whose `stage` is ignored. */
     readonly launch: (
       p: FactoryRunPayload,
       definition: FrozenDefinition,
       stage: string,
       setup: RunSetup,
+      role?: "stage" | "coordinator",
     ) => Op<StageLaunch>;
     /**
      * The task's worktree on its branch, made from the base branch the first time and found

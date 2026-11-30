@@ -281,6 +281,8 @@ export function runOverlayOf(input: RunOverlayInput): CardOverlay {
     };
   }
   if ((run.detail ?? "").startsWith("queue ")) return working("Queued");
+  if ((run.detail ?? "").startsWith("agent coordinator:"))
+    return working("Choosing the next stage");
   return working(
     stageTitle === null ? null : tries > 1 ? `${stageTitle} · try ${tries}` : stageTitle,
   );
@@ -315,6 +317,18 @@ export function criteriaOf(
   });
 }
 
+/** Stages the coordinator skipped in this run (`coordinator.decided`). */
+export function skippedStagesOf(
+  events: ReadonlyArray<{ readonly kind: string; readonly data: unknown }>,
+): ReadonlyArray<string> {
+  return events.flatMap((event) => {
+    const skipped = (event.data as { readonly skipped?: unknown } | null)?.skipped;
+    return event.kind === "coordinator.decided" && Array.isArray(skipped)
+      ? skipped.filter((stage): stage is string => typeof stage === "string")
+      : [];
+  });
+}
+
 /** Gates leave no stage result: an approved gate counts as passed, a rejected one as failed. */
 export function gateResultsOf(
   events: ReadonlyArray<{ readonly kind: string; readonly data: unknown }>,
@@ -340,6 +354,7 @@ export function pipelineOf(
   current: string | null,
   gateOpen: boolean,
   merged = false,
+  skipped: ReadonlyArray<string> = [],
 ): ReadonlyArray<FactoryPipelineStep> {
   return stages.map((stage) => {
     const ran = results.filter((result) => result.stage === stage.name);
@@ -352,7 +367,9 @@ export function pipelineOf(
         : stage.kind === "pr" && merged
           ? "done"
           : last === undefined
-            ? "todo"
+            ? skipped.includes(stage.name)
+              ? "skipped"
+              : "todo"
             : last.outcome === "pass"
               ? "done"
               : "failed";

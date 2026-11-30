@@ -5,7 +5,8 @@ import * as Path from "effect/Path";
 
 import { serversOf, skillsOf, stageLaunchOf } from "./agentProfile.ts";
 import { holdsSlot } from "./FactoryRuns.ts";
-import { lowerMode, resolveStage } from "./factoryTask.ts";
+import { resolveStage } from "./coordinator.ts";
+import { lowerMode } from "./factoryTask.ts";
 import { checkFactoryDefinition } from "../FactoryDefinition.ts";
 import { diffRangeOf, worktreePathOf } from "./FactoryChanges.ts";
 import { layerFactoryOverrides } from "../FactoryOverrides.ts";

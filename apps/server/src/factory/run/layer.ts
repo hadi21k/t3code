@@ -39,7 +39,9 @@ const forgeLayer: Layer.Layer<
 export const FactoryBuiltIns = Layer.effect(
   WorkflowBuiltIns,
   Effect.gen(function* () {
-    return [factoryTask(yield* FactoryStepPort)];
+    const port = yield* FactoryStepPort;
+    // Version 1 stays registered for runs started before the coordinator.
+    return [factoryTask(port, 1), factoryTask(port, 2)];
   }),
 ).pipe(
   Layer.provide(Port.layer),
