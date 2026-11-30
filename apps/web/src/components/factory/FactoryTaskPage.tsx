@@ -290,7 +290,7 @@ function FactoryTask({
 
   return (
     <FactoryPage target={target} page={crumb} width="expanded">
-      <div className="flex flex-col gap-3 border-b pb-0">
+      <div className="flex flex-col gap-3">
         <div className="flex flex-wrap items-center gap-2.5">
           <h1 className="text-balance font-semibold text-lg leading-snug">{card.title}</h1>
           <Badge
