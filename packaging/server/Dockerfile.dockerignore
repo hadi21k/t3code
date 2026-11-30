@@ -1,0 +1,16 @@
+**/node_modules
+**/dist
+**/dist-exe
+**/.turbo
+**/.vitest-*
+.git
+.repos
+.t3
+.claude
+.forge
+**/.env*
+!**/.env.example
+release
+artifacts
+apps/mobile/ios
+apps/mobile/android

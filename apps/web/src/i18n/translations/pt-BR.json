@@ -13280,5 +13280,18 @@
   "38785e57e9d383b9": "Adicionar projeto e mover",
   "47d674b1232b75b5": "{count, plural, =1 {Pull requests buscados} other {Pull requests buscados {count} vezes}}",
   "bd9130b2a7ca2500": "{count, plural, =1 {Tentou buscar pull requests} other {Tentou buscar pull requests {count} vezes}}",
-  "f0dd2a6ab5be5bf0": "{status, select, inProgress {Buscando pull requests} completed {Pull requests buscados} failed {Falha ao buscar pull requests} declined {Busca de pull requests recusada} stopped {Busca de pull requests interrompida} other {Buscando pull requests}}"
+  "f0dd2a6ab5be5bf0": "{status, select, inProgress {Buscando pull requests} completed {Pull requests buscados} failed {Falha ao buscar pull requests} declined {Busca de pull requests recusada} stopped {Busca de pull requests interrompida} other {Buscando pull requests}}",
+  "d5abade67b9195f8": "Deixe os agentes pegarem tarefas dos projetos deste servidor e levá-las até um pull request. Desligada, a fábrica fica oculta e não inicia nada.",
+  "8419f67e9e20503f": "Software Factory",
+  "9c509379937bfe78": "Ligue apenas quando este servidor roda em uma máquina ou em um contêiner que não guarda nada além dos seus projetos. Os agentes da fábrica poderão usar acesso total aqui.",
+  "05c42e5e140d8ef1": "Esta instância está isolada",
+  "04c629068a4968b7": "Quantas tarefas da fábrica rodam ao mesmo tempo neste servidor, somando todos os projetos. Aumente conforme a CPU e a memória da máquina.",
+  "faab50bc6bdaef8b": "Redefinir tarefas simultâneas da fábrica para o padrão",
+  "5ea8043da7f670b3": "Tarefas simultâneas da fábrica",
+  "a47e275be2603d50": "fábrica factory automação tarefas quadro agentes sem supervisão pull requests",
+  "eea4b0dd77574c5f": "fábrica isolada sealed servidor contêiner acesso total permissão host",
+  "0f603c448510a63b": "fábrica limite simultâneas paralelas tarefas capacidade",
+  "5f80c94f14f645de": "Cada servidor é isolado separadamente. Selecione um ambiente para mudar isto.",
+  "1962f8a174817d06": "Mudar isto exige acesso ao terminal em {environment}.",
+  "ddbe69e47685af20": "Cada servidor tem seu próprio limite. Selecione um ambiente para mudar isto."
 }

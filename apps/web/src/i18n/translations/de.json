@@ -13280,5 +13280,18 @@
   "38785e57e9d383b9": "Projekt hinzufügen und verschieben",
   "47d674b1232b75b5": "{count, plural, =1 {Pull Requests gesucht} other {{count}-mal nach Pull Requests gesucht}}",
   "bd9130b2a7ca2500": "{count, plural, =1 {Versucht, nach Pull Requests zu suchen} other {{count}-mal versucht, nach Pull Requests zu suchen}}",
-  "f0dd2a6ab5be5bf0": "{status, select, inProgress {Pull Requests werden gesucht} completed {Pull Requests gesucht} failed {Suche nach Pull Requests fehlgeschlagen} declined {Suche nach Pull Requests abgelehnt} stopped {Suche nach Pull Requests beendet} other {Pull Requests werden gesucht}}"
+  "f0dd2a6ab5be5bf0": "{status, select, inProgress {Pull Requests werden gesucht} completed {Pull Requests gesucht} failed {Suche nach Pull Requests fehlgeschlagen} declined {Suche nach Pull Requests abgelehnt} stopped {Suche nach Pull Requests beendet} other {Pull Requests werden gesucht}}",
+  "d5abade67b9195f8": "Lass Agenten Aufgaben für die Projekte dieses Servers übernehmen und bis zu einem Pull Request bearbeiten. Ausgeschaltet bleibt die Factory verborgen und startet nichts.",
+  "8419f67e9e20503f": "Software Factory",
+  "9c509379937bfe78": "Schalte dies nur ein, wenn dieser Server auf einem Rechner oder in einem Container läuft, der nichts außer seinen Projekten enthält. Factory-Agenten dürfen hier dann vollen Zugriff nutzen.",
+  "05c42e5e140d8ef1": "Diese Instanz ist abgeschottet",
+  "04c629068a4968b7": "Wie viele Factory-Aufgaben auf diesem Server gleichzeitig laufen, über alle seine Projekte hinweg. Erhöhe den Wert passend zu CPU und Arbeitsspeicher des Rechners.",
+  "faab50bc6bdaef8b": "Factory-Aufgaben gleichzeitig auf Standard zurücksetzen",
+  "5ea8043da7f670b3": "Factory-Aufgaben gleichzeitig",
+  "a47e275be2603d50": "factory automatisierung aufgaben board agenten unbeaufsichtigt pull requests",
+  "eea4b0dd77574c5f": "factory abgeschottet sealed server container voller zugriff berechtigung host",
+  "0f603c448510a63b": "factory limit gleichzeitig parallel aufgaben kapazität",
+  "5f80c94f14f645de": "Jeder Server wird einzeln abgeschottet. Wähle eine Umgebung aus, um dies zu ändern.",
+  "1962f8a174817d06": "Dafür ist Terminalzugriff auf {environment} nötig.",
+  "ddbe69e47685af20": "Jeder Server hat sein eigenes Limit. Wähle eine Umgebung aus, um dies zu ändern."
 }

@@ -1,0 +1,122 @@
+# Running a server instance
+
+A server instance is this fork's server running in a container on a machine you own: you add projects to it, chat with any provider signed in there, and later run the Software Factory on it. Laptops and phones only connect to it, privately. Nothing is built on the server and no code is copied from a laptop: the server pulls an image that CI built from a commit of `main`.
+
+## The image
+
+[`fork-server-image.yml`](../../.github/workflows/fork-server-image.yml) builds [`packaging/server/Dockerfile`](../../packaging/server/Dockerfile) on every push to `main` and pushes it to `ghcr.io/hadi21k/t3code-server` with two tags:
+
+- `sha-<commit>`: one per commit, with the full 40-character commit hash (`git rev-parse <commit>`). Run these.
+- `main`: the newest build, for trying things. A server should not follow it, so a broken build never reaches running work.
+
+Keep the package private: after the first build, check its visibility under the package's settings on GitHub. The server pulls it with a token that can only read packages (`read:packages`):
+
+```sh
+docker login ghcr.io -u <github-user>   # paste the read-only token
+```
+
+The image is built for `linux/amd64` only, so the server needs an x86-64 machine. The same build runs locally: `docker build -f packaging/server/Dockerfile -t t3code-server .`
+
+Updates from inside the instance are off: `t3 update`, self-update from the app and `t3 service install` look for this fork's GitHub releases, and the fork publishes none, so they report that no release was found. Move to a new image instead (below).
+
+## The data volume
+
+Everything the instance keeps is on one volume mounted at `/data`; the image holds none of it.
+
+| Path                       | Holds                                                                                                                 |
+| -------------------------- | --------------------------------------------------------------------------------------------------------------------- |
+| `/data/t3` (`T3CODE_HOME`) | `userdata/statev2.sqlite` (the database), `userdata/settings.json`, `userdata/secrets`, `userdata/logs`, `worktrees/` |
+| `/data/home` (`HOME`)      | Provider logins (`.claude`, `.codex`), Git and SSH config for the projects' remotes                                   |
+| `/data/projects`           | The project clones                                                                                                    |
+
+The container runs as the unprivileged `node` user and mounts nothing else from the machine.
+
+## First start
+
+```sh
+docker volume create t3code-data
+docker run -d --name t3code --restart unless-stopped \
+  -p 127.0.0.1:3773:3773 \
+  -v t3code-data:/data \
+  ghcr.io/hadi21k/t3code-server:sha-<commit>
+```
+
+`-p 127.0.0.1:3773:3773` publishes the port on the machine's loopback only. Never publish it on `0.0.0.0` or a public address. Use Docker Engine 28 or later: older engines let other hosts on the same network route to ports published on loopback ([Docker Engine v28 networking changes](https://www.docker.com/blog/docker-engine-28-hardening-container-networking-by-default/)).
+
+On a new volume the instance starts sealed (Settings → Labs → **This instance is sealed** is on). Keep it on only while the container holds nothing but its own projects and the credentials they need.
+
+## Reaching it privately
+
+Pick one:
+
+- **SSH tunnel** from the laptop: `ssh -N -L 3773:127.0.0.1:3773 <server>`, then the server is at `http://127.0.0.1:3773` on the laptop.
+- **Tailscale** on the server machine: `tailscale serve --bg 3773` serves it over HTTPS to your tailnet only. Never use `tailscale funnel`, which makes it public.
+
+Then pair a client:
+
+```sh
+docker exec t3code t3 pair
+```
+
+Keep the token from the printed URL (the part after `#token=`) and open it at the address the laptop uses: `http://127.0.0.1:3773/pair#token=<token>` through the SSH tunnel, or `https://<server's tailnet name>/pair#token=<token>` (no port) with Tailscale. Or add the server in the laptop app under Settings → Environments. T3 Connect stays off: this fork's builds carry no relay settings.
+
+Check that nothing answers from outside: on the server, `ss -ltn` shows the port only on `127.0.0.1`, and from a machine outside the private network a scan of the server's public address finds no open port.
+
+## Projects and providers
+
+Projects are cloned on the server, never copied from a laptop:
+
+```sh
+docker exec -it t3code git clone <repository-url> /data/projects/<name>
+docker exec t3code t3 project add /data/projects/<name>
+```
+
+Give the container only the Git access those repositories need: a deploy key in `/data/home/.ssh` for cloning and pushing, and for pull requests a fine-grained GitHub token limited to those repositories, signed in with the GitHub CLI (its login stays on the volume):
+
+```sh
+docker exec -it t3code gh auth login
+```
+
+Sign in to providers on the server; the logins stay on the volume:
+
+```sh
+docker exec -it t3code claude auth login
+docker exec -it t3code codex login --device-auth
+```
+
+The image ships the Claude Code, Codex and GitHub CLIs. Their versions are fixed by the image (build arguments in the Dockerfile), so they update with a new image, not from the app.
+
+## Run limit
+
+Settings → Labs → **Factory tasks at once** is how many factory tasks run at the same time on this server, across all its projects (default 1, up to 16). Raise it after watching one run's CPU and memory.
+
+## Moving to a new image
+
+A database migrated by a newer build may not open in an older one, so copy the volume first, with the container stopped (a copy of a running database can be inconsistent):
+
+```sh
+docker pull ghcr.io/hadi21k/t3code-server:sha-<new-commit>
+docker stop t3code
+docker run --rm -v t3code-data:/data -v "$PWD":/backup busybox tar czf /backup/t3code-data.tgz /data
+docker rm t3code
+docker run -d --name t3code --restart unless-stopped \
+  -p 127.0.0.1:3773:3773 \
+  -v t3code-data:/data \
+  ghcr.io/hadi21k/t3code-server:sha-<new-commit>
+```
+
+The volume carries the database, settings, projects, worktrees and logs across. Runs interrupted by the restart resume as after any server restart.
+
+To go back, empty the volume before restoring the copy (files the newer build wrote, such as the database's write-ahead log, must not survive next to the older database), then run the previous tag:
+
+```sh
+docker stop t3code && docker rm t3code
+docker run --rm -v t3code-data:/data -v "$PWD":/backup busybox \
+  sh -c 'rm -rf /data/* /data/.[!.]* && tar xzf /backup/t3code-data.tgz -C /'
+docker run -d --name t3code --restart unless-stopped \
+  -p 127.0.0.1:3773:3773 \
+  -v t3code-data:/data \
+  ghcr.io/hadi21k/t3code-server:sha-<previous-commit>
+```
+
+Name each copy after the tag it came from when keeping more than one.

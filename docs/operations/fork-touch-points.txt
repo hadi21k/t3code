@@ -1,0 +1,36 @@
+# Upstream T3 Code files this fork changes. Every line here is a place a merge from upstream can
+# conflict. Files only the fork adds are not listed. `node scripts/fork-sync.ts --check` fails when
+# this list and `git diff --name-only --diff-filter=MDR upstream/main...HEAD` disagree.
+
+# Fork notice (D28)
+README.md
+
+# Private defaults: no usage data unless opted in; updates only from this fork's releases
+apps/server/src/telemetry/AnalyticsService.ts
+apps/server/src/telemetry/AnalyticsService.test.ts
+docs/internals/08_product-analytics.md
+docs/user/telemetry.md
+docs/user/faq.md
+packages/shared/src/cliRelease.ts
+apps/server/src/cli/update.ts
+apps/server/src/cli/update.test.ts
+apps/server/src/cloud/pinnedRuntime.test.ts
+apps/mobile/src/features/settings/environment-maintenance.test.ts
+packages/ssh/src/tunnel.test.ts
+
+# Software Factory switch, sealed-instance flag and run limit
+packages/contracts/src/settings.ts
+packages/contracts/src/settings.test.ts
+apps/web/src/components/settings/LabsSettingsPanel.tsx
+apps/web/src/components/settings/settingsSearch.ts
+apps/web/src/i18n/translations/de.json
+apps/web/src/i18n/translations/en.json
+apps/web/src/i18n/translations/es.json
+apps/web/src/i18n/translations/fr.json
+apps/web/src/i18n/translations/ja.json
+apps/web/src/i18n/translations/ko.json
+apps/web/src/i18n/translations/pl.json
+apps/web/src/i18n/translations/pt-BR.json
+apps/web/src/i18n/translations/ru.json
+apps/web/src/i18n/translations/sv.json
+apps/web/src/i18n/translations/zh.json

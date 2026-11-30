@@ -13288,5 +13288,18 @@
   "38785e57e9d383b9": "Dodaj projekt i przenieś",
   "47d674b1232b75b5": "{count, plural, =1 {Wyszukano pull requesty} other {Wyszukano pull requesty {count} razy}}",
   "bd9130b2a7ca2500": "{count, plural, =1 {Podjęto próbę wyszukania pull requestów} few {Podjęto {count} próby wyszukania pull requestów} other {Podjęto {count} prób wyszukania pull requestów}}",
-  "f0dd2a6ab5be5bf0": "{status, select, inProgress {Wyszukiwanie pull requestów} completed {Wyszukano pull requesty} failed {Nie udało się wyszukać pull requestów} declined {Odrzucono wyszukiwanie pull requestów} stopped {Przerwano wyszukiwanie pull requestów} other {Wyszukiwanie pull requestów}}"
+  "f0dd2a6ab5be5bf0": "{status, select, inProgress {Wyszukiwanie pull requestów} completed {Wyszukano pull requesty} failed {Nie udało się wyszukać pull requestów} declined {Odrzucono wyszukiwanie pull requestów} stopped {Przerwano wyszukiwanie pull requestów} other {Wyszukiwanie pull requestów}}",
+  "d5abade67b9195f8": "Pozwól agentom przejmować zadania z projektów tego serwera i doprowadzać je do pull requesta. Po wyłączeniu fabryka jest ukryta i niczego nie uruchamia.",
+  "8419f67e9e20503f": "Software Factory",
+  "9c509379937bfe78": "Włącz tylko wtedy, gdy ten serwer działa na maszynie lub w kontenerze, w którym są wyłącznie jego projekty. Agenci fabryki mogą wtedy korzystać tu z pełnego dostępu.",
+  "05c42e5e140d8ef1": "Ta instancja jest odizolowana",
+  "04c629068a4968b7": "Ile zadań fabryki działa jednocześnie na tym serwerze, łącznie dla wszystkich projektów. Zwiększ zgodnie z procesorem i pamięcią maszyny.",
+  "faab50bc6bdaef8b": "Przywróć domyślną liczbę jednoczesnych zadań fabryki",
+  "5ea8043da7f670b3": "Jednoczesne zadania fabryki",
+  "a47e275be2603d50": "fabryka factory automatyzacja zadania tablica agenci bez nadzoru pull requesty",
+  "eea4b0dd77574c5f": "fabryka odizolowana sealed serwer kontener pełny dostęp uprawnienia host",
+  "0f603c448510a63b": "fabryka limit jednoczesne równoległe zadania pojemność",
+  "5f80c94f14f645de": "Każdy serwer izoluje się osobno. Wybierz jedno środowisko, aby to zmienić.",
+  "1962f8a174817d06": "Zmiana tego wymaga dostępu do terminala na {environment}.",
+  "ddbe69e47685af20": "Każdy serwer ma własny limit. Wybierz jedno środowisko, aby to zmienić."
 }
