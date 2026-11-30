@@ -34,3 +34,20 @@ apps/web/src/i18n/translations/pt-BR.json
 apps/web/src/i18n/translations/ru.json
 apps/web/src/i18n/translations/sv.json
 apps/web/src/i18n/translations/zh.json
+
+# Software Factory board: method registration and scopes, server wiring, client stream tags,
+# sidebar entry and palette action (the catalogs above also carry the board's copy)
+packages/contracts/src/rpc.ts
+packages/contracts/src/index.ts
+packages/contracts/src/clientRpcPermissions.ts
+apps/server/src/auth/RpcAuthorization.ts
+apps/server/src/auth/RpcAuthorization.test.ts
+apps/server/src/observability/RpcInstrumentation.ts
+apps/server/src/server.ts
+apps/server/src/ws.ts
+apps/server/src/ws.test.ts
+packages/client-runtime/package.json
+packages/client-runtime/src/rpc/client.ts
+apps/web/src/components/sidebar/SidebarChrome.tsx
+apps/web/src/components/CommandPalette.tsx
+apps/web/src/routeTree.gen.ts

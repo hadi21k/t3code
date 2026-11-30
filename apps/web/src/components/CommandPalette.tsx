@@ -82,6 +82,7 @@ import {
   PinIcon,
   PinOffIcon,
   PlugIcon,
+  SquareKanbanIcon,
   SquarePenIcon,
   TextSearchIcon,
   UserPlusIcon,
@@ -136,6 +137,7 @@ import { useOrchestrationCommand } from "../state/use-orchestration-command";
 import { useAtomQueryRunner } from "../state/use-atom-query-runner";
 import { useScratchProject } from "../hooks/useScratchProject";
 import { useWorkflowEnvironmentIds } from "./workflows/useWorkflowEnvironmentIds";
+import { useFactoryLink } from "./factory/useFactoryLink";
 import { useStartTriage } from "../hooks/useStartTriage";
 import { pickTriageEnvironment } from "../lib/triageTarget";
 import { useNewProject } from "../hooks/useNewProject";
@@ -832,6 +834,11 @@ function OpenCommandPaletteDialog(props: {
   const canTriage =
     useAtomValue(serverEnvironment.prepareTriage.permissionAtom(triageEnvironmentId)) &&
     supportsTriage(triageEnvironmentId);
+  const openFactory = useFactoryLink(
+    currentProjectEnvironmentId === null || currentProjectId === null
+      ? null
+      : { environmentId: currentProjectEnvironmentId, projectId: currentProjectId },
+  );
   const currentProject = resolveCommandPaletteProject(
     projectByKey,
     currentProjectEnvironmentId,
@@ -1845,6 +1852,17 @@ function OpenCommandPaletteDialog(props: {
       );
     },
   });
+
+  if (openFactory !== null) {
+    actionItems.push({
+      kind: "action",
+      value: "action:factory",
+      searchTerms: ["factory", "board", "tasks", "kanban", "automation"],
+      title: gt("Open factory"),
+      icon: <SquareKanbanIcon className={ITEM_ICON_CLASS} />,
+      run: openFactory,
+    });
+  }
 
   if (workflowsReachable) {
     actionItems.push({
