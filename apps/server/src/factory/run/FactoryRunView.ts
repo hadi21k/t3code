@@ -15,13 +15,7 @@ import * as Workflows from "../../workflows/Workflows.ts";
 import type { FactoryTaskRow } from "../FactoryStore.ts";
 import { taskBranch } from "./FactoryChanges.ts";
 import { FactoryRunStore } from "./FactoryRunStore.ts";
-import {
-  approvedGatesOf,
-  criteriaOf,
-  openQuestionOf,
-  pipelineOf,
-  runOverlayOf,
-} from "./runView.ts";
+import { gateResultsOf, criteriaOf, openQuestionOf, pipelineOf, runOverlayOf } from "./runView.ts";
 
 /**
  * How a started task looks on the board and its page, read from the run each time a card is
@@ -112,8 +106,9 @@ export const layer = Layer.effect(
                 ?.stage ?? null)
             : null;
         const merged = state.events.some((event) => event.kind === "pr.merged");
+        const ended = state.events.some((event) => event.kind === "run.ended");
         const currentStage =
-          task.state !== "started" || merged
+          task.state !== "started" || ended
             ? null
             : asking !== null
               ? asking
@@ -145,7 +140,7 @@ export const layer = Layer.effect(
               title: step.title,
               kind: step.kind,
             })),
-            [...stages, ...approvedGatesOf(state.events)],
+            [...stages, ...gateResultsOf(state.events)],
             currentStage,
             state.question?.kind === "gate",
             merged,

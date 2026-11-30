@@ -7,7 +7,7 @@ import { lowerMode, resolveStage } from "./factoryTask.ts";
 import { checkFactoryDefinition } from "../FactoryDefinition.ts";
 import { layerFactoryOverrides } from "../FactoryOverrides.ts";
 import { applyRunOverrides, freezeDefinition, runOverridesOf } from "./frozen.ts";
-import { approvedGatesOf, pipelineOf, runOverlayOf, type RunOverlayInput } from "./runView.ts";
+import { gateResultsOf, pipelineOf, runOverlayOf, type RunOverlayInput } from "./runView.ts";
 
 const encoder = new TextEncoder();
 const definitionOf = (files: Record<string, string>) =>
@@ -296,18 +296,25 @@ describe("factory run rules", () => {
     );
   });
 
-  it("marks an approved gate done in the pipeline", () => {
+  it("marks an approved gate done and a rejected one failed in the pipeline", () => {
     const steps = [
       { name: "approve-spec", title: "Approve", kind: "gate" as const },
       { name: "build", title: "Build", kind: "agent" as const },
     ];
-    const gates = approvedGatesOf([
+    const gates = gateResultsOf([
       { kind: "approval.decided", data: { question: "gate:approve-spec:1", decision: "approve" } },
       { kind: "approval.decided", data: { question: "commands:ab12", decision: "approve" } },
     ]);
     assert.deepEqual(
       pipelineOf(steps, gates, "build", false).map((step) => step.state),
       ["done", "now"],
+    );
+    const rejected = gateResultsOf([
+      { kind: "approval.decided", data: { question: "gate:approve-spec:1", decision: "reject" } },
+    ]);
+    assert.deepEqual(
+      pipelineOf(steps, rejected, null, false).map((step) => step.state),
+      ["failed", "todo"],
     );
   });
 
