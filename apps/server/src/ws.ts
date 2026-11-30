@@ -68,6 +68,7 @@ import {
   OrchestrationSearchThreadsError,
   OrchestrationV2SearchThreadError,
   OrchestrationGetTurnDiffError,
+  FACTORY_WS_METHODS,
   ORCHESTRATION_V2_WS_METHODS,
   ORCHESTRATION_PROTOCOL_QUERY_PARAM,
   CLIENT_CAPABILITIES_QUERY_PARAM,
@@ -142,6 +143,7 @@ import * as ThreadMessageIntake from "./orchestration-v2/ThreadMessageIntake.ts"
 import * as DocumentText from "./provider/DocumentText.ts";
 import * as ScheduledTasks from "./scheduledTasks/ScheduledTaskService.ts";
 import * as Workflows from "./workflows/Workflows.ts";
+import * as FactoryRpc from "./factory/FactoryRpc.ts";
 import * as WorkflowRuntime from "./workflows/WorkflowRuntime.ts";
 import * as SecretRequests from "./secrets/SecretRequests.ts";
 import * as FeedbackStore from "./feedback/FeedbackStore.ts";
@@ -1518,6 +1520,8 @@ export const layerWsRpc = (
       const scheduledTasks = yield* ScheduledTasks.ScheduledTaskService;
       const workflows = yield* Workflows.Workflows;
       const workflowDefinitions = yield* WorkflowRuntime.WorkflowDefinitions;
+      const factory = yield* FactoryRpc.FactoryRpc;
+      const factorySession = { sessionId: currentSessionId };
       // The service's messages are built from its own attributes, so they are safe to send.
       const toWorkflowRequestError = (error: Workflows.WorkflowError) =>
         new WorkflowRequestError({ message: error.message });
@@ -2452,6 +2456,13 @@ export const layerWsRpc = (
         [WS_METHODS.workflowsSaveDefinition]: (input) =>
           workflowDefinitions.save(input.name, input.source),
         [WS_METHODS.workflowsDeleteDefinition]: (input) => workflowDefinitions.remove(input.name),
+        [FACTORY_WS_METHODS.boardSubscribe]: (input) => factory.subscribeBoard(input),
+        [FACTORY_WS_METHODS.taskSubscribe]: (input) => factory.subscribeTask(input),
+        [FACTORY_WS_METHODS.taskCreate]: (input) => factory.createTask(input, factorySession),
+        [FACTORY_WS_METHODS.taskUpdate]: (input) => factory.updateTask(input, factorySession),
+        [FACTORY_WS_METHODS.taskMove]: (input) => factory.moveTask(input, factorySession),
+        [FACTORY_WS_METHODS.definitionRead]: (input) => factory.readDefinition(input),
+        [FACTORY_WS_METHODS.projectEnable]: (input) => factory.enableProject(input, factorySession),
         [WS_METHODS.scheduledTasksSubscribe]: (_input) =>
           scheduledTasks.subscribeList().pipe(Stream.map(withVisibleWebhookUrls)),
         [WS_METHODS.scheduledTasksUpsert]: (input) => scheduledTasks.upsert(input),

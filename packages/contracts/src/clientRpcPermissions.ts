@@ -13,6 +13,7 @@ import {
   type AuthEnvironmentScope,
   mcpClientScopes,
 } from "./auth.ts";
+import { FACTORY_WS_METHODS } from "./factory.ts";
 import { PeerLinkLinkPairingInput } from "./peerLink.ts";
 import { ORCHESTRATION_V2_WS_METHODS } from "./orchestrationV2.ts";
 import { WS_METHODS } from "./rpc.ts";
@@ -109,6 +110,11 @@ export const CLIENT_GUARDED_RPC_SCOPES = {
   [WS_METHODS.threadHandoffAdopt]: AuthOrchestrationOperateScope,
   // Send stores and sends a report from a thread's turn: the bar of running that thread.
   [WS_METHODS.agentFeedbackAnswerRequest]: AuthOrchestrationOperateScope,
+  // Each decides what a factory task's agents work on next, as a workflow answer does.
+  [FACTORY_WS_METHODS.taskCreate]: AuthOrchestrationOperateScope,
+  [FACTORY_WS_METHODS.taskUpdate]: AuthOrchestrationOperateScope,
+  [FACTORY_WS_METHODS.taskMove]: AuthOrchestrationOperateScope,
+  [FACTORY_WS_METHODS.projectEnable]: AuthSettingsWriteScope,
 } as const;
 export type ClientGuardedRpcTag = keyof typeof CLIENT_GUARDED_RPC_SCOPES;
 

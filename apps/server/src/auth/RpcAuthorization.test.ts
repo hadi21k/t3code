@@ -20,6 +20,9 @@ import {
   AuthTerminalReadScope,
   AuthTerminalOperateScope,
   CommandId,
+  FACTORY_WS_METHODS,
+  FactoryRequestId,
+  FactoryTaskId,
   MessageId,
   ORCHESTRATION_V2_WS_METHODS,
   RunId,
@@ -215,6 +218,90 @@ it.effect("allows issue reads but requires a source-control grant before comment
     yield* writer[WS_METHODS.issuesComment](comment);
     expect(comments).toEqual(["Repro attached."]);
   }).pipe(Effect.scoped),
+);
+
+it.effect(
+  "lets a read-only session watch the factory board but not create, edit or move tasks",
+  () =>
+    Effect.gen(function* () {
+      const tested = [
+        FACTORY_WS_METHODS.boardSubscribe,
+        FACTORY_WS_METHODS.taskCreate,
+        FACTORY_WS_METHODS.taskUpdate,
+        FACTORY_WS_METHODS.taskMove,
+      ] as const;
+      const group = WsRpcGroup.omit(
+        ...[...WsRpcGroup.requests.keys()].filter(
+          (tag): tag is Exclude<keyof typeof RPC_REQUIRED_SCOPES, (typeof tested)[number]> =>
+            !(tested as ReadonlyArray<string>).includes(tag),
+        ),
+      );
+      const handled: string[] = [];
+      const ack = { sequence: 1, replayed: false };
+      const taskId = FactoryTaskId.make("task-1");
+      const requestId = FactoryRequestId.make("request-1");
+      const handlers = Layer.mergeAll(
+        group.toLayerHandler(FACTORY_WS_METHODS.boardSubscribe, () =>
+          Stream.make({ kind: "synchronized" as const }),
+        ),
+        group.toLayerHandler(FACTORY_WS_METHODS.taskCreate, () =>
+          Effect.sync(() => handled.push("create")).pipe(
+            Effect.as({ ...ack, taskId, number: 1, key: "SF-1", column: "backlog" as const }),
+          ),
+        ),
+        group.toLayerHandler(FACTORY_WS_METHODS.taskUpdate, () =>
+          Effect.sync(() => handled.push("update")).pipe(Effect.as({ ...ack, revision: 1 })),
+        ),
+        group.toLayerHandler(FACTORY_WS_METHODS.taskMove, () =>
+          Effect.sync(() => handled.push("move")).pipe(
+            Effect.as({ ...ack, column: "ready" as const, revision: 1, started: false }),
+          ),
+        ),
+      );
+      const clientWith = (scopes: Parameters<typeof RpcAuthorization.layer>[0]) =>
+        RpcTest.makeClient(group).pipe(
+          Effect.provide(Layer.merge(handlers, RpcAuthorization.layer(scopes))),
+        );
+      const commands = (client: Effect.Success<ReturnType<typeof clientWith>>) => [
+        client[FACTORY_WS_METHODS.taskCreate]({
+          requestId,
+          projectId: ProjectId.make("web"),
+          title: "Export",
+        }),
+        client[FACTORY_WS_METHODS.taskUpdate]({
+          requestId,
+          taskId,
+          expectedRevision: 0,
+          patch: { title: "Export orders" },
+        }),
+        client[FACTORY_WS_METHODS.taskMove]({
+          requestId,
+          taskId,
+          expectedRevision: 0,
+          to: "ready",
+        }),
+      ];
+
+      const reader = yield* clientWith([AuthOrchestrationReadScope]);
+      const items = yield* Stream.runCollect(
+        reader[FACTORY_WS_METHODS.boardSubscribe]({ projectId: ProjectId.make("web") }),
+      );
+      expect(items).toEqual([{ kind: "synchronized" }]);
+      for (const command of commands(reader)) {
+        expect(yield* Effect.flip(command)).toMatchObject({
+          _tag: "EnvironmentAuthorizationError",
+          requiredPermission: AuthOrchestrationOperateScope,
+        });
+      }
+      expect(handled).toEqual([]);
+
+      const operator = yield* clientWith([
+        AuthOrchestrationReadScope,
+        AuthOrchestrationOperateScope,
+      ]);
+      for (const command of commands(operator)) yield* command;
+      expect(handled).toEqual(["create", "update", "move"]);
+    }).pipe(Effect.scoped),
 );
 
 it.effect("reads a linked environment's thread only for a client that may read threads here", () =>

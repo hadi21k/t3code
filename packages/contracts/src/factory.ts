@@ -1,0 +1,502 @@
+import * as Rpc from "effect/rpc/Rpc";
+import * as Schema from "effect/Schema";
+
+import { EnvironmentAuthorizationError } from "./auth.ts";
+import {
+  IsoDateTime,
+  NonNegativeInt,
+  PositiveInt,
+  ProjectId,
+  ThreadId,
+  TrimmedNonEmptyString,
+  TrimmedString,
+} from "./baseSchemas.ts";
+import { RuntimeMode } from "./providerPolicy.ts";
+
+export const FACTORY_WS_METHODS = {
+  boardSubscribe: "factory.board.subscribe",
+  taskSubscribe: "factory.task.subscribe",
+  taskCreate: "factory.task.create",
+  taskUpdate: "factory.task.update",
+  taskMove: "factory.task.move",
+  definitionRead: "factory.definition.read",
+  projectEnable: "factory.project.enable",
+} as const;
+
+/** A brand keeps a task id from being passed where a run id is meant. */
+export const FactoryTaskId = TrimmedNonEmptyString.pipe(Schema.brand("FactoryTaskId"));
+export type FactoryTaskId = typeof FactoryTaskId.Type;
+/** Chosen by the client once per user action; a retry of the same action reuses it. */
+export const FactoryRequestId = TrimmedNonEmptyString.check(Schema.isMaxLength(64)).pipe(
+  Schema.brand("FactoryRequestId"),
+);
+export type FactoryRequestId = typeof FactoryRequestId.Type;
+/** A definition name: stages, agents, checks, gates, skills. */
+export const FactoryName = Schema.String.check(Schema.isPattern(/^[a-z][a-z0-9-]{0,39}$/));
+
+export const FactoryPriority = Schema.Literals(["urgent", "high", "normal", "low"]);
+export type FactoryPriority = typeof FactoryPriority.Type;
+
+/** The six fixed columns. Only Backlog and Ready are stored; the rest come from the run. */
+export const FactoryColumn = Schema.Literals([
+  "backlog",
+  "ready",
+  "working",
+  "needs-you",
+  "in-review",
+  "done",
+]);
+export type FactoryColumn = typeof FactoryColumn.Type;
+
+export type FactoryMoveDecision =
+  | { readonly kind: "same" }
+  | { readonly kind: "allowed"; readonly to: "backlog" | "ready" }
+  | { readonly kind: "refused"; readonly refusal: "moves-on-its-own" | "only-backlog-or-ready" };
+
+/**
+ * The board's drag rule, checked by the client before sending and by the server again: a card
+ * goes from Backlog to Ready and back; the factory moves it after that.
+ */
+export function factoryMoveDecision(from: FactoryColumn, to: FactoryColumn): FactoryMoveDecision {
+  if (from === to) return { kind: "same" };
+  if (from === "backlog" && to === "ready") return { kind: "allowed", to };
+  if (from === "ready" && to === "backlog") return { kind: "allowed", to };
+  if (from === "backlog" || from === "ready")
+    return { kind: "refused", refusal: "only-backlog-or-ready" };
+  return { kind: "refused", refusal: "moves-on-its-own" };
+}
+
+export const FactoryCriterion = Schema.Struct({
+  /** `AC1`, `AC2`, ... Given at creation and never renumbered. */
+  id: Schema.String.check(Schema.isPattern(/^AC[1-9][0-9]{0,2}$/)),
+  text: TrimmedNonEmptyString.check(Schema.isMaxLength(500)),
+});
+export type FactoryCriterion = typeof FactoryCriterion.Type;
+
+/** The latest verdict on a criterion; `todo` before any stage judged it. */
+export const FactoryVerdict = Schema.Literals(["pass", "fail", "not-verified", "pending", "todo"]);
+export type FactoryVerdict = typeof FactoryVerdict.Type;
+
+/** Why a task waits in Needs you, or is marked failed. */
+export const FactoryAttentionKind = Schema.Literals([
+  "gate",
+  "budget",
+  "question",
+  "commands",
+  "paused",
+  "permission",
+  "run-missing",
+  "rejected",
+  "pr-closed",
+]);
+
+export const FactoryAttention = Schema.Struct({
+  kind: FactoryAttentionKind,
+  /** Short plain-words title, written by the server in English. */
+  title: Schema.String,
+  detail: Schema.String,
+  question: Schema.NullOr(Schema.String),
+  canResume: Schema.Boolean,
+  canCancel: Schema.Boolean,
+});
+export type FactoryAttention = typeof FactoryAttention.Type;
+
+export const FactoryPullRequestSummary = Schema.Struct({
+  number: PositiveInt,
+  url: Schema.String,
+  state: Schema.Literals(["open", "closed", "merged"]),
+  checks: Schema.Literals(["passing", "failing", "pending", "none"]),
+});
+
+/** One card: everything the board draws and nothing it does not. */
+export const FactoryCard = Schema.Struct({
+  taskId: FactoryTaskId,
+  projectId: ProjectId,
+  number: PositiveInt,
+  /** Prefix and number, as `SF-12`. */
+  key: Schema.String,
+  title: Schema.String,
+  priority: FactoryPriority,
+  labels: Schema.Array(Schema.String),
+  column: FactoryColumn,
+  /** "Build · try 2", "Waiting for your approval"; null before a run. */
+  stageLabel: Schema.NullOr(Schema.String),
+  /** In Ready: how many Ready tasks of this instance start before this one; null elsewhere. */
+  queuePosition: Schema.NullOr(NonNegativeInt),
+  attention: Schema.NullOr(FactoryAttention),
+  failed: Schema.Boolean,
+  criteria: Schema.Struct({ passed: NonNegativeInt, total: NonNegativeInt }),
+  pullRequest: Schema.NullOr(FactoryPullRequestSummary),
+  waitingUntil: Schema.NullOr(IsoDateTime),
+  /** What `factory.task.move` and `update` take as `expectedRevision`. */
+  revision: NonNegativeInt,
+  updatedAt: IsoDateTime,
+});
+export type FactoryCard = typeof FactoryCard.Type;
+
+export const FactoryDefinitionProblem = Schema.Struct({
+  severity: Schema.Literals(["error", "warning"]),
+  /** Stable code a client may translate, as `unknown-stage`. */
+  code: Schema.String,
+  /** One plain-words sentence, written by the server in English. */
+  message: Schema.String,
+  file: Schema.optionalKey(Schema.String),
+  path: Schema.optionalKey(Schema.String),
+  line: Schema.optionalKey(PositiveInt),
+});
+export type FactoryDefinitionProblem = typeof FactoryDefinitionProblem.Type;
+
+export const FactoryDefinitionVersion = Schema.Struct({
+  hash: Schema.String,
+  ordinal: PositiveInt,
+  commitSha: Schema.NullOr(Schema.String),
+  dirty: Schema.Boolean,
+  createdAt: IsoDateTime,
+});
+export type FactoryDefinitionVersion = typeof FactoryDefinitionVersion.Type;
+
+/** The project's factory as the board header and setup banner need it. */
+export const FactoryProjectState = Schema.Struct({
+  projectId: ProjectId,
+  title: Schema.String,
+  taskPrefix: Schema.String,
+  enabled: Schema.Boolean,
+  definition: Schema.Struct({
+    current: Schema.NullOr(FactoryDefinitionVersion),
+    /** Errors of the folder on disk, when it is not the current version. */
+    problems: Schema.Array(FactoryDefinitionProblem),
+    checkedAt: Schema.NullOr(IsoDateTime),
+  }),
+  runs: Schema.Struct({
+    autoStart: Schema.Boolean,
+    backlogToReady: Schema.Boolean,
+    running: NonNegativeInt,
+  }),
+  /** The cap this instance grants this project's stages. */
+  permissionCap: RuntimeMode,
+  /** The highest mode the definition asks for; may exceed the cap. */
+  permissionRequested: RuntimeMode,
+  instance: Schema.Struct({
+    label: Schema.String,
+    sealed: Schema.Boolean,
+    maxConcurrentRuns: PositiveInt,
+    running: NonNegativeInt,
+  }),
+  revision: NonNegativeInt,
+});
+export type FactoryProjectState = typeof FactoryProjectState.Type;
+
+export class FactoryRequestError extends Schema.TaggedError<FactoryRequestError>()(
+  "FactoryRequestError",
+  {
+    reason: Schema.Literals([
+      "factory-disabled",
+      "project-not-enabled",
+      "not-found",
+      "invalid-input",
+      "stale",
+      "move-refused",
+      "setup-problem",
+      "request-reused",
+    ]),
+    message: Schema.String,
+    taskId: Schema.optionalKey(FactoryTaskId),
+    refusal: Schema.optionalKey(
+      Schema.Literals([
+        "moves-on-its-own",
+        "only-backlog-or-ready",
+        "locked-while-running",
+        "archived",
+      ]),
+    ),
+  },
+) {}
+
+const FactoryError = Schema.Union([FactoryRequestError, EnvironmentAuthorizationError]);
+
+export const FactoryBoardCounts = Schema.Struct({
+  backlog: NonNegativeInt,
+  ready: NonNegativeInt,
+  working: NonNegativeInt,
+  needsYou: NonNegativeInt,
+  inReview: NonNegativeInt,
+  done: NonNegativeInt,
+});
+export type FactoryBoardCounts = typeof FactoryBoardCounts.Type;
+
+export const FactoryBoardSubscribeInput = Schema.Struct({
+  projectId: ProjectId,
+  /** The last sequence this client applied; omit for a fresh snapshot. */
+  afterSequence: Schema.optionalKey(NonNegativeInt),
+});
+export type FactoryBoardSubscribeInput = typeof FactoryBoardSubscribeInput.Type;
+
+export const FactoryBoardStreamItem = Schema.Union([
+  /** Everything the board shows as of `snapshotSequence`. Replaces what the client holds. */
+  Schema.Struct({
+    kind: Schema.Literal("snapshot"),
+    snapshotSequence: NonNegativeInt,
+    project: FactoryProjectState,
+    cards: Schema.Array(FactoryCard),
+    counts: FactoryBoardCounts,
+  }),
+  /** The snapshot or replay is complete; what follows is live. */
+  Schema.Struct({ kind: Schema.Literal("synchronized") }),
+  /** One task's card as it is now. Insert or replace by taskId. */
+  Schema.Struct({
+    kind: Schema.Literal("card.upserted"),
+    sequence: NonNegativeInt,
+    card: FactoryCard,
+  }),
+  Schema.Struct({
+    kind: Schema.Literal("card.removed"),
+    sequence: NonNegativeInt,
+    taskId: FactoryTaskId,
+  }),
+  /** The project's header state. Carries no sequence: it is re-sent whole on every change. */
+  Schema.Struct({
+    kind: Schema.Literal("project.updated"),
+    project: FactoryProjectState,
+  }),
+]);
+export type FactoryBoardStreamItem = typeof FactoryBoardStreamItem.Type;
+
+export const FactoryPipelineStep = Schema.Struct({
+  stage: FactoryName,
+  title: Schema.String,
+  kind: Schema.Literals(["agent", "check", "gate", "pr"]),
+  state: Schema.Literals(["done", "now", "gate", "skipped", "failed", "todo"]),
+  iterations: NonNegativeInt,
+});
+
+export const FactoryCriterionState = Schema.Struct({
+  ...FactoryCriterion.fields,
+  verdict: FactoryVerdict,
+  evidence: Schema.NullOr(Schema.String),
+  fromStage: Schema.NullOr(FactoryName),
+});
+
+export const FactoryTaskDetail = Schema.Struct({
+  card: FactoryCard,
+  description: Schema.String,
+  criteria: Schema.Array(FactoryCriterionState),
+  pipeline: Schema.Array(FactoryPipelineStep),
+  repository: Schema.String,
+  baseBranch: Schema.String,
+  branch: Schema.NullOr(Schema.String),
+  extraGates: Schema.Array(FactoryName),
+  definition: Schema.NullOr(FactoryDefinitionVersion),
+  attempt: NonNegativeInt,
+  runId: Schema.NullOr(Schema.String),
+  instanceLabel: Schema.String,
+  createdAt: IsoDateTime,
+  startedAt: Schema.NullOr(IsoDateTime),
+  finishedAt: Schema.NullOr(IsoDateTime),
+  archived: Schema.Boolean,
+});
+export type FactoryTaskDetail = typeof FactoryTaskDetail.Type;
+
+export const FactoryTimelineEntry = Schema.Struct({
+  sequence: NonNegativeInt,
+  at: IsoDateTime,
+  kind: Schema.String,
+  actor: Schema.Literals(["owner", "factory", "coordinator", "agent", "engine"]),
+  tone: Schema.Literals(["muted", "info", "ok", "warn", "err"]),
+  /** One line, written by the server in English. */
+  text: Schema.String,
+  link: Schema.NullOr(
+    Schema.Struct({
+      threadId: Schema.optionalKey(ThreadId),
+      url: Schema.optionalKey(Schema.String),
+    }),
+  ),
+  data: Schema.Json,
+});
+export type FactoryTimelineEntry = typeof FactoryTimelineEntry.Type;
+
+export const FactoryTaskSubscribeInput = Schema.Struct({
+  projectId: ProjectId,
+  /** By number, as the URL carries it. */
+  number: PositiveInt,
+  afterSequence: Schema.optionalKey(NonNegativeInt),
+});
+export type FactoryTaskSubscribeInput = typeof FactoryTaskSubscribeInput.Type;
+
+export const FactoryTaskStreamItem = Schema.Union([
+  Schema.Struct({
+    kind: Schema.Literal("snapshot"),
+    snapshotSequence: NonNegativeInt,
+    task: FactoryTaskDetail,
+    timeline: Schema.Array(FactoryTimelineEntry),
+  }),
+  Schema.Struct({ kind: Schema.Literal("synchronized") }),
+  Schema.Struct({
+    kind: Schema.Literal("timeline.appended"),
+    sequence: NonNegativeInt,
+    entry: FactoryTimelineEntry,
+  }),
+  /** The task as it is now. Replaces the detail; never a partial patch. */
+  Schema.Struct({
+    kind: Schema.Literal("task.updated"),
+    sequence: NonNegativeInt,
+    task: FactoryTaskDetail,
+  }),
+]);
+export type FactoryTaskStreamItem = typeof FactoryTaskStreamItem.Type;
+
+const Command = <F extends Schema.Struct.Fields>(fields: F) =>
+  Schema.Struct({ requestId: FactoryRequestId, ...fields });
+
+export const FactoryCommandAck = Schema.Struct({
+  /** The event this command wrote; the stream delivers it with this sequence. */
+  sequence: NonNegativeInt,
+  /** True when this requestId had already been applied and this is its first answer again. */
+  replayed: Schema.Boolean,
+});
+export type FactoryCommandAck = typeof FactoryCommandAck.Type;
+
+const TaskTitle = TrimmedNonEmptyString.check(Schema.isMaxLength(200));
+const TaskDescription = TrimmedString.check(Schema.isMaxLength(20_000));
+const TaskLabels = Schema.Array(TrimmedNonEmptyString.check(Schema.isMaxLength(40))).check(
+  Schema.isMaxLength(10),
+);
+
+export const FactoryTaskCreateInput = Command({
+  projectId: ProjectId,
+  title: TaskTitle,
+  description: Schema.optionalKey(TaskDescription),
+  /** In order; ids AC1.. are given by the server. */
+  acceptanceCriteria: Schema.optionalKey(
+    Schema.Array(TrimmedNonEmptyString.check(Schema.isMaxLength(500))).check(
+      Schema.isMaxLength(30),
+    ),
+  ),
+  priority: Schema.optionalKey(FactoryPriority),
+  labels: Schema.optionalKey(TaskLabels),
+  /** Defaults from the project's checkout. */
+  baseBranch: Schema.optionalKey(TrimmedNonEmptyString),
+});
+export type FactoryTaskCreateInput = typeof FactoryTaskCreateInput.Type;
+
+export const FactoryTaskCreateResult = Schema.Struct({
+  ...FactoryCommandAck.fields,
+  taskId: FactoryTaskId,
+  number: PositiveInt,
+  key: Schema.String,
+  column: Schema.Literals(["backlog", "ready"]),
+});
+export type FactoryTaskCreateResult = typeof FactoryTaskCreateResult.Type;
+
+export const FactoryTaskUpdateInput = Command({
+  taskId: FactoryTaskId,
+  expectedRevision: NonNegativeInt,
+  patch: Schema.Struct({
+    title: Schema.optionalKey(TaskTitle),
+    description: Schema.optionalKey(TaskDescription),
+    /** The whole list. Keep an id to keep a criterion; omit it for a new one. */
+    acceptanceCriteria: Schema.optionalKey(
+      Schema.Array(
+        Schema.Struct({
+          id: Schema.optionalKey(FactoryCriterion.fields.id),
+          text: FactoryCriterion.fields.text,
+        }),
+      ).check(Schema.isMaxLength(30)),
+    ),
+    priority: Schema.optionalKey(FactoryPriority),
+    labels: Schema.optionalKey(TaskLabels),
+    baseBranch: Schema.optionalKey(TrimmedNonEmptyString),
+  }),
+});
+export type FactoryTaskUpdateInput = typeof FactoryTaskUpdateInput.Type;
+
+export const FactoryTaskUpdateResult = Schema.Struct({
+  ...FactoryCommandAck.fields,
+  revision: NonNegativeInt,
+});
+
+export const FactoryTaskMoveInput = Command({
+  taskId: FactoryTaskId,
+  expectedRevision: NonNegativeInt,
+  to: FactoryColumn,
+});
+export type FactoryTaskMoveInput = typeof FactoryTaskMoveInput.Type;
+
+export const FactoryTaskMoveResult = Schema.Struct({
+  ...FactoryCommandAck.fields,
+  column: FactoryColumn,
+  revision: NonNegativeInt,
+  /** True when the move to Ready also started the run. Always false until runs exist. */
+  started: Schema.Boolean,
+});
+export type FactoryTaskMoveResult = typeof FactoryTaskMoveResult.Type;
+
+export const FactoryDefinitionReadInput = Schema.Struct({ projectId: ProjectId });
+
+export const FactoryDefinitionFile = Schema.Struct({
+  /** Relative to the definition folder, forward slashes: `workflows/default.yaml`. */
+  path: Schema.String,
+  content: Schema.String,
+});
+
+export const FactoryDefinitionReadResult = Schema.Struct({
+  folder: Schema.String,
+  exists: Schema.Boolean,
+  files: Schema.Array(FactoryDefinitionFile),
+  /** Hash of the files as read. */
+  diskHash: Schema.String,
+  current: Schema.NullOr(FactoryDefinitionVersion),
+  problems: Schema.Array(FactoryDefinitionProblem),
+});
+export type FactoryDefinitionReadResult = typeof FactoryDefinitionReadResult.Type;
+
+export const FactoryTaskPrefix = Schema.String.check(Schema.isPattern(/^[A-Z][A-Z0-9]{0,7}$/));
+
+export const FactoryProjectEnableInput = Command({
+  projectId: ProjectId,
+  taskPrefix: Schema.optionalKey(FactoryTaskPrefix),
+});
+export type FactoryProjectEnableInput = typeof FactoryProjectEnableInput.Type;
+
+export const FactoryBoardSubscribeRpc = Rpc.make(FACTORY_WS_METHODS.boardSubscribe, {
+  payload: FactoryBoardSubscribeInput,
+  success: FactoryBoardStreamItem,
+  error: FactoryError,
+  stream: true,
+});
+
+export const FactoryTaskSubscribeRpc = Rpc.make(FACTORY_WS_METHODS.taskSubscribe, {
+  payload: FactoryTaskSubscribeInput,
+  success: FactoryTaskStreamItem,
+  error: FactoryError,
+  stream: true,
+});
+
+export const FactoryTaskCreateRpc = Rpc.make(FACTORY_WS_METHODS.taskCreate, {
+  payload: FactoryTaskCreateInput,
+  success: FactoryTaskCreateResult,
+  error: FactoryError,
+});
+
+export const FactoryTaskUpdateRpc = Rpc.make(FACTORY_WS_METHODS.taskUpdate, {
+  payload: FactoryTaskUpdateInput,
+  success: FactoryTaskUpdateResult,
+  error: FactoryError,
+});
+
+export const FactoryTaskMoveRpc = Rpc.make(FACTORY_WS_METHODS.taskMove, {
+  payload: FactoryTaskMoveInput,
+  success: FactoryTaskMoveResult,
+  error: FactoryError,
+});
+
+export const FactoryDefinitionReadRpc = Rpc.make(FACTORY_WS_METHODS.definitionRead, {
+  payload: FactoryDefinitionReadInput,
+  success: FactoryDefinitionReadResult,
+  error: FactoryError,
+});
+
+export const FactoryProjectEnableRpc = Rpc.make(FACTORY_WS_METHODS.projectEnable, {
+  payload: FactoryProjectEnableInput,
+  success: FactoryCommandAck,
+  error: FactoryError,
+});
