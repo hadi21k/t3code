@@ -46,7 +46,7 @@ The brief steers it: one `pass` verdict per `- AC<n>:` line; `[replay:fail:<stag
 
 A coordinator turn takes the default next stage its brief names. In the task's description, `[replay:skip]` skips an optional stage, `[replay:question:<text>]` asks the owner that question at the first decision, and `[replay:wrong-move]` names a stage that does not exist at the first decision, so the run refuses it three times and takes the default.
 
-`T3CODE_FACTORY_FAKE_FORGE=<file>` makes the factory keep its pull requests in that JSON file instead of opening real ones; add a comment or set `state` to `merged` in the file to drive the review loop. `T3CODE_FACTORY_PR_LOOK_EVERY` (for example `20 seconds`) shortens the 30 minutes between looks at a pull request.
+`T3CODE_FACTORY_FAKE_FORGE=<file>` makes the factory keep its pull requests in that JSON file instead of opening real ones (leave the file absent or start it as `{"next":1,"pullRequests":[]}`); add a comment or set `state` to `merged` in the file to drive the review loop. `T3CODE_FACTORY_PR_LOOK_EVERY` (for example `20 seconds`) shortens the 30 minutes between looks at a pull request.
 
 ## Private defaults
 
