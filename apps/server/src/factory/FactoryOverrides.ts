@@ -177,8 +177,11 @@ export function layerFactoryOverrides(
   };
   // Own keys only: an agent may be named like an Object member, such as "constructor".
   const models = new Map(Object.entries(overrides.models ?? {}));
+  // "coordinator" names the coordinator's role only when no agent is literally called that.
+  const roleKey = !facts.agents.has("coordinator");
   const modelFor = (agent: string) =>
-    models.get(agent) ?? (agent === facts.coordinator ? models.get("coordinator") : undefined);
+    models.get(agent) ??
+    (roleKey && agent === facts.coordinator ? models.get("coordinator") : undefined);
   for (const name of Object.keys(overrides.models ?? {}))
     if (!facts.agents.has(name) && !(name === "coordinator" && facts.coordinator !== null))
       ignored.push(`models.${name}`);

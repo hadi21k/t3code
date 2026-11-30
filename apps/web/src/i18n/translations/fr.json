@@ -5768,7 +5768,7 @@
   "c6040e1da0188a3d": "Markdown. Les instructions système propres à l'agent.",
   "0246f296a9647801": "Outils",
   "2a3d894cdcc3b29e": "Aucun choisi : l'ensemble par défaut de Claude Code",
-  "63c002c9cf671e2f": "Pas encore de compétences dans .factory/skills/",
+  "3e90360e13242d88": "Pas encore de skills dans {folder}",
   "66a6c4e925ec629b": "Absent du dossier des skills",
   "724baefb1716842b": "Serveurs MCP",
   "693ca4253367a4b4": "Serveurs configurés sur cette instance ; les fichiers ne font que les nommer",
@@ -5777,9 +5777,11 @@
   "ca75f1e9f58aba8d": "Assistants qu'il peut lancer",
   "3fc84af9e9422386": "Pas encore d'autres agents",
   "a39841906f0bfe7e": "Aucun par défaut",
+  "6925ccb3fe967538": "Ne peut pas se lancer lui-même",
   "fc8ad2b64f6e3d59": "Agent introuvable",
   "4949497349754992": "Son fil reçoit {tools, plural, =0 {les outils par défaut de Claude Code} one {{tools} outil} other {{tools} outils}}, {skills, plural, =0 {aucune compétence propre} one {{skills} compétence} other {{skills} compétences}}, {servers, plural, =0 {aucun serveur MCP propre} one {{servers} serveur MCP} other {{servers} serveurs MCP}} et peut lancer {helpers, plural, =0 {aucun assistant} one {{helpers} assistant} other {{helpers} assistants}}.",
   "76dc0a33820e4b20": "Ajouter un agent",
+  "fcd31ed52c7a446a": "Chargement des fichiers enregistrés…",
   "2666ca97791f474e": "Utilisé par aucune étape",
   "a6593c19052bca89": "Nouvel agent",
   "6e5c247d99532749": [
@@ -5936,7 +5938,15 @@
   ],
   "c8e5d8e9e51be6fb": "Recharger",
   "9e82db7e79fd33c6": "Tu peux consulter ce setup mais pas le modifier : l'enregistrement exige la permission d'exécuter des commandes sur cet environnement, car les fichiers contiennent les commandes que la factory exécute.",
-  "7a48490ba79cb3b9": "Ce projet n'a pas encore de dossier .factory",
+  "132f9d9feaef5131": [
+    "Ce projet n'a pas encore de dossier ",
+    {
+      "i": 1,
+      "k": "_gt_value_1",
+      "v": "v"
+    },
+    ""
+  ],
   "06b6b6859d0b0c20": "Ajoutes-en un au dépôt avec factory.yaml, un workflow et ses agents. Cette page le modifie dès qu'il est là.",
   "0f76a2ffa2f2a770": "Agents",
   "3ab361f02f6be0a0": "Workflow et vérifications",

@@ -5768,7 +5768,7 @@
   "c6040e1da0188a3d": "Markdown. Die eigenen Systemanweisungen des Agenten.",
   "0246f296a9647801": "Tools",
   "2a3d894cdcc3b29e": "Keine ausgewählt: Standardsatz von Claude Code",
-  "63c002c9cf671e2f": "Noch keine Skills in .factory/skills/",
+  "3e90360e13242d88": "Noch keine Skills in {folder}",
   "66a6c4e925ec629b": "Nicht im Skills-Ordner",
   "724baefb1716842b": "MCP-Server",
   "693ca4253367a4b4": "Auf dieser Instanz eingerichtete Server; die Dateien nennen sie nur",
@@ -5777,9 +5777,11 @@
   "ca75f1e9f58aba8d": "Helfer, die er starten darf",
   "3fc84af9e9422386": "Noch keine anderen Agenten",
   "a39841906f0bfe7e": "Standardmäßig keine",
+  "6925ccb3fe967538": "Kann sich nicht selbst starten",
   "fc8ad2b64f6e3d59": "Kein solcher Agent",
   "4949497349754992": "Sein Thread erhält {tools, plural, =0 {die Standard-Tools von Claude Code} one {{tools} Tool} other {{tools} Tools}}, {skills, plural, =0 {keine eigenen Skills} one {{skills} Skill} other {{skills} Skills}}, {servers, plural, =0 {keine eigenen MCP-Server} one {{servers} MCP-Server} other {{servers} MCP-Server}} und darf {helpers, plural, =0 {keine Helfer} one {{helpers} Helfer} other {{helpers} Helfer}} starten.",
   "76dc0a33820e4b20": "Agent hinzufügen",
+  "fcd31ed52c7a446a": "Gespeicherte Dateien werden geladen…",
   "2666ca97791f474e": "Von keiner Phase verwendet",
   "a6593c19052bca89": "Neuer Agent",
   "6e5c247d99532749": [
@@ -5936,7 +5938,15 @@
   ],
   "c8e5d8e9e51be6fb": "Neu laden",
   "9e82db7e79fd33c6": "Du kannst dieses Setup ansehen, aber nicht ändern: Zum Speichern ist die Berechtigung nötig, Befehle in dieser Umgebung auszuführen, da die Dateien die Befehle enthalten, die die Factory ausführt.",
-  "7a48490ba79cb3b9": "Dieses Projekt hat noch keinen .factory-Ordner",
+  "132f9d9feaef5131": [
+    "Dieses Projekt hat noch keinen Ordner ",
+    {
+      "i": 1,
+      "k": "_gt_value_1",
+      "v": "v"
+    },
+    ""
+  ],
   "06b6b6859d0b0c20": "Füge dem Repository einen mit factory.yaml, einem Workflow und seinen Agenten hinzu. Diese Seite bearbeitet ihn, sobald er vorhanden ist.",
   "0f76a2ffa2f2a770": "Agenten",
   "3ab361f02f6be0a0": "Workflow und Prüfungen",

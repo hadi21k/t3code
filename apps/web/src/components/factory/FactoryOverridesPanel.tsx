@@ -29,12 +29,18 @@ import { useAtomCommand } from "~/state/use-atom-command";
 import { factoryFailureMessage, newFactoryRequestId } from "./factoryBoard.logic";
 import { FACTORY_RUNTIME_MODES, factoryAgentsOf, modeLabel } from "./factorySetup.logic";
 
-type ModelDraft = { readonly instanceId: string; readonly model: string };
+/** The two fields the form edits, over whatever else a stored override holds (its options). */
+type ModelDraft = {
+  readonly instanceId: string;
+  readonly model: string;
+  readonly rest: Readonly<Record<string, unknown>>;
+};
 
-const modelOf = (value: unknown): ModelDraft | null =>
-  typeof value === "object" && value !== null && "model" in value && "instanceId" in value
-    ? { instanceId: String(value.instanceId), model: String(value.model) }
-    : null;
+const modelOf = (value: unknown): ModelDraft | null => {
+  if (typeof value !== "object" || value === null || Array.isArray(value)) return null;
+  const { instanceId, model, ...rest } = value as Record<string, unknown>;
+  return { instanceId: String(instanceId ?? ""), model: String(model ?? ""), rest };
+};
 
 /**
  * Personal overrides: kept in this instance's project settings and never written to the
@@ -87,21 +93,33 @@ export function FactoryOverridesPanel({
       </p>
     );
 
-  const agents = factoryAgentsOf(data.files);
+  // Rows and names come from the version new tasks start with, as the server checks them; the
+  // files on disk may be invalid meanwhile.
+  const agents = effective.agents;
+  const filesByAgent = new Map(factoryAgentsOf(data.files).map((agent) => [agent.name, agent]));
   // Options come from the repository's own cap, so a saved override can always be changed back.
   const repositoryCap = effective.repositoryMaxRuntimeMode;
   const lowerModes = FACTORY_RUNTIME_MODES.slice(
     0,
     FACTORY_RUNTIME_MODES.findIndex((mode) => mode.id === repositoryCap),
   );
-  const agentNames = new Set([...agents.map((agent) => agent.name), "coordinator"]);
+  const agentNames = new Set([
+    ...agents.map((agent) => agent.name),
+    ...(effective.ignored.includes("models.coordinator") ? [] : ["coordinator"]),
+  ]);
   const gateNames = new Set(effective.gates.map((gate) => gate.stage));
 
   const submit = async () => {
     // Overrides naming what the setup no longer has do nothing, so a save drops them.
-    const keptModels = [...models.entries()].filter(
-      ([agent, model]) => agentNames.has(agent) && (model.instanceId !== "" || model.model !== ""),
-    );
+    const keptModels = [...models.entries()]
+      .filter(
+        ([agent, model]) =>
+          agentNames.has(agent) && (model.instanceId !== "" || model.model !== ""),
+      )
+      .map(([agent, model]) => [
+        agent,
+        { ...model.rest, instanceId: model.instanceId, model: model.model },
+      ]);
     const keptGates = [...gates].filter((stage) => gateNames.has(stage));
     const keptMode = lowerModes.some((mode) => mode.id === maxMode) ? maxMode : "";
     const overrides: FactoryOverrides = {
@@ -173,8 +191,9 @@ export function FactoryOverridesPanel({
         </h2>
         <div className="flex flex-col divide-y rounded-xl border">
           {agents.map((agent) => {
-            const repository = readFactoryAgent(agent.content).model;
-            const override = models.get(agent.name) ?? { instanceId: "", model: "" };
+            const file = filesByAgent.get(agent.name);
+            const repository = file === undefined ? null : readFactoryAgent(file.content).model;
+            const override = models.get(agent.name) ?? { instanceId: "", model: "", rest: {} };
             const set = (patch: Partial<ModelDraft>) =>
               setModels(new Map(models).set(agent.name, { ...override, ...patch }));
             return (
