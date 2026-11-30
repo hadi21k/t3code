@@ -594,6 +594,53 @@ function makeMockRuntime(input: {
     });
 }
 
+it.effect("sends the thread's agent profile in session/new only to an agent that declared it", () =>
+  Effect.gen(function* () {
+    const captured: Array<AcpAdapterV2RuntimeInput> = [];
+    const instanceId = ProviderInstanceId.make("acp-agent-profile");
+    const adapter = yield* makeAcpAdapterV2({
+      instanceId,
+      flavor: {
+        driver: ACP_TEST_DRIVER,
+        capabilities: AcpProviderCapabilitiesV2,
+        makeRuntime: (runtimeInput) => {
+          captured.push(runtimeInput);
+          return Effect.fail(
+            new EffectAcpErrors.AcpSpawnError({ command: "acp-agent", cause: "stopped by test" }),
+          );
+        },
+      },
+      selfInvocation: yield* resolveSelfInvocation(),
+    });
+    const profile = { instructions: "Review only.", tools: ["Read"] };
+    const open = (agentProfile?: typeof profile) =>
+      adapter
+        .openSession({
+          threadId: ThreadId.make("thread-acp-agent-profile"),
+          providerSessionId: ProviderSessionId.make("provider-session-acp-agent-profile"),
+          modelSelection: { instanceId, model: "default" },
+          runtimePolicy: ProviderAdapter.ProviderAdapterV2RuntimePolicy.make({
+            runtimeMode: "full-access",
+            interactionMode: "default",
+            cwd: process.cwd(),
+          }),
+          ...(agentProfile === undefined ? {} : { agentProfile }),
+        })
+        .pipe(Effect.scoped, Effect.exit);
+    yield* open(profile);
+    yield* open();
+    const declared = {
+      protocolVersion: 1,
+      agentCapabilities: { _meta: { "t3code/agentProfiles": true } },
+    };
+    assert.deepStrictEqual(captured[0]?.sessionMeta?.(declared), {
+      "t3code/agentProfile": profile,
+    });
+    assert.equal(captured[0]?.sessionMeta?.({ protocolVersion: 1 }), undefined);
+    assert.equal(captured[1]?.sessionMeta, undefined);
+  }).pipe(Effect.provide(layerTest)),
+);
+
 it.effect("detaches owned ACP processes on POSIX hosts but not on Windows", () =>
   Effect.gen(function* () {
     for (const [platform, expected] of [

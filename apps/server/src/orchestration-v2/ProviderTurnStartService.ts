@@ -1173,6 +1173,9 @@ export const layer: Layer.Layer<
                 initialProviderItemIdentityVersion:
                   providerThread.nativeMetadata.itemIdentityVersion,
               }),
+          ...(projection.thread.agentProfile === undefined
+            ? {}
+            : { agentProfile: projection.thread.agentProfile }),
         }),
       );
       if (sessionResult._tag === "Failure") {

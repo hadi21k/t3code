@@ -1,6 +1,7 @@
 // @effect-diagnostics nodeBuiltinImport:off
 
 import {
+  AgentProfile,
   type ChatAttachment,
   type ModelSelection,
   type OrchestrationV2ConversationMessage,
@@ -1100,6 +1101,17 @@ function isCompactCommand(message: ProviderAdapter.ProviderAdapterV2TurnMessage)
   return /^\/compact(?:\s|$)/.test(message.text.trim()) && message.attachments.length === 0;
 }
 
+const encodeAgentProfile = Schema.encodeSync(Schema.toCodecJson(AgentProfile));
+
+/** An agent takes a thread's profile in `session/new` `_meta` only when it opts in here. */
+export function declaresAgentProfiles(
+  initializeResult: EffectAcpSchema.InitializeResponse,
+): boolean {
+  return (
+    unknownRecord(initializeResult.agentCapabilities?._meta)?.["t3code/agentProfiles"] === true
+  );
+}
+
 function negotiatedCapabilities(
   base: OrchestrationV2ProviderCapabilities,
   started: AcpSessionRuntime.AcpSessionRuntimeStartResult,
@@ -1133,6 +1145,7 @@ function negotiatedCapabilities(
     tools: {
       ...base.tools,
       supportsMcpTools: true,
+      supportsAgentProfiles: declaresAgentProfiles(started.initializeResult),
     },
     checkpointing: {
       ...base.checkpointing,
@@ -2606,12 +2619,22 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
   const driver = flavor.driver;
   const continuationRequests = options.continuationRequests;
 
+  // Learned from the first session's `initialize`; until then a thread with a profile is refused.
+  const agentProfilesDeclared = yield* Ref.make(false);
   const readCapabilities = Effect.gen(function* () {
-    if (flavor.supportsNativeGoals === undefined) return flavor.capabilities;
+    const capabilities: OrchestrationV2ProviderCapabilities = (yield* Ref.get(
+      agentProfilesDeclared,
+    ))
+      ? {
+          ...flavor.capabilities,
+          tools: { ...flavor.capabilities.tools, supportsAgentProfiles: true },
+        }
+      : flavor.capabilities;
+    if (flavor.supportsNativeGoals === undefined) return capabilities;
     return {
-      ...flavor.capabilities,
+      ...capabilities,
       turns: {
-        ...flavor.capabilities.turns,
+        ...capabilities.turns,
         supportsNativeGoals: yield* flavor.supportsNativeGoals,
       },
     };
@@ -3589,6 +3612,8 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
           onTermination: AcpAdapterV2RuntimeInput["onTermination"] = () =>
             handleRuntimeTerminationAtGeneration(runtimeGeneration),
         ): AcpAdapterV2RuntimeInput => {
+          const agentProfile =
+            input.agentProfile === undefined ? undefined : encodeAgentProfile(input.agentProfile);
           return {
             cwd: input.runtimePolicy.cwd ?? process.cwd(),
             runtimePolicy: input.runtimePolicy,
@@ -3603,6 +3628,14 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
               : { processEnvironment: mcpContext.processEnvironment }),
             ...(resumeSessionId === undefined ? {} : { resumeSessionId }),
             interruptPromptOnCancel: flavor.interruptPromptOnCancel ?? false,
+            ...(agentProfile === undefined
+              ? {}
+              : {
+                  sessionMeta: (initializeResult: EffectAcpSchema.InitializeResponse) =>
+                    declaresAgentProfiles(initializeResult)
+                      ? { "t3code/agentProfile": agentProfile }
+                      : undefined,
+                }),
             clientCapabilities: {
               fs: {
                 readTextFile: flavor.clientFileSystem !== undefined,
@@ -9303,6 +9336,9 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
         yield* setActiveSessionSetup(started);
         rememberTerminalEnvironment(started.sessionId, yield* readMcpContext(input.threadId));
         yield* runtime.drainEvents;
+        if (declaresAgentProfiles(started.initializeResult)) {
+          yield* Ref.set(agentProfilesDeclared, true);
+        }
         const steersWithPrompt = flavor.steersWithPrompt?.(started.initializeResult) === true;
         const capabilities = negotiatedCapabilities(
           yield* readCapabilities,

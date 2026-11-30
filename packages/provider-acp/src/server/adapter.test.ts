@@ -1,6 +1,19 @@
 import { describe, expect, it } from "vite-plus/test";
 
-import { acpUnnamedTextEndsInsideCode } from "./adapter.ts";
+import { acpUnnamedTextEndsInsideCode, declaresAgentProfiles } from "./adapter.ts";
+
+describe("declaresAgentProfiles", () => {
+  it("is true only when initialize sets the flag to true", () => {
+    const withMeta = (meta?: Record<string, boolean>) =>
+      meta === undefined
+        ? { protocolVersion: 1 }
+        : { protocolVersion: 1, agentCapabilities: { _meta: meta } };
+    expect(declaresAgentProfiles(withMeta({ "t3code/agentProfiles": true }))).toBe(true);
+    expect(declaresAgentProfiles(withMeta())).toBe(false);
+    expect(declaresAgentProfiles(withMeta({}))).toBe(false);
+    expect(declaresAgentProfiles(withMeta({ "t3code/agentProfiles": false }))).toBe(false);
+  });
+});
 
 describe("acpUnnamedTextEndsInsideCode", () => {
   it("detects text ending inside an unclosed inline code span or code fence", () => {

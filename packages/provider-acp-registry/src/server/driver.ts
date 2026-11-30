@@ -5,6 +5,7 @@ import {
   type AcpRegistryOperationError,
   type AcpRegistryProbeModel,
   type CustomModelSetting,
+  type OrchestrationV2ProviderCapabilities,
   type ServerProvider,
   type ServerProviderModel,
 } from "@t3tools/contracts";
@@ -260,6 +261,27 @@ function acpRegistrySnapshotReadiness(
         message: inspection.message,
       };
   }
+}
+
+/**
+ * `thread.create` checks a profile before any session exists, so the instance reports agent
+ * profiles as soon as the status probe's `initialize` declared them.
+ */
+export function withProbedAgentProfiles<
+  E,
+  Adapter extends {
+    readonly getCapabilities: () => Effect.Effect<OrchestrationV2ProviderCapabilities, E>;
+  },
+>(adapter: Adapter, probedAgentProfiles: Effect.Effect<boolean>): Adapter {
+  return {
+    ...adapter,
+    getCapabilities: () =>
+      Effect.zipWith(adapter.getCapabilities(), probedAgentProfiles, (capabilities, probed) =>
+        probed
+          ? { ...capabilities, tools: { ...capabilities.tools, supportsAgentProfiles: true } }
+          : capabilities,
+      ),
+  };
 }
 
 interface SnapshotIdentity {
@@ -806,6 +828,7 @@ export const AcpRegistryDriver: ProviderDriver<AcpRegistrySettings, AcpRegistryD
         learned: yield* learnedModelOptions.get,
       });
     });
+    const probedAgentProfiles = yield* Ref.make(false);
     const enrichProvider = Effect.fn("AcpRegistryDriver.enrichProvider")(function* (
       publishProbed: (
         provider: ServerProvider,
@@ -840,7 +863,9 @@ export const AcpRegistryDriver: ProviderDriver<AcpRegistrySettings, AcpRegistryD
         (input) =>
           probeAcpRegistryConfiguration(input).pipe(
             Effect.tap((result) =>
-              Ref.set(modelsFromSelectRef, result.modelsFromModelSelect === true),
+              Ref.set(modelsFromSelectRef, result.modelsFromModelSelect === true).pipe(
+                Effect.andThen(Ref.set(probedAgentProfiles, result.probe.agentProfiles === true)),
+              ),
             ),
           ),
       ).pipe(
@@ -1250,7 +1275,10 @@ export const AcpRegistryDriver: ProviderDriver<AcpRegistrySettings, AcpRegistryD
           ),
         )
         .pipe(Effect.andThen(hasRegistryAgent ? catalog.invalidateIndex() : Effect.void)),
-      orchestrationAdapter,
+      orchestrationAdapter: withProbedAgentProfiles(
+        orchestrationAdapter,
+        Ref.get(probedAgentProfiles),
+      ),
       textGeneration: yield* makeAcpRegistryTextGeneration({
         instanceId,
         settings: effectiveConfig,

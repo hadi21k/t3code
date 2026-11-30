@@ -31,6 +31,21 @@ The script never pushes, and stops when local `main` and `origin/main` have dive
 
 Keep the list short: put fork features in new files and change upstream files only where something has to be registered.
 
+## Proving factory runs for free
+
+[`factory-replay-agent.ts`](../../apps/server/scripts/factory-replay-agent.ts) is a scripted ACP agent that finishes a factory stage without a paid model: it submits the stage result through T3's `t3_submit_output` tool and declares agent-profile support, so the factory launches its stages on it. It is not seeded; a test home registers it in `settings.json` and points the setup's agents at it (`model: { instanceId: factoryReplay, model: factory-stage }`):
+
+```json
+"providerInstances": { "factoryReplay": {
+  "driver": "acpRegistry", "displayName": "Factory replay (test)",
+  "config": { "source": "local", "commandPath": "<node>",
+              "commandArgs": ["<checkout>/apps/server/scripts/factory-replay-agent.ts"] } } }
+```
+
+The brief steers it: one `pass` verdict per `- AC<n>:` line; `[replay:fail:<stage title>]` fails that stage; `[replay:blocked]` asks a question; `[replay:write-attempt]` asks to edit a file first in plan mode. A stage titled Build appends to `replay-change.txt`, so the branch has a diff.
+
+`T3CODE_FACTORY_FAKE_FORGE=<file>` makes the factory keep its pull requests in that JSON file instead of opening real ones; add a comment or set `state` to `merged` in the file to drive the review loop. `T3CODE_FACTORY_PR_LOOK_EVERY` (for example `20 seconds`) shortens the 30 minutes between looks at a pull request.
+
 ## Private defaults
 
 - The server sends no usage events unless `T3CODE_TELEMETRY_ENABLED=true` is set.

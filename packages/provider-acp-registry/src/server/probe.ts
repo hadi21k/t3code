@@ -40,6 +40,7 @@ import {
 } from "@t3tools/provider-acp/server/sessionConfig";
 import * as AcpRegistryRuntimeCoordinator from "./AcpRegistryRuntimeCoordinator.ts";
 import * as AcpSessionRuntime from "@t3tools/provider-acp/server/AcpSessionRuntime";
+import { declaresAgentProfiles } from "@t3tools/provider-acp/server/adapter";
 
 const MAX_AUTH_METHODS = 32;
 const MAX_MODELS = 256;
@@ -356,6 +357,7 @@ export function acpRegistryProbeResult(
       ? { agentVersion: boundedText(started.initializeResult.agentInfo.version, MAX_ID_LENGTH) }
       : {}),
     authMethods: normalizeAcpRegistryAuthMethods(started.initializeResult.authMethods, spawn),
+    ...(declaresAgentProfiles(started.initializeResult) ? { agentProfiles: true } : {}),
     sessionManagement: {
       canList: started.initializeResult.agentCapabilities?.sessionCapabilities?.list != null,
       canLoad: started.initializeResult.agentCapabilities?.loadSession === true,

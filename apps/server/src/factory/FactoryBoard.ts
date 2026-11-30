@@ -26,6 +26,7 @@ import {
 } from "./factoryCards.ts";
 import * as FactoryDefinitions from "./FactoryDefinitions.ts";
 import * as FactoryStore from "./FactoryStore.ts";
+import * as FactoryRunView from "./run/FactoryRunView.ts";
 
 /** Past this many missed events a board gets a fresh snapshot instead of a replay. */
 const REPLAY_LIMIT = 500;
@@ -80,6 +81,12 @@ function factoryBoardCounts(cards: ReadonlyArray<FactoryCard>): FactoryBoardCoun
 const make = Effect.gen(function* () {
   const store = yield* FactoryStore.FactoryStore;
   const definitions = yield* FactoryDefinitions.FactoryDefinitions;
+  const runView = yield* Effect.serviceOption(FactoryRunView.FactoryRunView);
+  const cardOf = (task: FactoryStore.FactoryTaskRow, prefix: string) =>
+    Option.match(runView, {
+      onNone: () => Effect.succeed(factoryCardOf(task, prefix)),
+      onSome: (view) => view.card(factoryCardOf(task, prefix), task),
+    });
 
   const location = (context: FactoryViewContext, folder: string) => ({
     projectId: context.project.projectId,
@@ -137,7 +144,7 @@ const make = Effect.gen(function* () {
           ]);
           return {
             project,
-            cards: tasks.map((task) => factoryCardOf(task, project.row.taskPrefix)),
+            cards: yield* Effect.forEach(tasks, (task) => cardOf(task, project.row.taskPrefix)),
           };
         });
 
@@ -158,7 +165,7 @@ const make = Effect.gen(function* () {
             items.push({
               kind: "card.upserted",
               sequence,
-              card: factoryCardOf(task.value, header.row.taskPrefix),
+              card: yield* cardOf(task.value, header.row.taskPrefix),
             });
           }
           return { items, last: events.at(-1)?.seq ?? after };
@@ -239,12 +246,15 @@ const make = Effect.gen(function* () {
             row.definitionHash === null
               ? Option.none()
               : yield* store.getVersion(projectId, row.definitionHash);
-          return factoryTaskDetailOf({
+          const base = factoryTaskDetailOf({
             task: row,
             prefix: project.row.taskPrefix,
             definition: Option.isSome(pinned) ? pinned.value : project.current,
             instanceLabel: context.instance.label,
           });
+          return Option.isNone(runView)
+            ? base
+            : yield* runView.value.detail(base, row, project.row.taskPrefix);
         });
         const high = yield* store.highWater({ taskId });
         const lastSent = yield* Ref.make(high);

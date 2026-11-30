@@ -23,6 +23,10 @@ export const FACTORY_WS_METHODS = {
   definitionRead: "factory.definition.read",
   projectEnable: "factory.project.enable",
   projectUpdate: "factory.project.update",
+  taskCancel: "factory.task.cancel",
+  taskResume: "factory.task.resume",
+  taskChanges: "factory.task.changes",
+  approvalAnswer: "factory.approval.answer",
 } as const;
 
 /** A brand keeps a task id from being passed where a run id is meant. */
@@ -272,6 +276,7 @@ export const FactoryPipelineStep = Schema.Struct({
   state: Schema.Literals(["done", "now", "gate", "skipped", "failed", "todo"]),
   iterations: NonNegativeInt,
 });
+export type FactoryPipelineStep = typeof FactoryPipelineStep.Type;
 
 export const FactoryCriterionState = Schema.Struct({
   ...FactoryCriterion.fields,
@@ -279,6 +284,49 @@ export const FactoryCriterionState = Schema.Struct({
   evidence: Schema.NullOr(Schema.String),
   fromStage: Schema.NullOr(FactoryName),
 });
+export type FactoryCriterionState = typeof FactoryCriterionState.Type;
+
+/** One finished stage of a run, as the task page lists it. Full output stays on the server. */
+export const FactoryStageResult = Schema.Struct({
+  resultId: PositiveInt,
+  stage: Schema.String,
+  title: Schema.String,
+  kind: Schema.Literals(["agent", "check", "pr"]),
+  iteration: PositiveInt,
+  outcome: Schema.Literals(["pass", "fail", "blocked", "error"]),
+  summary: Schema.String,
+  /** The stage's agent thread, opened read-only from the activity tab. */
+  threadId: Schema.NullOr(ThreadId),
+  requestedRuntimeMode: Schema.NullOr(RuntimeMode),
+  runtimeMode: Schema.NullOr(RuntimeMode),
+  endedAt: IsoDateTime,
+});
+export type FactoryStageResult = typeof FactoryStageResult.Type;
+
+export const FactoryAnswerDecision = Schema.Literals([
+  "approve",
+  "request-changes",
+  "reject",
+  "retry",
+  "answer",
+]);
+export type FactoryAnswerDecision = typeof FactoryAnswerDecision.Type;
+
+/** What the owner is asked in Needs you, and the answers it takes. */
+export const FactoryOpenQuestion = Schema.Struct({
+  name: Schema.String,
+  kind: Schema.Literals(["gate", "budget", "question", "commands"]),
+  title: Schema.String,
+  choices: Schema.Array(
+    Schema.Struct({ value: FactoryAnswerDecision, requireReason: Schema.Boolean }),
+  ),
+  /** The exact command text, for a commands approval. */
+  commands: Schema.optionalKey(
+    Schema.Array(Schema.Struct({ check: Schema.String, name: Schema.String, run: Schema.String })),
+  ),
+  askedAt: IsoDateTime,
+});
+export type FactoryOpenQuestion = typeof FactoryOpenQuestion.Type;
 
 export const FactoryTaskDetail = Schema.Struct({
   card: FactoryCard,
@@ -297,6 +345,10 @@ export const FactoryTaskDetail = Schema.Struct({
   startedAt: Schema.NullOr(IsoDateTime),
   finishedAt: Schema.NullOr(IsoDateTime),
   archived: Schema.Boolean,
+  /** Every stage result of the task's runs, oldest first. Absent from older servers. */
+  stages: Schema.optionalKey(Schema.Array(FactoryStageResult)),
+  /** The question the run waits on the owner for, if any. */
+  question: Schema.optionalKey(Schema.NullOr(FactoryOpenQuestion)),
 });
 export type FactoryTaskDetail = typeof FactoryTaskDetail.Type;
 
@@ -438,6 +490,51 @@ export type FactoryTaskMoveResult = typeof FactoryTaskMoveResult.Type;
 export const FactoryTaskArchiveInput = Command({ taskId: FactoryTaskId });
 export type FactoryTaskArchiveInput = typeof FactoryTaskArchiveInput.Type;
 
+/** Stops a running task and returns it to Backlog; refused once its pull request is open. */
+export const FactoryTaskCancelInput = Command({ taskId: FactoryTaskId });
+export type FactoryTaskCancelInput = typeof FactoryTaskCancelInput.Type;
+
+/** Goes on after a stop: a paused stage again, a spent budget once more, or a lost run anew. */
+export const FactoryTaskResumeInput = Command({ taskId: FactoryTaskId });
+export type FactoryTaskResumeInput = typeof FactoryTaskResumeInput.Type;
+
+/** The owner's answer to the question a run waits on. The only way a gate passes. */
+export const FactoryApprovalAnswerInput = Command({
+  taskId: FactoryTaskId,
+  question: TrimmedNonEmptyString.check(Schema.isMaxLength(200)),
+  decision: FactoryAnswerDecision,
+  /** Required for request-changes, reject and a written answer. */
+  comment: Schema.optionalKey(TrimmedString.check(Schema.isMaxLength(4_000))),
+});
+export type FactoryApprovalAnswerInput = typeof FactoryApprovalAnswerInput.Type;
+
+export const FactoryTaskChangesInput = Schema.Struct({
+  projectId: ProjectId,
+  number: PositiveInt,
+});
+export type FactoryTaskChangesInput = typeof FactoryTaskChangesInput.Type;
+
+/** The task branch against its base, and its pull request with checks, read on request. */
+export const FactoryTaskChangesResult = Schema.Struct({
+  branch: Schema.NullOr(Schema.String),
+  baseBranch: Schema.String,
+  files: Schema.Array(
+    Schema.Struct({ path: Schema.String, additions: NonNegativeInt, deletions: NonNegativeInt }),
+  ),
+  patch: Schema.String,
+  truncated: Schema.Boolean,
+  pullRequest: Schema.NullOr(
+    Schema.Struct({
+      number: PositiveInt,
+      url: Schema.String,
+      title: Schema.String,
+      state: Schema.Literals(["open", "closed", "merged"]),
+      checks: Schema.Array(Schema.Struct({ name: Schema.String, status: Schema.String })),
+    }),
+  ),
+});
+export type FactoryTaskChangesResult = typeof FactoryTaskChangesResult.Type;
+
 export const FactoryProjectUpdateInput = Command({
   projectId: ProjectId,
   expectedRevision: NonNegativeInt,
@@ -510,6 +607,30 @@ export const FactoryTaskMoveRpc = Rpc.make(FACTORY_WS_METHODS.taskMove, {
 export const FactoryTaskArchiveRpc = Rpc.make(FACTORY_WS_METHODS.taskArchive, {
   payload: FactoryTaskArchiveInput,
   success: FactoryCommandAck,
+  error: FactoryError,
+});
+
+export const FactoryTaskCancelRpc = Rpc.make(FACTORY_WS_METHODS.taskCancel, {
+  payload: FactoryTaskCancelInput,
+  success: FactoryCommandAck,
+  error: FactoryError,
+});
+
+export const FactoryTaskResumeRpc = Rpc.make(FACTORY_WS_METHODS.taskResume, {
+  payload: FactoryTaskResumeInput,
+  success: FactoryCommandAck,
+  error: FactoryError,
+});
+
+export const FactoryApprovalAnswerRpc = Rpc.make(FACTORY_WS_METHODS.approvalAnswer, {
+  payload: FactoryApprovalAnswerInput,
+  success: FactoryCommandAck,
+  error: FactoryError,
+});
+
+export const FactoryTaskChangesRpc = Rpc.make(FACTORY_WS_METHODS.taskChanges, {
+  payload: FactoryTaskChangesInput,
+  success: FactoryTaskChangesResult,
   error: FactoryError,
 });
 

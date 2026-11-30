@@ -1,0 +1,139 @@
+import {
+  type FactoryCard,
+  type FactoryStageResult,
+  type FactoryTaskDetail,
+  type RuntimeMode,
+  ThreadId,
+} from "@t3tools/contracts";
+import * as Context from "effect/Context";
+import * as Effect from "effect/Effect";
+import * as Layer from "effect/Layer";
+import * as Option from "effect/Option";
+
+import * as ProjectionStore from "../../orchestration-v2/ProjectionStore.ts";
+import * as Workflows from "../../workflows/Workflows.ts";
+import type { FactoryTaskRow } from "../FactoryStore.ts";
+import { taskBranch } from "./FactoryChanges.ts";
+import { FactoryRunStore } from "./FactoryRunStore.ts";
+import { criteriaOf, openQuestionOf, pipelineOf, runOverlayOf } from "./runView.ts";
+
+/**
+ * How a started task looks on the board and its page, read from the run each time a card is
+ * sent, so the board and the run cannot disagree (D17).
+ */
+export class FactoryRunView extends Context.Service<
+  FactoryRunView,
+  {
+    readonly card: (card: FactoryCard, task: FactoryTaskRow) => Effect.Effect<FactoryCard>;
+    readonly detail: (
+      detail: FactoryTaskDetail,
+      task: FactoryTaskRow,
+      prefix: string,
+    ) => Effect.Effect<FactoryTaskDetail>;
+  }
+>()("t3/factory/run/FactoryRunView") {}
+
+export const layer = Layer.effect(
+  FactoryRunView,
+  Effect.gen(function* () {
+    const runs = yield* FactoryRunStore;
+    const workflows = yield* Workflows.Workflows;
+    const projections = yield* ProjectionStore.ProjectionStoreV2;
+
+    const stateOf = Effect.fn("FactoryRunView.state")(function* (task: FactoryTaskRow) {
+      const events = yield* runs.runEvents(task.taskId).pipe(Effect.orElseSucceed(() => []));
+      const results = yield* runs.stageResults(task.taskId).pipe(Effect.orElseSucceed(() => []));
+      const found =
+        task.runId === null ? Option.none() : yield* workflows.get(task.runId).pipe(Effect.option);
+      const run = Option.map(found, (value) => value.run);
+      const questions =
+        task.runId === null ? [] : yield* workflows.questions.pipe(Effect.orElseSucceed(() => []));
+      const question = questions.find((entry) => entry.runId === task.runId) ?? null;
+      // The working step's thread, for a usage-limit pause.
+      const threadId = Option.match(found, {
+        onNone: () => null,
+        onSome: (value) =>
+          value.steps.findLast((step) => step.kind === "agent" && step.status === "running")
+            ?.threadId ?? null,
+      });
+      const shell =
+        threadId === null
+          ? null
+          : yield* projections
+              .getThreadShell(ThreadId.make(threadId))
+              .pipe(Effect.orElseSucceed(() => null));
+      const recovery = shell?.limitRecovery ?? null;
+      const ofRun =
+        task.runId === null ? results : results.filter((result) => result.runId === task.runId);
+      const criteria = criteriaOf(task.criteria, ofRun);
+      return {
+        events,
+        results,
+        question,
+        overlay:
+          task.state !== "started"
+            ? null
+            : runOverlayOf({
+                events,
+                run: Option.getOrNull(run),
+                reconciled: events.some((event) => event.kind === "run.reconciled"),
+                question,
+                limitedUntil: recovery?.resetAt ?? null,
+                criteriaTotal: task.criteria.length,
+                criteriaPassed: criteria.filter((criterion) => criterion.verdict === "pass").length,
+              }),
+        criteria,
+      };
+    });
+
+    return FactoryRunView.of({
+      card: Effect.fn("FactoryRunView.card")(function* (card, task) {
+        if (task.state !== "started") return card;
+        const { overlay } = yield* stateOf(task);
+        return overlay === null ? card : { ...card, ...overlay };
+      }),
+      detail: Effect.fn("FactoryRunView.detail")(function* (detail, task, prefix) {
+        if (task.attempt === 0) return detail;
+        const state = yield* stateOf(task);
+        const current = state.events.findLast((event) => event.kind === "stage.started");
+        const currentStage =
+          task.state === "started"
+            ? ((current?.data as { readonly stage?: string } | undefined)?.stage ?? null)
+            : null;
+        const titles = new Map(detail.pipeline.map((step) => [step.stage, step.title]));
+        const stages: ReadonlyArray<FactoryStageResult> = state.results.map((result) => ({
+          resultId: result.resultId,
+          stage: result.stage,
+          title: titles.get(result.stage) ?? result.stage,
+          kind: result.kind,
+          iteration: result.iteration,
+          outcome: result.outcome as FactoryStageResult["outcome"],
+          summary: result.summary,
+          threadId: result.threadId === null ? null : ThreadId.make(result.threadId),
+          requestedRuntimeMode: result.requestedRuntimeMode as RuntimeMode | null,
+          runtimeMode: result.runtimeMode as RuntimeMode | null,
+          endedAt: result.endedAt,
+        }));
+        const card = state.overlay === null ? detail.card : { ...detail.card, ...state.overlay };
+        return {
+          ...detail,
+          card,
+          criteria: state.criteria,
+          pipeline: pipelineOf(
+            detail.pipeline.map((step) => ({
+              name: step.stage,
+              title: step.title,
+              kind: step.kind,
+            })),
+            stages,
+            currentStage,
+            state.question?.kind === "gate",
+          ),
+          branch: taskBranch(`${prefix}-${task.number}`, task.attempt),
+          stages,
+          question: openQuestionOf(state.question),
+        };
+      }),
+    });
+  }),
+);

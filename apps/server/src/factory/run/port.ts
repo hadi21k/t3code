@@ -1,0 +1,365 @@
+import { FactoryTaskId, ProjectId, ProviderInstanceId, ThreadId } from "@t3tools/contracts";
+import * as HostProcess from "@t3tools/shared/HostProcess";
+import * as Clock from "effect/Clock";
+import * as DateTime from "effect/DateTime";
+import * as Effect from "effect/Effect";
+import * as FileSystem from "effect/FileSystem";
+import * as Layer from "effect/Layer";
+import * as Option from "effect/Option";
+import * as Path from "effect/Path";
+
+import * as ServerConfig from "../../config.ts";
+import * as ProjectionStore from "../../orchestration-v2/ProjectionStore.ts";
+import * as ProjectStore from "../../orchestration-v2/ProjectStore.ts";
+import * as ProviderAdapterRegistry from "../../orchestration-v2/ProviderAdapterRegistry.ts";
+import { ProcessRunner } from "../../processRunner.ts";
+import * as ServerSettings from "../../serverSettings.ts";
+import { FactoryStore } from "../FactoryStore.ts";
+import { pluginSkillsOf, stageLaunchOf } from "./agentProfile.ts";
+import { FactoryForge } from "./FactoryForge.ts";
+import { FactoryRunStore } from "./FactoryRunStore.ts";
+import { filesOf, freezeDefinition, stageOf } from "./frozen.ts";
+import { type CheckCommandResult, FactoryStepError, FactoryStepPort } from "./FactoryStepPort.ts";
+import { factoryDeniedToolNames } from "./t3ToolPolicy.ts";
+
+const TAIL_CHARS = 2_000;
+/** Skills reach Claude as `factory:<name>` (tech-spec 5.7). */
+const PLUGIN_MANIFEST = JSON.stringify({
+  name: "factory",
+  description: "Skills of this project's factory setup",
+});
+/** How long a pull request is left between looks (D26); a dev or test home may shorten it. */
+const LOOK_EVERY = process.env.T3CODE_FACTORY_PR_LOOK_EVERY ?? "30 minutes";
+
+const failed = (operation: string) => (cause: unknown) =>
+  new FactoryStepError({
+    operation,
+    detail:
+      cause !== null && typeof cause === "object" && "message" in cause
+        ? String(cause.message)
+        : String(cause),
+  });
+
+const secondsOf = (duration: string | null, fallback: number) => {
+  const match = duration === null ? null : /^(\d+) (second|minute|hour)s?$/.exec(duration);
+  if (match === null) return fallback;
+  const amount = Number(match[1]);
+  return match[2] === "hour" ? amount * 3600 : match[2] === "minute" ? amount * 60 : amount;
+};
+
+/** The secret-bearing variables a repository's check command must not read (tech-spec 11). */
+const SECRET_ENV = /^(T3CODE_|ANTHROPIC_|OPENAI_|CLAUDE_CODE_OAUTH|GH_TOKEN$|GITHUB_TOKEN$)/;
+
+export const layer = Layer.effect(
+  FactoryStepPort,
+  Effect.gen(function* () {
+    const store = yield* FactoryStore;
+    const runs = yield* FactoryRunStore;
+    const forge = yield* FactoryForge;
+    const runner = yield* ProcessRunner;
+    const settings = yield* ServerSettings.ServerSettingsService;
+    const config = yield* ServerConfig.ServerConfig;
+    const projects = yield* ProjectStore.ProjectStoreV2;
+    const projections = yield* ProjectionStore.ProjectionStoreV2;
+    const adapters = yield* ProviderAdapterRegistry.ProviderAdapterRegistryV2;
+    const fileSystem = yield* FileSystem.FileSystem;
+    const path = yield* Path.Path;
+    const factoryHome = path.join(config.stateDir, "factory");
+    const nowIso = Effect.map(DateTime.now, DateTime.formatIso);
+
+    const frozenOf = Effect.fn("FactoryStepPort.frozen")(function* (
+      projectId: string,
+      hash: string,
+    ) {
+      const files = yield* runs
+        .definitionFiles(ProjectId.make(projectId), hash)
+        .pipe(Effect.mapError(failed("read the pinned setup")));
+      if (Option.isNone(files)) {
+        return yield* new FactoryStepError({
+          operation: "read the pinned setup",
+          detail: `version ${hash.slice(0, 8)} was not kept`,
+        });
+      }
+      return {
+        files: filesOf(files.value),
+        definition: yield* Effect.try({
+          try: () => freezeDefinition(filesOf(files.value)),
+          catch: failed("read the pinned setup"),
+        }),
+      };
+    });
+
+    const supportsProfiles = Effect.fn("FactoryStepPort.supportsProfiles")(function* (
+      instanceId: string,
+    ) {
+      const adapter = yield* adapters.get(ProviderInstanceId.make(instanceId)).pipe(Effect.option);
+      if (Option.isNone(adapter)) return false;
+      const capabilities = yield* adapter.value.getCapabilities().pipe(Effect.option);
+      return Option.isSome(capabilities) && capabilities.value.tools.supportsAgentProfiles === true;
+    });
+
+    /** Copies the agent's skills from the pinned version into a plugin folder outside the repository. */
+    const pluginFolder = Effect.fn("FactoryStepPort.pluginFolder")(function* (
+      hash: string,
+      agent: string,
+      files: ReadonlyArray<{ readonly path: string; readonly bytes: Uint8Array }>,
+      skills: ReadonlyArray<string>,
+    ) {
+      if (skills.length === 0) return null;
+      const root = path.join(factoryHome, "plugins", hash.slice(0, 16), agent);
+      yield* fileSystem.makeDirectory(path.join(root, ".claude-plugin"), { recursive: true });
+      yield* fileSystem.writeFileString(
+        path.join(root, ".claude-plugin", "plugin.json"),
+        PLUGIN_MANIFEST,
+      );
+      for (const file of files) {
+        const [top, skill, ...rest] = file.path.split("/");
+        if (top !== "skills" || skill === undefined || !skills.includes(skill) || rest.length === 0)
+          continue;
+        const target = path.join(root, "skills", skill, ...rest);
+        yield* fileSystem.makeDirectory(path.dirname(target), { recursive: true });
+        yield* fileSystem.writeFile(target, file.bytes);
+      }
+      return root;
+    });
+
+    return FactoryStepPort.of({
+      definition: Effect.fn("FactoryStepPort.definition")(function* (p) {
+        return (yield* frozenOf(p.projectId, p.definitionHash)).definition;
+      }),
+      setup: Effect.fn("FactoryStepPort.setup")(function* (p) {
+        const task = yield* store
+          .getTask(FactoryTaskId.make(p.taskId))
+          .pipe(Effect.mapError(failed("read the task")));
+        const project = yield* store
+          .getProject(ProjectId.make(p.projectId))
+          .pipe(Effect.mapError(failed("read the project")));
+        if (Option.isNone(task) || Option.isNone(project)) {
+          return yield* new FactoryStepError({
+            operation: "read the task",
+            detail: "it no longer exists",
+          });
+        }
+        const current = yield* settings.getSettings.pipe(
+          Effect.mapError(failed("read the settings")),
+        );
+        const projectRow = yield* projects
+          .get(ProjectId.make(p.projectId))
+          .pipe(Effect.mapError(failed("read the project")));
+        const workspaceRoot = Option.match(projectRow, {
+          onNone: () => null,
+          onSome: (row) => row.workspaceRoot,
+        });
+        const { definition } = yield* frozenOf(p.projectId, p.definitionHash);
+        const approved = yield* runs
+          .approvedCommands(ProjectId.make(p.projectId))
+          .pipe(Effect.mapError(failed("read approved commands")));
+        const context =
+          workspaceRoot === null
+            ? []
+            : yield* Effect.forEach(definition.context, (file) =>
+                fileSystem.readFileString(path.join(workspaceRoot, file)).pipe(
+                  Effect.map((text) => [{ path: file, text }]),
+                  Effect.orElseSucceed(() => []),
+                ),
+              ).pipe(Effect.map((all) => all.flat()));
+        const key = `${project.value.taskPrefix}-${task.value.number}`;
+        return {
+          key,
+          number: task.value.number,
+          title: task.value.title,
+          description: task.value.description,
+          criteria: task.value.criteria.map((criterion) => ({
+            id: criterion.id,
+            text: criterion.text,
+          })),
+          baseBranch: task.value.baseBranch,
+          branch: `factory/${key.toLowerCase()}-a${p.attempt}`,
+          cap: current.factorySealedInstance ? "full-access" : "auto",
+          poolSize: current.factoryMaxConcurrentRuns,
+          enabledGates: task.value.extraGates,
+          commandsApproved: approved === definition.commandsHash,
+          context,
+          lookEvery: LOOK_EVERY,
+        };
+      }),
+      event: Effect.fn("FactoryStepPort.event")(function* (p, runId, step, write) {
+        yield* runs
+          .appendEvent(FactoryTaskId.make(p.taskId), runId, {
+            kind: write.kind,
+            actor: write.actor,
+            data: write.data,
+            dedupeKey: `run:${runId}:${step}`,
+          })
+          .pipe(Effect.mapError(failed("record an event")));
+      }),
+      launch: Effect.fn("FactoryStepPort.launch")(function* (p, definition, stageName, setup) {
+        const stage = stageOf(definition, stageName);
+        const agent = definition.agents[stage?.agent ?? ""];
+        if (stage === undefined) {
+          return yield* new FactoryStepError({
+            operation: "start a stage",
+            detail: `no stage ${stageName}`,
+          });
+        }
+        const current = yield* settings.getSettings.pipe(
+          Effect.mapError(failed("read the settings")),
+        );
+        const projectServers = Object.entries(
+          current.projectSettingsOverrides[ProjectId.make(p.projectId)]?.mcpServers ?? {},
+        )
+          .filter(([, server]) => server !== null)
+          .map(([name]) => name);
+        const projectRow = yield* projects
+          .get(ProjectId.make(p.projectId))
+          .pipe(Effect.mapError(failed("read the project")));
+        const defaultInstance = Option.match(projectRow, {
+          onNone: () => null,
+          onSome: (row) => row.defaultModelSelection?.instanceId ?? null,
+        });
+        const instanceId =
+          agent?.model?.instanceId ?? definition.defaults.model?.instanceId ?? defaultInstance;
+        const supported = instanceId === null ? false : yield* supportsProfiles(instanceId);
+        const { files } = yield* frozenOf(p.projectId, p.definitionHash);
+        const pluginDir =
+          agent === undefined
+            ? null
+            : yield* pluginFolder(
+                p.definitionHash,
+                agent.name,
+                files,
+                pluginSkillsOf(definition, agent),
+              ).pipe(Effect.mapError(failed("prepare the agent's skills")));
+        return stageLaunchOf({
+          definition,
+          stage,
+          pluginDir,
+          instance: {
+            cap: setup.cap,
+            mcpServers: [...new Set([...Object.keys(current.mcpServers), ...projectServers])],
+            supportsProfiles: () => supported,
+            deniedTools: factoryDeniedToolNames(),
+          },
+        });
+      }),
+      worktreeOf: Effect.fn("FactoryStepPort.worktreeOf")(function* (threadId) {
+        const shell = yield* projections
+          .getThreadShell(ThreadId.make(threadId))
+          .pipe(Effect.mapError(failed("read the stage's worktree")));
+        return shell?.worktreePath ?? null;
+      }),
+      recordStage: Effect.fn("FactoryStepPort.recordStage")(function* (p, runId, step, record) {
+        yield* runs
+          .recordStage(FactoryTaskId.make(p.taskId), runId, step, record, yield* nowIso)
+          .pipe(Effect.mapError(failed("record a stage result")));
+      }),
+      runChecks: Effect.fn("FactoryStepPort.runChecks")(
+        function* (p, runId, step, worktree, check, definition) {
+          const commands = definition.checks[check] ?? [];
+          const logs = path.join(factoryHome, "logs", p.taskId, runId);
+          yield* fileSystem
+            .makeDirectory(logs, { recursive: true })
+            .pipe(Effect.mapError(failed("keep the check logs")));
+          const environment = Object.fromEntries(
+            Object.entries(process.env).filter(([name]) => !SECRET_ENV.test(name)),
+          );
+          const windows = (yield* HostProcess.Platform) === "win32";
+          const results: Array<CheckCommandResult> = [];
+          for (const command of commands) {
+            const started = yield* Clock.currentTimeMillis;
+            const output = yield* runner
+              .run({
+                command: windows ? "cmd" : "sh",
+                args: windows ? ["/c", command.run] : ["-c", command.run],
+                cwd: command.cwd === null ? worktree : path.join(worktree, command.cwd),
+                env: { ...environment, ...command.env },
+                timeout: `${secondsOf(command.timeout, 600)} seconds`,
+                timeoutBehavior: "timedOutResult",
+                outputMode: "truncate",
+              })
+              .pipe(Effect.mapError(failed(`run the check command ${command.name}`)));
+            const text = `${output.stdout}${output.stderr.length === 0 ? "" : `\n${output.stderr}`}`;
+            const logPath = path.join(logs, `${step.replaceAll(":", "-")}-${command.name}.log`);
+            yield* fileSystem
+              .writeFileString(logPath, text)
+              .pipe(Effect.mapError(failed("keep a check log")));
+            results.push({
+              name: command.name,
+              required: command.required,
+              exitCode: output.timedOut ? null : Number(output.code ?? 1),
+              durationMs: (yield* Clock.currentTimeMillis) - started,
+              logPath,
+              tail: text.slice(-TAIL_CHARS),
+            });
+          }
+          const passed = results.every((result) => !result.required || result.exitCode === 0);
+          return { outcome: passed ? ("pass" as const) : ("fail" as const), commands: results };
+        },
+      ),
+      approval: Effect.fn("FactoryStepPort.approval")(function* (runId, question) {
+        const row = yield* runs
+          .approval(runId, question)
+          .pipe(Effect.mapError(failed("read an answer")));
+        return Option.match(row, {
+          onNone: () => null,
+          onSome: (found) => ({
+            decision: found.decision,
+            comment: found.comment,
+            by: found.label,
+          }),
+        });
+      }),
+      openPullRequest: Effect.fn("FactoryStepPort.openPullRequest")(function* (p, runId, input) {
+        const previous = yield* runs
+          .lastRunEvent(FactoryTaskId.make(p.taskId), ["pr.opened"])
+          .pipe(Effect.mapError(failed("read the pull request")));
+        const existing = Option.flatMap(previous, (found) => {
+          const data = found.data as { readonly number?: number; readonly url?: string };
+          return data.number === undefined || data.url === undefined
+            ? Option.none()
+            : Option.some({ number: data.number, url: data.url, commit: null, pushed: false });
+        });
+        return yield* forge.open({
+          projectId: ProjectId.make(p.projectId),
+          actionId: `factory:${runId}:pr:${input.round}`,
+          round: input.round,
+          worktree: input.worktree,
+          branch: input.branch,
+          baseBranch: input.baseBranch,
+          title: input.title,
+          body: input.body,
+          draft: input.draft,
+          existing: input.round === 0 ? null : Option.getOrNull(existing),
+        });
+      }),
+      lookPullRequest: Effect.fn("FactoryStepPort.lookPullRequest")(
+        function* (p, pullRequest, seen) {
+          return yield* forge.look(ProjectId.make(p.projectId), pullRequest, seen);
+        },
+      ),
+      runEnded: Effect.fn("FactoryStepPort.runEnded")(function* (p, end) {
+        const taskId = FactoryTaskId.make(p.taskId);
+        const event = {
+          kind: "run.ended",
+          actor: "engine" as const,
+          data: { runId: end.id, outcome: end.outcome, reason: end.reason ?? null },
+          dedupeKey: `run:${end.id}:end`,
+        };
+        if (end.outcome === "cancelled") {
+          // A cancel from the Workflows page or the CLI returns the task as the factory's would.
+          yield* runs
+            .returnToBacklog(taskId, end.id, {
+              kind: "run.cancelled",
+              actor: "engine",
+              data: { runId: end.id, reason: end.reason ?? null },
+              dedupeKey: `run:${end.id}:cancelled`,
+            })
+            .pipe(Effect.mapError(failed("return the task to the backlog")));
+        }
+        yield* runs
+          .finishTask(taskId, end.id, event)
+          .pipe(Effect.mapError(failed("record the run's end")));
+      }),
+    });
+  }),
+);

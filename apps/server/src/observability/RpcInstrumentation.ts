@@ -293,6 +293,10 @@ const RPC_AGGREGATES = {
   [FACTORY_WS_METHODS.projectUpdate]: "factory",
   [FACTORY_WS_METHODS.definitionRead]: "factory",
   [FACTORY_WS_METHODS.projectEnable]: "factory",
+  [FACTORY_WS_METHODS.taskCancel]: "factory",
+  [FACTORY_WS_METHODS.taskResume]: "factory",
+  [FACTORY_WS_METHODS.taskChanges]: "factory",
+  [FACTORY_WS_METHODS.approvalAnswer]: "factory",
 } as const satisfies Readonly<Record<WsRpcMethod, string>>;
 
 const RPC_SPAN_PREFIX = "ws.rpc";

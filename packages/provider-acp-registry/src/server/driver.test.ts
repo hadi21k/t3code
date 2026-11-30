@@ -3,6 +3,7 @@ import * as NodeServices from "@effect/platform-node/NodeServices";
 import {
   AcpRegistryOperationError,
   DEFAULT_SERVER_SETTINGS,
+  type OrchestrationV2ProviderCapabilities,
   ProviderInstanceId,
   type ServerProvider,
 } from "@t3tools/contracts";
@@ -35,7 +36,9 @@ import {
   checkAcpRegistryProviderStatus,
   isAcpRegistryCacheValid,
   updateAcpRegistryEnrichmentCache,
+  withProbedAgentProfiles,
 } from "./driver.ts";
+import { AcpProviderCapabilitiesV2 } from "@t3tools/provider-acp/server/adapter";
 import {
   acpRegistryAdvertisesModelCatalog,
   acpRegistryProbeResult,
@@ -129,6 +132,35 @@ describe("acpRegistrySnapshotReadiness", () => {
     expect(model?.name).toBe("My model");
     expect(model?.capabilities?.optionDescriptors).toEqual([fastMode]);
   });
+
+  it.effect(
+    "reports agent profiles before any session once the probe's initialize declared them",
+    () =>
+      Effect.gen(function* () {
+        const probeFor = (meta?: Record<string, boolean>) =>
+          acpRegistryProbeResult(identity.instanceId, {
+            sessionId: "test-session",
+            initializeResult:
+              meta === undefined
+                ? { protocolVersion: 1 }
+                : { protocolVersion: 1, agentCapabilities: { _meta: meta } },
+            sessionSetupResult: {},
+            modelConfigId: undefined,
+          });
+        expect(probeFor({ "t3code/agentProfiles": true }).agentProfiles).toBe(true);
+        expect(probeFor().agentProfiles).toBeUndefined();
+        expect(probeFor({ "t3code/agentProfiles": false }).agentProfiles).toBeUndefined();
+
+        const adapter = {
+          getCapabilities: (): Effect.Effect<OrchestrationV2ProviderCapabilities> =>
+            Effect.succeed(AcpProviderCapabilitiesV2),
+        };
+        const capabilitiesWhen = (probed: boolean) =>
+          withProbedAgentProfiles(adapter, Effect.succeed(probed)).getCapabilities();
+        expect((yield* capabilitiesWhen(true)).tools.supportsAgentProfiles).toBe(true);
+        expect((yield* capabilitiesWhen(false)).tools.supportsAgentProfiles).toBeUndefined();
+      }),
+  );
 
   it("shows the version reported by a local ACP agent", () => {
     const probe = acpRegistryProbeResult(identity.instanceId, {

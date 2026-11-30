@@ -106,7 +106,7 @@ describe("applyClaudeAgentProfile", () => {
         { instructions: "", tools: [...profileTools] },
         policyTools === undefined ? {} : { tools: [...policyTools] },
       );
-      assert.deepEqual(options.tools, expected);
+      assert.deepEqual(options.tools, [...expected]);
     },
   );
 

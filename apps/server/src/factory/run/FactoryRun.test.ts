@@ -1,0 +1,692 @@
+import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
+import * as NodeServices from "@effect/platform-node/NodeServices";
+import { assert, it } from "@effect/vitest";
+import { FactoryTaskId, ProjectId } from "@t3tools/contracts";
+import * as NodeSqliteClient from "@t3tools/shared/nodeSqliteClient";
+import * as Context from "effect/Context";
+import * as Effect from "effect/Effect";
+import * as FileSystem from "effect/FileSystem";
+import * as Latch from "effect/Latch";
+import * as Layer from "effect/Layer";
+import * as Option from "effect/Option";
+import * as Path from "effect/Path";
+import * as SqlClient from "effect/sql/SqlClient";
+import * as TestClock from "effect/testing/TestClock";
+
+import WorkflowsMigration from "../../persistence/Migrations/110_Workflows.ts";
+import WorkflowSkippedRunsMigration from "../../persistence/Migrations/113_WorkflowSkippedRuns.ts";
+import WorkflowRunTagsMigration from "../../persistence/Migrations/115_WorkflowRunTags.ts";
+import WorkflowMailSenderMigration from "../../persistence/Migrations/117_WorkflowMailSender.ts";
+import WorkflowPoolsMigration from "../../persistence/Migrations/118_WorkflowPools.ts";
+import WorkflowRunSubjectMigration from "../../persistence/Migrations/119_WorkflowRunSubject.ts";
+import { type AgentResult, WorkflowAgents } from "../../workflows/WorkflowAgents.ts";
+import * as WorkflowEngine from "../../workflows/WorkflowEngine.ts";
+import { unavailable, WorkflowForge } from "../../workflows/WorkflowForge.ts";
+import * as Workflows from "../../workflows/Workflows.ts";
+import * as FactoryStore from "../FactoryStore.ts";
+import { stageLaunchOf } from "./agentProfile.ts";
+import * as FactoryRunStore from "./FactoryRunStore.ts";
+import { FactoryStepPort, type PullRequestOpened, type ReviewComment } from "./FactoryStepPort.ts";
+import { factoryTask } from "./factoryTask.ts";
+import { filesOf, freezeDefinition, storeFiles } from "./frozen.ts";
+import { runOverlayOf } from "./runView.ts";
+
+const encoder = new TextEncoder();
+
+const AGENT = (description: string, extra = "") =>
+  `---\ndescription: ${description}\nmodel:\n  instanceId: claudeAgent\n  model: claude-sonnet-4-6\n${extra}---\n\n${description}\n`;
+
+/** The default workflow of the plan: no gate before the pull request. */
+const DEFAULT_SETUP: Record<string, string> = {
+  "factory.yaml": "format: 1\nworkflow: default\ncoordinator:\n  agent: coordinator\n",
+  "workflows/default.yaml": [
+    "start: specification",
+    "stages:",
+    "  specification:\n    kind: agent\n    title: Specification\n    agent: specification\n    next: [build]",
+    "  build:\n    kind: agent\n    title: Build\n    agent: builder\n    inputs: [specification, checks, review]\n    next: [checks]",
+    "  checks:\n    kind: check\n    title: Checks\n    check: project\n    next: [review, build]\n    onFail: build",
+    "  review:\n    kind: agent\n    title: Review\n    agent: reviewer\n    interactionMode: plan\n    criteria: required\n    next: [pr, build]\n    onFail: build",
+    "  pr:\n    kind: pr\n    title: Pull request\n    next: [build]",
+    "",
+  ].join("\n"),
+  "agents/specification.md": AGENT("Writes the specification.", "interactionMode: plan\n"),
+  "agents/builder.md": AGENT("Builds the task.", "tools: [Read, Edit, Write, Bash]\n"),
+  "agents/reviewer.md": AGENT("Reviews read-only.", "interactionMode: plan\ntools: [Read, Grep]\n"),
+  "agents/coordinator.md": AGENT("Picks the next stage."),
+  "checks/project.yaml": "commands:\n  - name: tests\n    run: npm test\n",
+};
+
+/** The default workflow with an added gate after the specification (factory-format 3.5). */
+const GATED_SETUP: Record<string, string> = {
+  ...DEFAULT_SETUP,
+  "workflows/default.yaml": DEFAULT_SETUP["workflows/default.yaml"]!.replace(
+    "agent: specification\n    next: [build]",
+    "agent: specification\n    next: [approve]",
+  ).concat(
+    "  approve:\n    kind: gate\n    title: Approve the specification\n    onChanges: specification\n    next: [build]\n",
+  ),
+};
+
+type Outcome = "pass" | "fail" | "blocked";
+
+interface Script {
+  /** Outcomes per stage, in order; past the end, `pass`. */
+  readonly agents: Record<string, Array<Outcome>>;
+  /** Check outcomes in order; past the end, `pass`. */
+  readonly checks: Array<"pass" | "fail">;
+}
+
+/** Agents the test scripts: each turn answers at once with the next outcome for its stage. */
+const scriptedAgents = (script: Script) => {
+  const started: Array<Parameters<WorkflowAgents["Service"]["start"]>[0]> = [];
+  let threads = 0;
+  const hold = { stage: null as string | null };
+  const service = WorkflowAgents.of({
+    start: (input) =>
+      Effect.sync(() => {
+        started.push(input);
+        return { threadId: input.thread ?? `thread-${++threads}`, turnId: input.key };
+      }),
+    result: (turn) =>
+      Effect.suspend(() => {
+        const step = turn.turnId.split("/")[1] ?? "";
+        const stage = step.split(":")[1] ?? "";
+        if (hold.stage === stage) return Effect.never;
+        const queue = script.agents[stage] ?? [];
+        const outcome = queue.shift() ?? "pass";
+        const output = {
+          outcome,
+          summary: `${stage} ${outcome}`,
+          criteria: [
+            {
+              id: "AC1",
+              verdict: outcome === "pass" ? "pass" : "fail",
+              evidence: `${stage} looked`,
+            },
+          ],
+          findings: outcome === "fail" ? [`${stage} found a problem`] : [],
+          question: outcome === "blocked" ? "Which currency?" : null,
+        };
+        return Effect.succeed<AgentResult>({ ending: "completed", detail: "", reply: "", output });
+      }),
+    interrupt: () => Effect.succeed("stopped" as const),
+  });
+  return { service, started, hold };
+};
+
+/** The forge a test plays: pull requests it opens, comments and merges by hand. */
+const testForge = () => {
+  const pullRequests: Array<{
+    number: number;
+    url: string;
+    state: "open" | "merged" | "closed";
+    pushes: number;
+    comments: Array<ReviewComment>;
+    actions: Array<string>;
+  }> = [];
+  return { pullRequests };
+};
+
+const setup = Effect.fn("setup")(function* (files: Record<string, string>, script: Script) {
+  const fileSystem = yield* FileSystem.FileSystem;
+  const path = yield* Path.Path;
+  const home = yield* fileSystem.makeTempDirectoryScoped({ prefix: "t3-factory-run-" });
+  const database = NodeSqliteClient.layer({ filename: path.join(home, "state.sqlite") });
+  yield* Effect.provide(
+    Effect.andThen(WorkflowsMigration, WorkflowSkippedRunsMigration).pipe(
+      Effect.andThen(WorkflowRunTagsMigration),
+      Effect.andThen(WorkflowMailSenderMigration),
+      Effect.andThen(WorkflowPoolsMigration),
+      Effect.andThen(WorkflowRunSubjectMigration),
+    ),
+    database,
+  );
+  const stores = FactoryRunStore.layer.pipe(
+    Layer.provideMerge(FactoryStore.layer),
+    Layer.provideMerge(database),
+  );
+  const factoryFiles = Object.entries(files).map(([filePath, text]) => ({
+    path: filePath,
+    bytes: encoder.encode(text),
+  }));
+  const definition = freezeDefinition(factoryFiles);
+  const agents = scriptedAgents(script);
+  const forge = testForge();
+  const approvedCommands = { hash: null as string | null };
+  const checks = [...script.checks];
+
+  const port = Layer.effect(
+    FactoryStepPort,
+    Effect.gen(function* () {
+      const runs = yield* FactoryRunStore.FactoryRunStore;
+      return FactoryStepPort.of({
+        definition: (p) =>
+          runs.definitionFiles(ProjectId.make(p.projectId), p.definitionHash).pipe(
+            Effect.map((stored) => freezeDefinition(filesOf(Option.getOrThrow(stored)))),
+            Effect.orDie,
+          ),
+        setup: (p) =>
+          Effect.succeed({
+            key: "SF-1",
+            number: 1,
+            title: "Export as CSV",
+            description: "Add an export button.",
+            criteria: [{ id: "AC1", text: "The button downloads a CSV." }],
+            baseBranch: "main",
+            branch: `factory/sf-1-a${p.attempt}`,
+            cap: "auto",
+            poolSize: 1,
+            enabledGates: [],
+            commandsApproved: approvedCommands.hash === definition.commandsHash,
+            context: [],
+            lookEvery: "1 minute",
+          }),
+        event: (p, runId, step, write) =>
+          runs
+            .appendEvent(FactoryTaskId.make(p.taskId), runId, {
+              ...write,
+              dedupeKey: `run:${runId}:${step}`,
+            })
+            .pipe(Effect.asVoid, Effect.orDie),
+        launch: (_p, frozen, stage) =>
+          Effect.succeed(
+            stageLaunchOf({
+              definition: frozen,
+              stage: frozen.stages.find((entry) => entry.name === stage)!,
+              pluginDir: null,
+              instance: {
+                cap: "auto",
+                mcpServers: ["docs"],
+                supportsProfiles: () => true,
+                deniedTools: ["mcp__t3-code__pull_request_merge"],
+              },
+            }),
+          ),
+        worktreeOf: (threadId) => Effect.succeed(`/worktrees/${threadId}`),
+        recordStage: (p, runId, step, record) =>
+          runs
+            .recordStage(
+              FactoryTaskId.make(p.taskId),
+              runId,
+              step,
+              record,
+              "2026-01-01T00:00:00.000Z",
+            )
+            .pipe(Effect.orDie),
+        runChecks: () =>
+          Effect.sync(() => {
+            const outcome = checks.shift() ?? "pass";
+            return {
+              outcome,
+              commands: [
+                {
+                  name: "tests",
+                  required: true,
+                  exitCode: outcome === "pass" ? 0 : 1,
+                  durationMs: 10,
+                  logPath: "/logs/tests.log",
+                  tail: outcome === "pass" ? "ok" : "2 failed",
+                },
+              ],
+            };
+          }),
+        approval: (runId, question) =>
+          runs.approval(runId, question).pipe(
+            Effect.map((row) =>
+              Option.match(row, {
+                onNone: () => null,
+                onSome: (found) => ({
+                  decision: found.decision,
+                  comment: found.comment,
+                  by: found.label,
+                }),
+              }),
+            ),
+            Effect.orDie,
+          ),
+        openPullRequest: (_p, _runId, input) =>
+          Effect.sync((): PullRequestOpened => {
+            const open = forge.pullRequests.find((pr) => pr.state === "open");
+            if (open !== undefined) {
+              open.pushes += 1;
+              return {
+                number: open.number,
+                url: open.url,
+                commit: `c${open.pushes}`,
+                pushed: true,
+              };
+            }
+            const number = forge.pullRequests.length + 7;
+            forge.pullRequests.push({
+              number,
+              url: `https://forge.invalid/pull/${number}`,
+              state: "open",
+              pushes: 1,
+              comments: [],
+              actions: [`open:${input.title}`],
+            });
+            return {
+              number,
+              url: `https://forge.invalid/pull/${number}`,
+              commit: "c1",
+              pushed: true,
+            };
+          }),
+        lookPullRequest: (_p, pullRequest, seen) =>
+          Effect.sync(() => {
+            const found = forge.pullRequests.find((pr) => pr.url === pullRequest.url)!;
+            return {
+              state: found.state,
+              comments: found.comments.filter((comment) => !seen.includes(comment.id)),
+            };
+          }),
+        runEnded: () => Effect.void,
+      });
+    }),
+  ).pipe(Layer.provide(stores));
+
+  const clock = yield* Latch.make(true);
+  const boot = <A, E>(
+    use: Effect.Effect<
+      A,
+      E,
+      Workflows.Workflows | FactoryRunStore.FactoryRunStore | SqlClient.SqlClient
+    >,
+  ) =>
+    Effect.gen(function* () {
+      const built = yield* Layer.build(port);
+      const engine = WorkflowEngine.layer([factoryTask(Context.get(built, FactoryStepPort))]).pipe(
+        Layer.provide(Layer.succeed(WorkflowAgents, agents.service)),
+        Layer.provide(Layer.succeed(WorkflowForge, unavailable)),
+        Layer.provide(database),
+        Layer.provide(NodeCrypto.layer),
+      );
+      return yield* Effect.raceFirst(
+        Effect.scoped(Effect.provide(use, Layer.mergeAll(engine, stores))),
+        Effect.forever(Effect.andThen(clock.await, TestClock.adjust("1 second"))),
+      );
+    }).pipe(Effect.scoped);
+
+  /** A Ready task on a project with a factory, started under the setup's version. */
+  const startTask = Effect.gen(function* () {
+    const sql = yield* SqlClient.SqlClient;
+    const runs = yield* FactoryRunStore.FactoryRunStore;
+    const store = yield* FactoryStore.FactoryStore;
+    yield* store.ready;
+    const at = "2026-01-01T00:00:00.000Z";
+    yield* sql`INSERT OR IGNORE INTO factory_projects (project_id, task_prefix, created_at, updated_at) VALUES ('project-1', 'SF', ${at}, ${at})`;
+    yield* sql`INSERT OR IGNORE INTO factory_definition_versions (project_id, hash, ordinal, format, dirty, content_json, commands_hash, created_at) VALUES ('project-1', ${definition.hash}, 1, 1, 0, '{}', ${definition.commandsHash}, ${at})`;
+    yield* sql`INSERT INTO factory_tasks (task_id, project_id, number, title, description, priority, repository, base_branch, state, ready_at, created_at, updated_at) VALUES ('task-1', 'project-1', 1, 'Export as CSV', '', 'normal', 'shop', 'main', 'ready', ${at}, ${at}, ${at})`;
+    const started = Option.getOrThrow(
+      yield* runs.startTask(
+        FactoryTaskId.make("task-1"),
+        definition.hash,
+        storeFiles(factoryFiles),
+      ),
+    );
+    const workflows = yield* Workflows.Workflows;
+    const { runId } = yield* workflows.start(
+      "factory-task",
+      {
+        taskId: "task-1",
+        projectId: "project-1",
+        attempt: started.attempt,
+        definitionHash: definition.hash,
+      },
+      { idempotencyKey: `factory-task:task-1:${started.attempt}` },
+    );
+    yield* runs.setRunId(FactoryTaskId.make("task-1"), started.attempt, runId);
+    return runId;
+  });
+
+  const eventKinds = Effect.gen(function* () {
+    const sql = yield* SqlClient.SqlClient;
+    return (yield* sql<{
+      readonly kind: string;
+    }>`SELECT kind FROM factory_task_events WHERE task_id = 'task-1' ORDER BY seq`).map(
+      (row) => row.kind,
+    );
+  });
+
+  /** The owner's answer through the factory: its approval row, then the engine's question. */
+  const ownerAnswers = (
+    runId: string,
+    question: string,
+    decision: "approve" | "request-changes" | "reject" | "retry",
+    comment: string | null = null,
+  ) =>
+    Effect.gen(function* () {
+      const runs = yield* FactoryRunStore.FactoryRunStore;
+      const workflows = yield* Workflows.Workflows;
+      yield* runs.insertApproval(
+        {
+          taskId: FactoryTaskId.make("task-1"),
+          runId,
+          question,
+          kind: question.startsWith("gate")
+            ? "gate"
+            : question.startsWith("commands")
+              ? "commands"
+              : "budget",
+          stage: null,
+          iteration: 1,
+          decision,
+          comment,
+          sessionId: "session-1",
+          label: "you",
+          requestId: `answer:${question}`,
+        },
+        {
+          kind: "approval.decided",
+          actor: "owner",
+          data: { question, decision, comment, by: "you" },
+          dedupeKey: `cmd:answer:${question}`,
+        },
+        ProjectId.make("project-1"),
+      );
+      yield* workflows.answer(
+        runId,
+        question,
+        { choice: decision, ...(comment === null ? {} : { reason: comment }) },
+        { label: "you", sessionId: "session-1" },
+      );
+    });
+
+  const waiting = (runId: string, detail: string) =>
+    Effect.flatMap(Workflows.Workflows, (workflows) =>
+      workflows.waitFor(runId, (run) => run.status === "waiting" && run.detail === detail),
+    );
+
+  return {
+    boot,
+    startTask,
+    eventKinds,
+    ownerAnswers,
+    waiting,
+    agents,
+    forge,
+    definition,
+    approvedCommands,
+    clock,
+  };
+});
+
+const run = <A, E>(
+  effect: Effect.Effect<A, E, FileSystem.FileSystem | Path.Path | import("effect/Scope").Scope>,
+) => effect.pipe(Effect.provide(NodeServices.layer), Effect.scoped);
+
+it.effect(
+  "runs specification, build, checks, review and the pull request unattended, one result and one event per step",
+  () =>
+    run(
+      Effect.gen(function* () {
+        const harness = yield* setup(DEFAULT_SETUP, { agents: {}, checks: [] });
+        harness.approvedCommands.hash = harness.definition.commandsHash;
+        yield* harness.boot(
+          Effect.gen(function* () {
+            const runId = yield* harness.startTask;
+            yield* harness.waiting(runId, "sleep pr:wait:1:1");
+            const kinds = yield* harness.eventKinds;
+            assert.deepStrictEqual(kinds, [
+              "run.requested",
+              "run.started",
+              "stage.started",
+              "stage.finished",
+              "stage.started",
+              "stage.finished",
+              "stage.started",
+              "stage.finished",
+              "stage.started",
+              "stage.finished",
+              "pr.opened",
+            ]);
+            const runs = yield* FactoryRunStore.FactoryRunStore;
+            const results = yield* runs.stageResults(FactoryTaskId.make("task-1"));
+            assert.deepStrictEqual(
+              results.map(
+                (result) => `${result.stage}:${result.outcome}:${result.runtimeMode ?? "-"}`,
+              ),
+              ["specification:pass:auto", "build:pass:auto", "checks:pass:-", "review:pass:auto"],
+            );
+            // Every agent stage got its own profile and the factory's T3 tool policy, not the brief.
+            const launches = harness.agents.started.map((start) => ({
+              step: start.key.split("/")[1],
+              launch: start.launch,
+            }));
+            assert.include(
+              launches[1]!.launch?.agentProfile?.instructions ?? "",
+              "Builds the task.",
+            );
+            assert.notInclude(harness.agents.started[1]!.prompt, "Builds the task.");
+            assert.include(
+              launches[2]!.launch?.agentProfile?.deniedTools ?? [],
+              "mcp__t3-code__pull_request_merge",
+            );
+            assert.equal(launches[2]!.launch?.interactionMode, "plan");
+            assert.deepEqual(launches[1]!.launch?.toolOverrides, { mcpServers: { docs: false } });
+            // The first stage makes the worktree; later ones reuse it.
+            assert.equal(launches[0]!.launch?.workspace?.type, "worktree");
+            assert.equal(launches[1]!.launch?.workspace?.type, "existing_worktree");
+            // In review while the pull request is open and waited on.
+            const overlay = runOverlayOf({
+              events: kinds.map((kind) => ({
+                kind,
+                data:
+                  kind === "pr.opened" ? { number: 7, url: "https://forge.invalid/pull/7" } : {},
+              })),
+              run: { status: "waiting", detail: "sleep pr:wait:1:1" },
+              reconciled: false,
+              question: null,
+              limitedUntil: null,
+              criteriaTotal: 1,
+              criteriaPassed: 1,
+            });
+            assert.equal(overlay.column, "in-review");
+            harness.forge.pullRequests[0]!.state = "merged";
+            const workflows = yield* Workflows.Workflows;
+            const done = yield* workflows.waitFor(runId, (r) => r.status === "completed");
+            assert.deepStrictEqual(done.result, { outcome: "merged" });
+            assert.equal((yield* harness.eventKinds).at(-1), "pr.merged");
+            // The factory never merged or commented: the forge saw only the opening.
+            assert.deepStrictEqual(harness.forge.pullRequests[0]!.actions, [
+              "open:SF-1 Export as CSV",
+            ]);
+          }),
+        );
+      }),
+    ),
+);
+
+it.effect(
+  "a failing check goes back to build at most 3 times, then waits for the owner, and Resume goes on",
+  () =>
+    run(
+      Effect.gen(function* () {
+        const harness = yield* setup(DEFAULT_SETUP, {
+          agents: {},
+          checks: ["fail", "fail", "fail", "fail"],
+        });
+        harness.approvedCommands.hash = harness.definition.commandsHash;
+        yield* harness.boot(
+          Effect.gen(function* () {
+            const runId = yield* harness.startTask;
+            yield* harness.waiting(runId, "budget:checks:4");
+            const runs = yield* FactoryRunStore.FactoryRunStore;
+            const results = yield* runs.stageResults(FactoryTaskId.make("task-1"));
+            assert.equal(results.filter((r) => r.stage === "build").length, 4);
+            assert.equal(
+              results.filter((r) => r.stage === "checks" && r.outcome === "fail").length,
+              4,
+            );
+            // Build was sent back on its own thread with the failed checks in its brief.
+            const builds = harness.agents.started.filter((start) =>
+              start.key.includes("stage:build"),
+            );
+            assert.isTrue(
+              builds
+                .slice(1)
+                .every((start) => start.thread === builds[0]!.thread || start.thread !== undefined),
+            );
+            assert.include(builds[1]!.prompt, "tests exited 1");
+            yield* harness.ownerAnswers(runId, "budget:checks:4", "retry");
+            yield* harness.waiting(runId, "sleep pr:wait:1:1");
+          }),
+        );
+      }),
+    ),
+);
+
+it.effect(
+  "an added gate passes only on the owner's approval row; request changes and reject do what they say",
+  () =>
+    run(
+      Effect.gen(function* () {
+        const harness = yield* setup(GATED_SETUP, { agents: {}, checks: [] });
+        harness.approvedCommands.hash = harness.definition.commandsHash;
+        yield* harness.boot(
+          Effect.gen(function* () {
+            const runId = yield* harness.startTask;
+            const workflows = yield* Workflows.Workflows;
+            yield* harness.waiting(runId, "gate:approve:1");
+            // An engine answer with no approval row (as `t3 workflow signal` sends) does not pass.
+            yield* workflows.answer(
+              runId,
+              "gate:approve:1",
+              { choice: "approve" },
+              { label: "cli" },
+            );
+            yield* harness.waiting(runId, "gate:approve:1:r1");
+            assert.include(yield* harness.eventKinds, "approval.ignored");
+            // Request changes: back to the specification's own thread with the comment.
+            yield* harness.ownerAnswers(
+              runId,
+              "gate:approve:1:r1",
+              "request-changes",
+              "Cover refunds too",
+            );
+            yield* harness.waiting(runId, "gate:approve:2");
+            const specs = harness.agents.started.filter((start) =>
+              start.key.includes("stage:specification"),
+            );
+            assert.equal(specs.length, 2);
+            assert.equal(specs[1]!.thread, "thread-1");
+            assert.include(specs[1]!.prompt, "Cover refunds too");
+            // Reject ends the run, stopped with the reason.
+            yield* harness.ownerAnswers(runId, "gate:approve:2", "reject", "Not this quarter");
+            const ended = yield* workflows.waitFor(runId, (r) => r.status === "stopped");
+            assert.equal(ended.detail, "rejected: Not this quarter");
+          }),
+        );
+      }),
+    ),
+);
+
+it.effect(
+  "a changed command set asks the owner before any check runs; an approved set runs without asking",
+  () =>
+    run(
+      Effect.gen(function* () {
+        const harness = yield* setup(DEFAULT_SETUP, { agents: {}, checks: [] });
+        yield* harness.boot(
+          Effect.gen(function* () {
+            const runId = yield* harness.startTask;
+            const name = `commands:${harness.definition.commandsHash.slice(0, 8)}`;
+            yield* harness.waiting(runId, name);
+            const runs = yield* FactoryRunStore.FactoryRunStore;
+            const before = yield* runs.stageResults(FactoryTaskId.make("task-1"));
+            assert.isFalse(before.some((result) => result.stage === "checks"));
+            const workflows = yield* Workflows.Workflows;
+            const [question] = (yield* workflows.questions).filter((q) => q.runId === runId);
+            assert.deepInclude(
+              (question!.request as { data: { commands: Array<unknown> } }).data.commands,
+              {
+                check: "project",
+                name: "tests",
+                run: "npm test",
+                cwd: null,
+              },
+            );
+            yield* harness.ownerAnswers(runId, name, "approve");
+            yield* harness.waiting(runId, "sleep pr:wait:1:1");
+          }),
+        );
+      }),
+    ),
+);
+
+it.effect(
+  "a new review comment sends the work to build and the fix is pushed to the same pull request",
+  () =>
+    run(
+      Effect.gen(function* () {
+        const harness = yield* setup(DEFAULT_SETUP, { agents: {}, checks: [] });
+        harness.approvedCommands.hash = harness.definition.commandsHash;
+        yield* harness.boot(
+          Effect.gen(function* () {
+            const runId = yield* harness.startTask;
+            yield* harness.waiting(runId, "sleep pr:wait:1:1");
+            // A look that finds nothing new writes no event.
+            yield* harness.waiting(runId, "sleep pr:wait:1:2");
+            const quiet = yield* harness.eventKinds;
+            assert.equal(quiet.at(-1), "pr.opened");
+            harness.forge.pullRequests[0]!.comments.push({
+              id: "c-1",
+              author: "owner",
+              body: "Name the file export.csv",
+              path: "src/export.ts",
+              line: 12,
+              url: "https://forge.invalid/pull/7#c-1",
+            });
+            yield* harness.waiting(runId, "sleep pr:wait:2:1");
+            const kinds = yield* harness.eventKinds;
+            assert.includeMembers(kinds, ["pr.feedback", "pr.pushed"]);
+            const builds = harness.agents.started.filter((start) =>
+              start.key.includes("stage:build"),
+            );
+            assert.equal(builds.length, 2);
+            assert.include(builds[1]!.prompt, "src/export.ts:12");
+            assert.include(builds[1]!.prompt, "https://forge.invalid/pull/7#c-1");
+            assert.equal(harness.forge.pullRequests.length, 1);
+            assert.equal(harness.forge.pullRequests[0]!.pushes, 2);
+            // The same comment is not taken again in a later round.
+            yield* harness.waiting(runId, "sleep pr:wait:2:2");
+            assert.equal(
+              (yield* harness.eventKinds).filter((kind) => kind === "pr.feedback").length,
+              1,
+            );
+          }),
+        );
+      }),
+    ),
+);
+
+it.effect("a server stopped mid-build resumes the task with no duplicate history", () =>
+  run(
+    Effect.gen(function* () {
+      const harness = yield* setup(DEFAULT_SETUP, { agents: {}, checks: [] });
+      harness.approvedCommands.hash = harness.definition.commandsHash;
+      harness.agents.hold.stage = "build";
+      const runId = yield* harness.boot(
+        Effect.gen(function* () {
+          const id = yield* harness.startTask;
+          const workflows = yield* Workflows.Workflows;
+          yield* workflows.waitFor(
+            id,
+            (r) => r.status === "waiting" && (r.detail ?? "").startsWith("agent stage:build"),
+          );
+          return id;
+        }),
+      );
+      harness.agents.hold.stage = null;
+      yield* harness.boot(
+        Effect.gen(function* () {
+          yield* harness.waiting(runId, "sleep pr:wait:1:1");
+          const kinds = yield* harness.eventKinds;
+          assert.equal(kinds.filter((kind) => kind === "run.started").length, 1);
+          assert.equal(kinds.filter((kind) => kind === "stage.started").length, 4);
+          assert.equal(kinds.filter((kind) => kind === "stage.finished").length, 4);
+        }),
+      );
+    }),
+  ),
+);

@@ -1,0 +1,663 @@
+import { FactoryTaskId, type ProjectId } from "@t3tools/contracts";
+import * as Context from "effect/Context";
+import * as DateTime from "effect/DateTime";
+import * as Effect from "effect/Effect";
+import * as Layer from "effect/Layer";
+import * as Option from "effect/Option";
+import * as PubSub from "effect/PubSub";
+import * as Schema from "effect/Schema";
+import * as SqlClient from "effect/sql/SqlClient";
+
+import {
+  type FactoryEventInput,
+  FactoryStore,
+  FactoryStoreError,
+  type FactoryWakeUp,
+} from "../FactoryStore.ts";
+import type { StoredFiles } from "./frozen.ts";
+import type { StageRecord } from "./FactoryStepPort.ts";
+
+export interface ReadyCandidate {
+  readonly taskId: FactoryTaskId;
+  readonly projectId: ProjectId;
+  readonly number: number;
+  readonly priority: string;
+  readonly readyAt: string;
+}
+
+export interface StartedTask {
+  readonly taskId: FactoryTaskId;
+  readonly projectId: ProjectId;
+  readonly runId: string | null;
+  readonly attempt: number;
+  readonly definitionHash: string;
+}
+
+export interface StageResultRow {
+  readonly resultId: number;
+  readonly runId: string;
+  readonly stepName: string;
+  readonly stage: string;
+  readonly kind: "agent" | "check" | "pr";
+  readonly iteration: number;
+  readonly outcome: string;
+  readonly summary: string;
+  readonly output: unknown;
+  readonly criteria: ReadonlyArray<{
+    readonly id: string;
+    readonly verdict: string;
+    readonly evidence: string;
+  }>;
+  readonly threadId: string | null;
+  readonly requestedRuntimeMode: string | null;
+  readonly runtimeMode: string | null;
+  readonly endedAt: string;
+}
+
+export interface ApprovalInsert {
+  readonly taskId: FactoryTaskId;
+  readonly runId: string;
+  readonly question: string;
+  readonly kind: "gate" | "budget" | "question" | "commands";
+  readonly stage: string | null;
+  readonly iteration: number;
+  readonly decision: "approve" | "request-changes" | "reject" | "retry" | "answer" | "withdrawn";
+  readonly comment: string | null;
+  readonly sessionId: string;
+  readonly label: string;
+  readonly requestId: string;
+}
+
+export interface ApprovalRow {
+  readonly question: string;
+  readonly kind: string;
+  readonly decision: ApprovalInsert["decision"];
+  readonly comment: string | null;
+  readonly label: string;
+  readonly sessionId: string;
+  readonly answeredAt: string;
+}
+
+const isFactoryStoreError = Schema.is(FactoryStoreError);
+
+const PRIORITY_ORDER = `CASE priority WHEN 'urgent' THEN 0 WHEN 'high' THEN 1 WHEN 'normal' THEN 2 ELSE 3 END`;
+
+const jsonText = (value: unknown): string => JSON.stringify(value) ?? "null";
+const parseJson = <A>(text: string | null, fallback: A): A => {
+  if (text === null) return fallback;
+  try {
+    return JSON.parse(text) as A;
+  } catch {
+    return fallback;
+  }
+};
+
+/**
+ * The run side of the factory's tables. Each change commits with its event, and a replayed
+ * step writes nothing twice (dedupe keys and `UNIQUE (run_id, step_name)`).
+ */
+export class FactoryRunStore extends Context.Service<
+  FactoryRunStore,
+  {
+    /** Appends an event once per dedupe key; true when it was new. */
+    readonly appendEvent: (
+      taskId: FactoryTaskId,
+      runId: string | null,
+      event: FactoryEventInput,
+    ) => Effect.Effect<boolean, FactoryStoreError>;
+    /** Ready to started, pinning the version; `none` when another start won. */
+    readonly startTask: (
+      taskId: FactoryTaskId,
+      definitionHash: string,
+      files: StoredFiles,
+    ) => Effect.Effect<Option.Option<StartedTask>, FactoryStoreError>;
+    readonly setRunId: (
+      taskId: FactoryTaskId,
+      attempt: number,
+      runId: string,
+    ) => Effect.Effect<void, FactoryStoreError>;
+    /**
+     * Back to Backlog after a cancel, or to Ready for a new attempt after a lost run, keeping the
+     * history and the last attempt's run id.
+     */
+    readonly returnToBacklog: (
+      taskId: FactoryTaskId,
+      runId: string | null,
+      event: FactoryEventInput,
+      to?: "backlog" | "ready",
+    ) => Effect.Effect<boolean, FactoryStoreError>;
+    readonly finishTask: (
+      taskId: FactoryTaskId,
+      runId: string,
+      event: FactoryEventInput,
+    ) => Effect.Effect<void, FactoryStoreError>;
+    readonly readyCandidates: Effect.Effect<ReadonlyArray<ReadyCandidate>, FactoryStoreError>;
+    readonly startedTasks: Effect.Effect<ReadonlyArray<StartedTask>, FactoryStoreError>;
+    readonly taskOfRun: (
+      runId: string,
+    ) => Effect.Effect<Option.Option<StartedTask>, FactoryStoreError>;
+    readonly definitionFiles: (
+      projectId: ProjectId,
+      hash: string,
+    ) => Effect.Effect<Option.Option<StoredFiles>, FactoryStoreError>;
+    readonly recordStage: (
+      taskId: FactoryTaskId,
+      runId: string,
+      stepName: string,
+      record: StageRecord,
+      startedAt: string,
+    ) => Effect.Effect<void, FactoryStoreError>;
+    readonly stageResults: (
+      taskId: FactoryTaskId,
+    ) => Effect.Effect<ReadonlyArray<StageResultRow>, FactoryStoreError>;
+    readonly threadsOfRun: (
+      runId: string,
+    ) => Effect.Effect<ReadonlyArray<string>, FactoryStoreError>;
+    /** Writes the owner's answer once per asking; the first answer stands. */
+    readonly insertApproval: (
+      approval: ApprovalInsert,
+      event: FactoryEventInput,
+      projectId: ProjectId,
+    ) => Effect.Effect<{ readonly inserted: boolean }, FactoryStoreError>;
+    readonly approval: (
+      runId: string,
+      question: string,
+    ) => Effect.Effect<Option.Option<ApprovalRow>, FactoryStoreError>;
+    readonly approvals: (
+      taskId: FactoryTaskId,
+    ) => Effect.Effect<ReadonlyArray<ApprovalRow>, FactoryStoreError>;
+    readonly approvedCommands: (
+      projectId: ProjectId,
+    ) => Effect.Effect<string | null, FactoryStoreError>;
+    readonly approveCommands: (
+      projectId: ProjectId,
+      commandsHash: string,
+    ) => Effect.Effect<void, FactoryStoreError>;
+    /** The task's events since its latest start, oldest first. */
+    readonly runEvents: (
+      taskId: FactoryTaskId,
+    ) => Effect.Effect<
+      ReadonlyArray<{ readonly kind: string; readonly data: unknown }>,
+      FactoryStoreError
+    >;
+    readonly lastRunEvent: (
+      taskId: FactoryTaskId,
+      kinds: ReadonlyArray<string>,
+    ) => Effect.Effect<
+      Option.Option<{ readonly kind: string; readonly data: unknown }>,
+      FactoryStoreError
+    >;
+  }
+>()("t3/factory/run/FactoryRunStore") {}
+
+const make = Effect.gen(function* () {
+  const sql = yield* SqlClient.SqlClient;
+  const store = yield* FactoryStore;
+  const failed =
+    (operation: string) =>
+    (cause: unknown): FactoryStoreError =>
+      isFactoryStoreError(cause) ? cause : new FactoryStoreError({ operation, cause });
+  const nowIso = Effect.map(DateTime.now, DateTime.formatIso);
+  const read = <A, E>(operation: string, effect: Effect.Effect<A, E, SqlClient.SqlClient>) =>
+    store.ready.pipe(
+      Effect.andThen(effect),
+      Effect.mapError(failed(operation)),
+      Effect.provideService(SqlClient.SqlClient, sql),
+    );
+  const commit = <A, E>(
+    operation: string,
+    wake: (result: A) => FactoryWakeUp | null,
+    effect: Effect.Effect<A, E, SqlClient.SqlClient>,
+  ) =>
+    store.ready.pipe(
+      Effect.andThen(sql.withTransaction(effect)),
+      Effect.tap((result) => {
+        const target = wake(result);
+        return target === null ? Effect.void : PubSub.publish(store.wakeUps, target);
+      }),
+      Effect.mapError(failed(operation)),
+      Effect.provideService(SqlClient.SqlClient, sql),
+    );
+
+  const projectOf = (taskId: string) =>
+    sql<{ readonly project_id: string }>`
+      SELECT project_id FROM factory_tasks WHERE task_id = ${taskId}
+    `.pipe(Effect.map((rows) => rows[0]?.project_id as ProjectId | undefined));
+
+  const insertEvent = (
+    projectId: ProjectId,
+    taskId: string,
+    runId: string | null,
+    event: FactoryEventInput,
+    at: string,
+  ) =>
+    sql<{ readonly seq: number }>`
+      INSERT INTO factory_task_events
+        (project_id, task_id, run_id, dedupe_key, kind, actor, data_json, at)
+      VALUES (${projectId}, ${taskId}, ${runId}, ${event.dedupeKey}, ${event.kind},
+              ${event.actor}, ${jsonText(event.data)}, ${at})
+      ON CONFLICT (task_id, dedupe_key) DO NOTHING
+      RETURNING seq
+    `.pipe(Effect.map((rows) => rows.length > 0));
+
+  const startedOf = (row: {
+    readonly task_id: string;
+    readonly project_id: string;
+    readonly run_id: string | null;
+    readonly attempt: number;
+    readonly definition_hash: string | null;
+  }): StartedTask => ({
+    taskId: FactoryTaskId.make(row.task_id),
+    projectId: row.project_id as ProjectId,
+    runId: row.run_id,
+    attempt: row.attempt,
+    definitionHash: row.definition_hash ?? "",
+  });
+
+  return FactoryRunStore.of({
+    appendEvent: Effect.fn("FactoryRunStore.appendEvent")(function* (taskId, runId, event) {
+      const result = yield* commit(
+        "record a task event",
+        (result: { projectId: ProjectId | undefined; inserted: boolean }) =>
+          result.inserted && result.projectId !== undefined
+            ? { projectId: result.projectId, taskId }
+            : null,
+        Effect.gen(function* () {
+          const projectId = yield* projectOf(taskId);
+          if (projectId === undefined) return { projectId, inserted: false };
+          const inserted = yield* insertEvent(projectId, taskId, runId, event, yield* nowIso);
+          if (inserted) {
+            yield* sql`UPDATE factory_tasks SET updated_at = ${yield* nowIso} WHERE task_id = ${taskId}`;
+          }
+          return { projectId, inserted };
+        }),
+      );
+      return result.inserted;
+    }),
+    startTask: Effect.fn("FactoryRunStore.startTask")(function* (taskId, definitionHash, files) {
+      return yield* commit(
+        "start a task",
+        (started: Option.Option<StartedTask>) =>
+          Option.match(started, {
+            onNone: () => null,
+            onSome: (task) => ({ projectId: task.projectId, taskId }),
+          }),
+        Effect.gen(function* () {
+          const at = yield* nowIso;
+          const rows = yield* sql<{
+            readonly task_id: string;
+            readonly project_id: string;
+            readonly run_id: string | null;
+            readonly attempt: number;
+            readonly definition_hash: string | null;
+          }>`
+            UPDATE factory_tasks SET state = 'started', attempt = attempt + 1,
+              definition_hash = ${definitionHash}, run_id = NULL, started_at = ${at},
+              finished_at = NULL, revision = revision + 1, updated_at = ${at}
+            WHERE task_id = ${taskId} AND state = 'ready'
+            RETURNING task_id, project_id, run_id, attempt, definition_hash
+          `;
+          const [row] = rows;
+          if (row === undefined) return Option.none();
+          yield* sql`
+            INSERT INTO factory_definition_files (project_id, hash, files_json, created_at)
+            VALUES (${row.project_id}, ${definitionHash}, ${jsonText(files)}, ${at})
+            ON CONFLICT (project_id, hash) DO NOTHING
+          `;
+          yield* insertEvent(
+            row.project_id as ProjectId,
+            taskId,
+            null,
+            {
+              kind: "run.requested",
+              actor: "factory",
+              data: { attempt: row.attempt },
+              dedupeKey: `start:${taskId}:${row.attempt}`,
+            },
+            at,
+          );
+          return Option.some(startedOf(row));
+        }),
+      );
+    }),
+    setRunId: Effect.fn("FactoryRunStore.setRunId")(function* (taskId, attempt, runId) {
+      yield* commit(
+        "link a task to its run",
+        () => null,
+        sql`
+          UPDATE factory_tasks SET run_id = ${runId}
+          WHERE task_id = ${taskId} AND attempt = ${attempt} AND state = 'started'
+        `,
+      );
+    }),
+    returnToBacklog: Effect.fn("FactoryRunStore.returnToBacklog")(function* (
+      taskId,
+      runId,
+      event,
+      to = "backlog",
+    ) {
+      const result = yield* commit(
+        "return a task to the backlog",
+        (result: { projectId: ProjectId | undefined; moved: boolean }) =>
+          result.projectId === undefined ? null : { projectId: result.projectId, taskId },
+        Effect.gen(function* () {
+          const at = yield* nowIso;
+          const projectId = yield* projectOf(taskId);
+          if (projectId === undefined) return { projectId, moved: false };
+          const moved = yield* sql`
+            UPDATE factory_tasks SET state = ${to}, ready_at = ${to === "ready" ? at : null},
+              finished_at = ${at}, revision = revision + 1, updated_at = ${at}
+            WHERE task_id = ${taskId} AND state = 'started' AND run_id IS ${runId}
+            RETURNING task_id
+          `;
+          yield* insertEvent(projectId, taskId, runId, event, at);
+          return { projectId, moved: moved.length > 0 };
+        }),
+      );
+      return result.moved;
+    }),
+    finishTask: Effect.fn("FactoryRunStore.finishTask")(function* (taskId, runId, event) {
+      yield* commit(
+        "record a run's end",
+        (result: { projectId: ProjectId | undefined }) =>
+          result.projectId === undefined ? null : { projectId: result.projectId, taskId },
+        Effect.gen(function* () {
+          const at = yield* nowIso;
+          const projectId = yield* projectOf(taskId);
+          if (projectId === undefined) return { projectId };
+          yield* sql`
+            UPDATE factory_tasks SET finished_at = coalesce(finished_at, ${at}), updated_at = ${at}
+            WHERE task_id = ${taskId} AND run_id = ${runId}
+          `;
+          yield* insertEvent(projectId, taskId, runId, event, at);
+          return { projectId };
+        }),
+      );
+    }),
+    readyCandidates: read(
+      "list ready tasks",
+      sql<{
+        readonly task_id: string;
+        readonly project_id: string;
+        readonly number: number;
+        readonly priority: string;
+        readonly ready_at: string;
+      }>`
+        SELECT t.task_id, t.project_id, t.number, t.priority, t.ready_at FROM factory_tasks t
+        JOIN factory_projects p ON p.project_id = t.project_id
+        WHERE t.state = 'ready' AND p.enabled = 1 AND p.current_definition_hash IS NOT NULL
+        ORDER BY ${sql.literal(PRIORITY_ORDER)}, t.ready_at, t.project_id, t.number
+      `.pipe(
+        Effect.map((rows) =>
+          rows.map((row) => ({
+            taskId: FactoryTaskId.make(row.task_id),
+            projectId: row.project_id as ProjectId,
+            number: row.number,
+            priority: row.priority,
+            readyAt: row.ready_at,
+          })),
+        ),
+      ),
+    ),
+    startedTasks: read(
+      "list started tasks",
+      sql<{
+        readonly task_id: string;
+        readonly project_id: string;
+        readonly run_id: string | null;
+        readonly attempt: number;
+        readonly definition_hash: string | null;
+      }>`
+        SELECT task_id, project_id, run_id, attempt, definition_hash FROM factory_tasks
+        WHERE state = 'started'
+      `.pipe(Effect.map((rows) => rows.map(startedOf))),
+    ),
+    taskOfRun: Effect.fn("FactoryRunStore.taskOfRun")(function* (runId) {
+      return yield* read(
+        "find a run's task",
+        sql<{
+          readonly task_id: string;
+          readonly project_id: string;
+          readonly run_id: string | null;
+          readonly attempt: number;
+          readonly definition_hash: string | null;
+        }>`
+          SELECT task_id, project_id, run_id, attempt, definition_hash FROM factory_tasks
+          WHERE run_id = ${runId}
+        `.pipe(Effect.map((rows) => Option.map(Option.fromNullishOr(rows[0]), startedOf))),
+      );
+    }),
+    definitionFiles: Effect.fn("FactoryRunStore.definitionFiles")(function* (projectId, hash) {
+      return yield* read(
+        "read a pinned setup",
+        sql<{ readonly files_json: string }>`
+          SELECT files_json FROM factory_definition_files
+          WHERE project_id = ${projectId} AND hash = ${hash}
+        `.pipe(
+          Effect.map((rows) =>
+            Option.map(Option.fromNullishOr(rows[0]), (row) =>
+              parseJson<StoredFiles>(row.files_json, {}),
+            ),
+          ),
+        ),
+      );
+    }),
+    recordStage: Effect.fn("FactoryRunStore.recordStage")(
+      function* (taskId, runId, stepName, record, startedAt) {
+        yield* commit(
+          "record a stage result",
+          () => null,
+          Effect.gen(function* () {
+            yield* sql`
+            INSERT INTO factory_stage_results (task_id, run_id, step_name, stage, stage_kind,
+              iteration, outcome, summary, output_json, criteria_json, thread_id,
+              requested_runtime_mode, runtime_mode, started_at, ended_at)
+            VALUES (${taskId}, ${runId}, ${stepName}, ${record.stage}, ${record.kind},
+              ${record.iteration}, ${record.outcome}, ${record.summary}, ${jsonText(record.output)},
+              ${jsonText(record.criteria)}, ${record.threadId}, ${record.requestedRuntimeMode},
+              ${record.runtimeMode}, ${startedAt}, ${yield* nowIso})
+            ON CONFLICT (run_id, step_name) DO NOTHING
+          `;
+          }),
+        );
+      },
+    ),
+    stageResults: Effect.fn("FactoryRunStore.stageResults")(function* (taskId) {
+      return yield* read(
+        "read stage results",
+        sql<{
+          readonly result_id: number;
+          readonly run_id: string;
+          readonly step_name: string;
+          readonly stage: string;
+          readonly stage_kind: "agent" | "check" | "pr";
+          readonly iteration: number;
+          readonly outcome: string;
+          readonly summary: string;
+          readonly output_json: string;
+          readonly criteria_json: string;
+          readonly thread_id: string | null;
+          readonly requested_runtime_mode: string | null;
+          readonly runtime_mode: string | null;
+          readonly ended_at: string;
+        }>`
+          SELECT * FROM factory_stage_results WHERE task_id = ${taskId} ORDER BY result_id
+        `.pipe(
+          Effect.map((rows) =>
+            rows.map((row) => ({
+              resultId: row.result_id,
+              runId: row.run_id,
+              stepName: row.step_name,
+              stage: row.stage,
+              kind: row.stage_kind,
+              iteration: row.iteration,
+              outcome: row.outcome,
+              summary: row.summary,
+              output: parseJson<unknown>(row.output_json, null),
+              criteria: parseJson(row.criteria_json, []),
+              threadId: row.thread_id,
+              requestedRuntimeMode: row.requested_runtime_mode,
+              runtimeMode: row.runtime_mode,
+              endedAt: row.ended_at,
+            })),
+          ),
+        ),
+      );
+    }),
+    threadsOfRun: Effect.fn("FactoryRunStore.threadsOfRun")(function* (runId) {
+      return yield* read(
+        "read a run's threads",
+        sql<{ readonly thread_id: string }>`
+          SELECT DISTINCT thread_id FROM factory_stage_results
+          WHERE run_id = ${runId} AND thread_id IS NOT NULL
+        `.pipe(Effect.map((rows) => rows.map((row) => row.thread_id))),
+      );
+    }),
+    insertApproval: Effect.fn("FactoryRunStore.insertApproval")(
+      function* (approval, event, projectId) {
+        return yield* commit(
+          "record an answer",
+          (result: { inserted: boolean }) =>
+            result.inserted ? { projectId, taskId: approval.taskId } : null,
+          Effect.gen(function* () {
+            const at = yield* nowIso;
+            const inserted = yield* sql`
+            INSERT INTO factory_approvals (approval_id, task_id, run_id, question, kind, stage,
+              iteration, decision, comment, answered_by_session, answered_by_label, answered_at,
+              request_id)
+            VALUES (${`${approval.runId}:${approval.question}`}, ${approval.taskId},
+              ${approval.runId}, ${approval.question}, ${approval.kind}, ${approval.stage},
+              ${approval.iteration}, ${approval.decision}, ${approval.comment},
+              ${approval.sessionId}, ${approval.label}, ${at}, ${approval.requestId})
+            ON CONFLICT (run_id, question) DO NOTHING
+            RETURNING approval_id
+          `;
+            if (inserted.length === 0) return { inserted: false };
+            yield* insertEvent(projectId, approval.taskId, approval.runId, event, at);
+            return { inserted: true };
+          }),
+        );
+      },
+    ),
+    approval: Effect.fn("FactoryRunStore.approval")(function* (runId, question) {
+      return yield* read(
+        "read an answer",
+        sql<{
+          readonly question: string;
+          readonly kind: string;
+          readonly decision: ApprovalInsert["decision"];
+          readonly comment: string | null;
+          readonly answered_by_label: string;
+          readonly answered_by_session: string;
+          readonly answered_at: string;
+        }>`
+          SELECT question, kind, decision, comment, answered_by_label, answered_by_session,
+            answered_at
+          FROM factory_approvals WHERE run_id = ${runId} AND question = ${question}
+        `.pipe(
+          Effect.map((rows) =>
+            Option.map(Option.fromNullishOr(rows[0]), (row) => ({
+              question: row.question,
+              kind: row.kind,
+              decision: row.decision,
+              comment: row.comment,
+              label: row.answered_by_label,
+              sessionId: row.answered_by_session,
+              answeredAt: row.answered_at,
+            })),
+          ),
+        ),
+      );
+    }),
+    approvals: Effect.fn("FactoryRunStore.approvals")(function* (taskId) {
+      return yield* read(
+        "read a task's answers",
+        sql<{
+          readonly question: string;
+          readonly kind: string;
+          readonly decision: ApprovalInsert["decision"];
+          readonly comment: string | null;
+          readonly answered_by_label: string;
+          readonly answered_by_session: string;
+          readonly answered_at: string;
+        }>`
+          SELECT question, kind, decision, comment, answered_by_label, answered_by_session,
+            answered_at
+          FROM factory_approvals WHERE task_id = ${taskId} ORDER BY answered_at
+        `.pipe(
+          Effect.map((rows) =>
+            rows.map((row) => ({
+              question: row.question,
+              kind: row.kind,
+              decision: row.decision,
+              comment: row.comment,
+              label: row.answered_by_label,
+              sessionId: row.answered_by_session,
+              answeredAt: row.answered_at,
+            })),
+          ),
+        ),
+      );
+    }),
+    approvedCommands: Effect.fn("FactoryRunStore.approvedCommands")(function* (projectId) {
+      return yield* read(
+        "read approved commands",
+        sql<{ readonly approved_commands_hash: string | null }>`
+          SELECT approved_commands_hash FROM factory_projects WHERE project_id = ${projectId}
+        `.pipe(Effect.map((rows) => rows[0]?.approved_commands_hash ?? null)),
+      );
+    }),
+    approveCommands: Effect.fn("FactoryRunStore.approveCommands")(
+      function* (projectId, commandsHash) {
+        yield* commit(
+          "approve commands",
+          () => ({ projectId, taskId: null }),
+          Effect.gen(function* () {
+            const at = yield* nowIso;
+            yield* sql`
+            UPDATE factory_projects SET approved_commands_hash = ${commandsHash},
+              approved_commands_at = ${at}, updated_at = ${at}
+            WHERE project_id = ${projectId}
+          `;
+          }),
+        );
+      },
+    ),
+    runEvents: Effect.fn("FactoryRunStore.runEvents")(function* (taskId) {
+      return yield* read(
+        "read a task's run events",
+        sql<{ readonly kind: string; readonly data_json: string }>`
+          SELECT kind, data_json FROM factory_task_events
+          WHERE task_id = ${taskId} AND seq >= coalesce((
+            SELECT max(seq) FROM factory_task_events
+            WHERE task_id = ${taskId} AND kind = 'run.requested'
+          ), 0)
+          ORDER BY seq LIMIT 2000
+        `.pipe(
+          Effect.map((rows) =>
+            rows.map((row) => ({ kind: row.kind, data: parseJson<unknown>(row.data_json, {}) })),
+          ),
+        ),
+      );
+    }),
+    lastRunEvent: Effect.fn("FactoryRunStore.lastRunEvent")(function* (taskId, kinds) {
+      return yield* read(
+        "read a task's last run event",
+        sql<{ readonly kind: string; readonly data_json: string }>`
+          SELECT kind, data_json FROM factory_task_events
+          WHERE task_id = ${taskId} AND kind IN ${sql.in(kinds)}
+          ORDER BY seq DESC LIMIT 1
+        `.pipe(
+          Effect.map((rows) =>
+            Option.map(Option.fromNullishOr(rows[0]), (row) => ({
+              kind: row.kind,
+              data: parseJson<unknown>(row.data_json, {}),
+            })),
+          ),
+        ),
+      );
+    }),
+  });
+});
+
+export const layer = Layer.effect(FactoryRunStore, make);

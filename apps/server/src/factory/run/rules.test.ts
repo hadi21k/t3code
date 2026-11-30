@@ -1,0 +1,230 @@
+import { assert, describe, it } from "@effect/vitest";
+import type { RuntimeMode } from "@t3tools/contracts";
+
+import { serversOf, skillsOf, stageLaunchOf } from "./agentProfile.ts";
+import { holdsSlot } from "./FactoryRuns.ts";
+import { lowerMode, resolveStage } from "./factoryTask.ts";
+import { freezeDefinition } from "./frozen.ts";
+import { runOverlayOf, type RunOverlayInput } from "./runView.ts";
+
+const encoder = new TextEncoder();
+const definitionOf = (files: Record<string, string>) =>
+  freezeDefinition(
+    Object.entries(files).map(([path, text]) => ({ path, bytes: encoder.encode(text) })),
+  );
+
+const SETUP: Record<string, string> = {
+  "factory.yaml":
+    "format: 1\nworkflow: default\ncoordinator:\n  agent: coordinator\ndefaults:\n  skills: [shared]\n  mcpServers: [docs]\n",
+  "workflows/default.yaml": [
+    "start: build",
+    "stages:",
+    "  build:\n    kind: agent\n    title: Build\n    agent: builder\n    next: [approve]",
+    "  approve:\n    kind: gate\n    title: Approve\n    enabled: false\n    onChanges: build\n    next: [pr]",
+    "  pr:\n    kind: pr\n    next: []",
+    "",
+  ].join("\n"),
+  "agents/builder.md":
+    "---\ndescription: Builds.\nmodel:\n  instanceId: claudeAgent\n  model: claude-sonnet-4-6\nruntimeMode: full-access\ntools: [Read, Edit]\nskills: [own]\nmcpServers: [tickets]\ncanLaunch: [helper]\n---\n\nBuild it.\n",
+  "agents/helper.md":
+    "---\ndescription: Looks things up.\nmodel:\n  instanceId: claudeAgent\n  model: claude-haiku-4-5\ntools: [Read]\n---\n\nLook it up.\n",
+  "agents/coordinator.md": "---\ndescription: Picks.\n---\n\nPick.\n",
+  "factory.yaml.permissions": "",
+  "skills/shared/SKILL.md": "---\ndescription: Shared.\n---\n\nShared.\n",
+  "skills/own/SKILL.md": "---\ndescription: Own.\n---\n\nOwn.\n",
+};
+const files = Object.fromEntries(
+  Object.entries(SETUP)
+    .filter(([path]) => path !== "factory.yaml.permissions")
+    .map(([path, text]) =>
+      path === "factory.yaml"
+        ? [path, `${text}permissions:\n  maxRuntimeMode: full-access\n`]
+        : [path, text],
+    ),
+);
+
+describe("factory run rules", () => {
+  it.each([
+    ["asked full access on an unsealed instance runs with auto", "full-access", "auto", "auto"],
+    ["asked full access on a sealed instance gets it", "full-access", "full-access", "full-access"],
+    ["asked auto on a sealed instance keeps auto", "auto", "full-access", "auto"],
+    ["a lower override cap lowers it further", "auto", "auto-accept-edits", "auto-accept-edits"],
+  ] as const)("permission cap: %s", (_label, asked, cap, ran) => {
+    assert.equal(lowerMode<RuntimeMode>(asked, cap), ran);
+  });
+
+  it("passes through a gate that is off, and stops at one the task switched on", () => {
+    const definition = definitionOf(files);
+    assert.equal(resolveStage(definition, "approve", []), "pr");
+    assert.equal(resolveStage(definition, "approve", ["approve"]), "approve");
+  });
+
+  it.each([
+    ["an agent at work", { status: "running", detail: null }, true],
+    ["a stage waiting on its agent", { status: "waiting", detail: "agent stage:build:1" }, true],
+    ["a stage queued for the pool", { status: "waiting", detail: "queue factory" }, true],
+    ["a question to the owner", { status: "waiting", detail: "gate:approve:1" }, false],
+    ["a pull request between looks", { status: "waiting", detail: "sleep pr:wait:1:2" }, false],
+    ["a stopped run", { status: "paused", detail: "build failed" }, false],
+  ] as const)("run slot: %s holds one: %s", (_label, run, holds) => {
+    assert.equal(holdsSlot(run), holds);
+  });
+
+  it("launches a stage with its agent's instructions, tools, skills, helpers and exactly its servers", () => {
+    const definition = definitionOf(files);
+    const build = definition.stages.find((stage) => stage.name === "build")!;
+    const launch = stageLaunchOf({
+      definition,
+      stage: build,
+      pluginDir: "/home/factory/plugins/abc/builder",
+      instance: {
+        cap: "auto",
+        mcpServers: ["docs", "tickets", "mail"],
+        supportsProfiles: () => true,
+        deniedTools: ["mcp__t3-code__delegate_task"],
+      },
+    });
+    assert.isNull(launch.blocked);
+    assert.deepEqual([launch.requestedRuntimeMode, launch.runtimeMode], ["full-access", "auto"]);
+    assert.equal(launch.agentProfile.instructions, "Build it.");
+    assert.deepEqual(launch.agentProfile.tools, ["Read", "Edit"]);
+    assert.deepEqual(launch.agentProfile.deniedTools, ["mcp__t3-code__delegate_task"]);
+    assert.deepEqual(launch.agentProfile.pluginDirs, ["/home/factory/plugins/abc/builder"]);
+    assert.deepEqual(Object.keys(launch.agentProfile.helpers ?? {}), ["helper"]);
+    assert.deepEqual(launch.toolOverrides, {
+      mcpServers: { docs: true, tickets: true, mail: false },
+    });
+    assert.deepEqual(skillsOf(definition, definition.agents.builder!), ["shared", "own"]);
+    assert.deepEqual(serversOf(definition, definition.agents.builder!), ["docs", "tickets"]);
+  });
+
+  it.each([
+    ["a server the instance lacks", ["docs"], true, "needs the MCP server tickets"],
+    ["a provider without agent profiles", ["docs", "tickets"], false, "supports agent profiles"],
+  ] as const)("stops the stage for the owner on %s", (_label, servers, profiles, reason) => {
+    const definition = definitionOf(files);
+    const launch = stageLaunchOf({
+      definition,
+      stage: definition.stages.find((stage) => stage.name === "build")!,
+      pluginDir: null,
+      instance: {
+        cap: "auto",
+        mcpServers: servers,
+        supportsProfiles: () => profiles,
+        deniedTools: [],
+      },
+    });
+    assert.include(launch.blocked ?? "", reason);
+  });
+
+  it("gives the coordinator no servers and no helpers whatever its file says", () => {
+    const definition = definitionOf(files);
+    const launch = stageLaunchOf({
+      definition,
+      stage: definition.stages.find((stage) => stage.name === "build")!,
+      pluginDir: null,
+      role: "coordinator",
+      instance: {
+        cap: "auto",
+        mcpServers: ["docs", "tickets"],
+        supportsProfiles: () => true,
+        deniedTools: [],
+      },
+    });
+    assert.isUndefined(launch.agentProfile.helpers);
+    assert.deepEqual(launch.toolOverrides, { mcpServers: { docs: false, tickets: false } });
+    assert.equal(launch.interactionMode, "plan");
+  });
+
+  const overlay = (input: Partial<RunOverlayInput>) =>
+    runOverlayOf({
+      events: [],
+      run: { status: "running", detail: null },
+      reconciled: false,
+      question: null,
+      limitedUntil: null,
+      criteriaTotal: 2,
+      criteriaPassed: 0,
+      ...input,
+    });
+  const opened = { kind: "pr.opened", data: { number: 7, url: "https://forge.invalid/pull/7" } };
+  const build = { kind: "stage.started", data: { stage: "build", title: "Build", iteration: 1 } };
+
+  it.each([
+    ["a run at work is Working with its stage", { events: [build] }, "working", "Build"],
+    [
+      "a second try says so",
+      { events: [{ ...build, data: { ...build.data, iteration: 2 } }] },
+      "working",
+      "Build · try 2",
+    ],
+    [
+      "a usage limit shows when it lifts",
+      { events: [build], limitedUntil: "2026-01-01T14:00:00.000Z" },
+      "working",
+      "Build",
+    ],
+    [
+      "a question is Needs you",
+      { events: [{ kind: "gate.asked", data: { question: "gate:approve:1", text: "Approve" } }] },
+      "needs-you",
+      "Waiting for your approval",
+    ],
+    [
+      "an answered question is not",
+      {
+        events: [
+          { kind: "gate.asked", data: { question: "gate:approve:1" } },
+          { kind: "approval.decided", data: { question: "gate:approve:1" } },
+          build,
+        ],
+      },
+      "working",
+      "Build",
+    ],
+    [
+      "a paused run is Needs you",
+      { events: [build], run: { status: "paused", detail: "agent gave up" } },
+      "needs-you",
+      "Build stopped",
+    ],
+    [
+      "an open pull request waited on is In review",
+      { events: [build, opened], run: { status: "waiting", detail: "sleep pr:wait:1:1" } },
+      "in-review",
+      "Waiting for review comments",
+    ],
+    [
+      "a review round stays In review with the round",
+      { events: [opened, { kind: "pr.feedback", data: { round: 1 } }, build] },
+      "in-review",
+      "Build · review round 1",
+    ],
+    [
+      "a merged run is Done",
+      {
+        events: [opened, { kind: "pr.merged", data: {} }],
+        run: { status: "completed", detail: null },
+      },
+      "done",
+      "Merged",
+    ],
+    [
+      "a rejected run is Done and failed",
+      { run: { status: "stopped", detail: "rejected: no" } },
+      "done",
+      "Rejected",
+    ],
+    [
+      "a lost run is Needs you after the startup check",
+      { run: null, reconciled: true },
+      "needs-you",
+      "The run is missing",
+    ],
+  ] as const)("column: %s", (_label, input, column, label) => {
+    const card = overlay(input as Partial<RunOverlayInput>);
+    assert.equal(card.column, column);
+    assert.equal(card.stageLabel, label);
+    if ("limitedUntil" in input) assert.equal(card.waitingUntil, input.limitedUntil);
+  });
+});

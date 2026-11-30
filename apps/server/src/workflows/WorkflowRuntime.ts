@@ -47,6 +47,14 @@ const RELOAD_SETTLE = "300 millis";
 const HELD_RETRY = "15 seconds";
 // A folder that could not be listed is looked at again, since no file event may follow.
 const LIST_RETRY = "30 seconds";
+/** Where definitions compiled into the server are listed, before any file's. */
+const BUILT_IN = "(built-in)";
+
+/** Definitions compiled into the server, registered whatever the workflows folder holds. */
+export class WorkflowBuiltIns extends Context.Service<
+  WorkflowBuiltIns,
+  ReadonlyArray<WorkflowDefinition>
+>()("t3/workflows/WorkflowRuntime/WorkflowBuiltIns") {}
 // A leading dot is how a file is kept out: a draft being checked, an editor's swap file.
 // One name in the folder, never a path: the name is also the key a save and a removal go by.
 const DEFINITION_FILE = /^[A-Za-z0-9_][\w.-]*\.(ts|mts|js|mjs)$/;
@@ -296,6 +304,7 @@ export const make = Effect.fn("WorkflowRuntime.make")(function* <E, R>(
   >,
   where: string,
   kept: Effect.Effect<boolean>,
+  builtIns: ReadonlyArray<WorkflowDefinition> = [],
 ) {
   const fileSystem = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
@@ -316,6 +325,8 @@ export const make = Effect.fn("WorkflowRuntime.make")(function* <E, R>(
   const seen = new Map<string, string>();
   /** The last version of each file that loaded, which runs while a newer one does not. */
   const good = new Map<string, ReadonlyArray<WorkflowDefinition>>();
+  // Never a file, so never pending: a file defining the same workflow is the one held back.
+  if (builtIns.length > 0) good.set(BUILT_IN, builtIns);
   /** Files that loaded or went away since, kept apart until the change as a whole is taken. */
   const pending = new Map<string, ReadonlyArray<WorkflowDefinition> | null>();
   const broken = new Map<string, WorkflowDefinitionProblem>();
@@ -426,7 +437,9 @@ export const make = Effect.fn("WorkflowRuntime.make")(function* <E, R>(
   /** What would run with these files, in the folder's order. */
   const gathered = (files: ReadonlyMap<string, ReadonlyArray<WorkflowDefinition>>) =>
     [...files]
-      .toSorted(([left], [right]) => left.localeCompare(right))
+      .toSorted(([left], [right]) =>
+        left === BUILT_IN ? -1 : right === BUILT_IN ? 1 : left.localeCompare(right),
+      )
       .map(([name, definitions]) => ({ name, definitions }));
 
   // Set once `reload` exists, which it schedules again; the indirection keeps its type inferred.
@@ -558,7 +571,7 @@ export const make = Effect.fn("WorkflowRuntime.make")(function* <E, R>(
 
   yield* lock.withPermits(1)(reload());
   // No file defines anything yet, though runs kept from before may still be read.
-  if (!(yield* Deferred.isDone(ready))) yield* boot([]);
+  if (!(yield* Deferred.isDone(ready))) yield* boot(builtIns);
 
   // The folder, not a file: an editor that saves by renaming replaces the file it was watching.
   yield* fileSystem.watch(directory).pipe(
@@ -961,6 +974,13 @@ export const layer = Layer.effectContext(
     const settings = yield* ServerSettings.ServerSettingsService;
     const where = Option.getOrElse(override, () => config.workflowsDir);
     const changes = yield* settings.subscribeChanges;
+    const builtIns = Option.getOrElse(
+      yield* Effect.serviceOption(WorkflowBuiltIns),
+      (): ReadonlyArray<WorkflowDefinition> => [],
+    );
+    // The factory runs on the engine, so either switch turns it on.
+    const wanted = (current: { workflowsEnabled: boolean; factoryEnabled: boolean }) =>
+      current.workflowsEnabled || current.factoryEnabled;
     const gated = yield* gate(
       make(
         Effect.map(
@@ -975,19 +995,16 @@ export const layer = Layer.effectContext(
           Effect.map((rows) => rows.length > 0),
           Effect.orElseSucceed(() => true),
         ),
+        builtIns,
       ),
       where,
     );
     const enabled = yield* settings.getSettings.pipe(
-      Effect.map((current) => current.workflowsEnabled),
+      Effect.map(wanted),
       Effect.orElseSucceed(() => false),
     );
     yield* gated.turn(enabled);
-    yield* changes.pipe(
-      Stream.map((current) => current.workflowsEnabled),
-      Stream.runForEach(gated.turn),
-      Effect.forkScoped,
-    );
+    yield* changes.pipe(Stream.map(wanted), Stream.runForEach(gated.turn), Effect.forkScoped);
     return gated.context;
   }),
 );

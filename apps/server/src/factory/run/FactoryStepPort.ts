@@ -1,0 +1,195 @@
+import type { AgentProfile, RuntimeMode, ThreadToolOverrides } from "@t3tools/contracts";
+import * as Context from "effect/Context";
+import type * as Effect from "effect/Effect";
+import * as Schema from "effect/Schema";
+
+import type { FrozenDefinition, FrozenModel } from "./frozen.ts";
+
+export class FactoryStepError extends Schema.TaggedError<FactoryStepError>()("FactoryStepError", {
+  operation: Schema.String,
+  detail: Schema.String,
+}) {
+  override get message(): string {
+    return `The factory could not ${this.operation}: ${this.detail}`;
+  }
+}
+
+export const FactoryRunPayload = Schema.Struct({
+  taskId: Schema.String,
+  projectId: Schema.String,
+  attempt: Schema.Number,
+  definitionHash: Schema.String,
+});
+export type FactoryRunPayload = typeof FactoryRunPayload.Type;
+
+/** What a run reads once at its start and keeps: the task and this instance's limits. */
+export interface RunSetup {
+  readonly key: string;
+  readonly number: number;
+  readonly title: string;
+  readonly description: string;
+  readonly criteria: ReadonlyArray<{ readonly id: string; readonly text: string }>;
+  readonly baseBranch: string;
+  readonly branch: string;
+  /** The highest mode any stage may run with on this instance (D12, D25). */
+  readonly cap: RuntimeMode;
+  readonly poolSize: number;
+  /** Gates switched on beyond the workflow's own: the task's extra gates. */
+  readonly enabledGates: ReadonlyArray<string>;
+  readonly commandsApproved: boolean;
+  readonly context: ReadonlyArray<{ readonly path: string; readonly text: string }>;
+  /** How long a pull request is left between looks (D26). */
+  readonly lookEvery: string;
+}
+
+/** How one agent stage's new thread starts, worked out from the frozen definition. */
+export interface StageLaunch {
+  /** Why the stage cannot start on this instance; the run stops for the owner. */
+  readonly blocked: string | null;
+  readonly model: FrozenModel | null;
+  readonly requestedRuntimeMode: RuntimeMode;
+  readonly runtimeMode: RuntimeMode;
+  readonly interactionMode: "default" | "plan";
+  readonly timeout: string;
+  readonly agentProfile: AgentProfile;
+  readonly toolOverrides: ThreadToolOverrides;
+}
+
+export interface CriterionVerdict {
+  readonly id: string;
+  readonly verdict: "pass" | "fail" | "not-verified";
+  readonly evidence: string;
+}
+
+/** One stage's outcome as the run keeps it for later briefs and the task page. */
+export interface StageRecord {
+  readonly stage: string;
+  readonly kind: "agent" | "check" | "pr";
+  readonly iteration: number;
+  readonly outcome: "pass" | "fail" | "blocked" | "error";
+  readonly summary: string;
+  readonly findings: ReadonlyArray<string>;
+  readonly criteria: ReadonlyArray<CriterionVerdict>;
+  readonly question: string | null;
+  readonly threadId: string | null;
+  readonly requestedRuntimeMode: RuntimeMode | null;
+  readonly runtimeMode: RuntimeMode | null;
+  readonly output: unknown;
+}
+
+export interface CheckCommandResult {
+  readonly name: string;
+  readonly required: boolean;
+  readonly exitCode: number | null;
+  readonly durationMs: number;
+  readonly logPath: string;
+  readonly tail: string;
+}
+
+export interface CheckRun {
+  readonly outcome: "pass" | "fail";
+  readonly commands: ReadonlyArray<CheckCommandResult>;
+}
+
+export interface PullRequestOpened {
+  readonly number: number;
+  readonly url: string;
+  readonly commit: string | null;
+  /** False when nothing new was pushed. */
+  readonly pushed: boolean;
+}
+
+export interface ReviewComment {
+  readonly id: string;
+  readonly author: string | null;
+  readonly body: string;
+  readonly path: string | null;
+  readonly line: number | null;
+  readonly url: string | null;
+}
+
+export interface PullRequestLook {
+  readonly state: "open" | "merged" | "closed";
+  /** Comments not in the `seen` list it was given. */
+  readonly comments: ReadonlyArray<ReviewComment>;
+}
+
+export interface ApprovalRecord {
+  readonly decision: "approve" | "request-changes" | "reject" | "retry" | "answer" | "withdrawn";
+  readonly comment: string | null;
+  readonly by: string;
+}
+
+export interface FactoryEventWrite {
+  readonly kind: string;
+  readonly actor: "factory" | "agent" | "engine" | "owner";
+  readonly data: unknown;
+}
+
+export interface RunEnd {
+  readonly id: string;
+  readonly outcome: "completed" | "stopped" | "skipped" | "cancelled";
+  readonly reason: string | undefined;
+}
+
+type Op<A> = Effect.Effect<A, FactoryStepError>;
+
+/**
+ * What a run's steps may do. A step may only require the engine's own services, so every
+ * operation here comes with its services already provided (tech-spec 2.1).
+ */
+export class FactoryStepPort extends Context.Service<
+  FactoryStepPort,
+  {
+    readonly definition: (p: FactoryRunPayload) => Op<FrozenDefinition>;
+    readonly setup: (p: FactoryRunPayload, runId: string) => Op<RunSetup>;
+    /** Written once per `step` name of a run, however often the step runs. */
+    readonly event: (
+      p: FactoryRunPayload,
+      runId: string,
+      step: string,
+      event: FactoryEventWrite,
+    ) => Op<void>;
+    readonly launch: (
+      p: FactoryRunPayload,
+      definition: FrozenDefinition,
+      stage: string,
+      setup: RunSetup,
+    ) => Op<StageLaunch>;
+    readonly worktreeOf: (threadId: string) => Op<string | null>;
+    readonly recordStage: (
+      p: FactoryRunPayload,
+      runId: string,
+      step: string,
+      record: StageRecord,
+    ) => Op<void>;
+    readonly runChecks: (
+      p: FactoryRunPayload,
+      runId: string,
+      step: string,
+      worktree: string,
+      check: string,
+      definition: FrozenDefinition,
+    ) => Op<CheckRun>;
+    readonly approval: (runId: string, question: string) => Op<ApprovalRecord | null>;
+    readonly openPullRequest: (
+      p: FactoryRunPayload,
+      runId: string,
+      input: {
+        readonly round: number;
+        readonly worktree: string;
+        readonly branch: string;
+        readonly baseBranch: string;
+        readonly title: string;
+        readonly body: string;
+        readonly draft: boolean;
+      },
+    ) => Op<PullRequestOpened>;
+    readonly lookPullRequest: (
+      p: FactoryRunPayload,
+      pullRequest: PullRequestOpened,
+      seen: ReadonlyArray<string>,
+    ) => Op<PullRequestLook>;
+    readonly runEnded: (p: FactoryRunPayload, end: RunEnd) => Op<void>;
+  }
+>()("t3/factory/run/FactoryStepPort") {}

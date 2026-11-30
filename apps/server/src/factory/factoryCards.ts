@@ -10,6 +10,7 @@ import {
   type RuntimeMode,
 } from "@t3tools/contracts";
 
+import { factoryRunEntryOf } from "./run/timeline.ts";
 import type {
   FactoryEventRow,
   FactoryProjectRow,
@@ -198,7 +199,9 @@ export function factoryTimelineEntryOf(event: FactoryEventRow): FactoryTimelineE
           : { ...base, tone: "muted", text: `Moved to ${COLUMN_WORDS[to] ?? to}` };
     }
     default:
-      return { ...base, tone: "muted", text: event.kind };
+      return (
+        factoryRunEntryOf(base, event.kind, data) ?? { ...base, tone: "muted", text: event.kind }
+      );
   }
 }
 
