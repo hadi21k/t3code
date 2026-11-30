@@ -1,6 +1,7 @@
 import {
   type FactoryApprovalAnswerInput,
   type FactoryTaskCancelInput,
+  type FactoryTaskId,
   type FactoryTaskChangesInput,
   type FactoryTaskChangesResult,
   type FactoryTaskResumeInput,
@@ -260,6 +261,39 @@ const make = Effect.gen(function* () {
     });
   };
 
+  /** A run command kept by its request id, so a retry after a lost reply answers the same. */
+  const runCommand = <E extends FactoryRequestError>(
+    method: string,
+    input: { readonly requestId: string; readonly taskId: FactoryTaskId },
+    session: FactoryTasks.FactorySession,
+    command: Effect.Effect<void, E>,
+  ) =>
+    once(
+      input.requestId,
+      input,
+      Effect.gen(function* () {
+        yield* command;
+        const task = yield* orDieOnStore(store.getTask(input.taskId));
+        const ack = {
+          sequence: yield* orDieOnStore(store.highWater({ taskId: input.taskId })),
+          replayed: false,
+        };
+        if (Option.isSome(task)) {
+          yield* store.recordReceipt({
+            projectId: task.value.projectId,
+            receipt: {
+              requestId: input.requestId,
+              method,
+              sessionId: session.sessionId,
+              payload: input,
+            },
+            response: ack,
+          });
+        }
+        return ack;
+      }),
+    );
+
   return FactoryRpc.of({
     subscribeBoard: (input) =>
       viewStream(input.projectId, (context) => board.subscribeBoard(context, input.afterSequence)),
@@ -336,34 +370,37 @@ const make = Effect.gen(function* () {
     }),
     cancelTask: Effect.fn("FactoryRpc.cancelTask")(function* (input, session) {
       yield* open();
-      yield* runs.cancel(input.taskId, session, input.requestId);
-      return {
-        sequence: yield* orDieOnStore(store.highWater({ taskId: input.taskId })),
-        replayed: false,
-      };
+      return yield* runCommand(
+        "factory.task.cancel",
+        input,
+        session,
+        runs.cancel(input.taskId, session, input.requestId),
+      );
     }),
     resumeTask: Effect.fn("FactoryRpc.resumeTask")(function* (input, session) {
       yield* open();
-      yield* runs.resume(input.taskId, session, input.requestId);
-      return {
-        sequence: yield* orDieOnStore(store.highWater({ taskId: input.taskId })),
-        replayed: false,
-      };
+      return yield* runCommand(
+        "factory.task.resume",
+        input,
+        session,
+        runs.resume(input.taskId, session, input.requestId),
+      );
     }),
     answer: Effect.fn("FactoryRpc.answer")(function* (input, session) {
       yield* open();
-      yield* runs.answer({
-        taskId: input.taskId,
-        question: input.question,
-        decision: input.decision,
-        comment: input.comment ?? null,
+      return yield* runCommand(
+        "factory.approval.answer",
+        input,
         session,
-        requestId: input.requestId,
-      });
-      return {
-        sequence: yield* orDieOnStore(store.highWater({ taskId: input.taskId })),
-        replayed: false,
-      };
+        runs.answer({
+          taskId: input.taskId,
+          question: input.question,
+          decision: input.decision,
+          comment: input.comment ?? null,
+          session,
+          requestId: input.requestId,
+        }),
+      );
     }),
     taskChanges: Effect.fn("FactoryRpc.taskChanges")(function* (input) {
       yield* open();
