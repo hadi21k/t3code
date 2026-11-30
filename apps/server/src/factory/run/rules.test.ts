@@ -279,4 +279,26 @@ describe("factory run rules", () => {
     assert.equal(card.stageLabel, label);
     if ("limitedUntil" in input) assert.equal(card.waitingUntil, input.limitedUntil);
   });
+
+  it("puts no log text on a card, whatever the run's events hold", () => {
+    const log = "FAIL src/export.test.ts\n  expected 3 rows, got 2";
+    const card = overlay({
+      events: [
+        { kind: "stage.started", data: { stage: "checks", title: "Checks", iteration: 1 } },
+        {
+          kind: "stage.finished",
+          data: {
+            stage: "checks",
+            outcome: "fail",
+            summary: "1 of 1 commands failed: tests.",
+            tail: log,
+            logPath: "/logs/tests.log",
+          },
+        },
+      ],
+    });
+    const sent = JSON.stringify(card);
+    assert.notInclude(sent, "expected 3 rows");
+    assert.notInclude(sent, "/logs/");
+  });
 });

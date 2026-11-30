@@ -12,7 +12,7 @@ import { Button } from "~/components/ui/button";
 import { Menu, MenuItem, MenuPopup, MenuTrigger } from "~/components/ui/menu";
 import { useClientSettings } from "~/hooks/useSettings";
 import { cn } from "~/lib/utils";
-import { formatDayAwareTimestamp } from "~/timestampFormat";
+import { formatUpcomingTimestamp } from "~/timestampFormat";
 
 import { FACTORY_PRIORITIES } from "./factoryBoard.logic";
 
@@ -168,7 +168,7 @@ export function FactoryCard({
         <div className="flex items-center gap-1.5 text-muted-foreground text-xs">
           <ClockIcon aria-hidden className="size-3" />
           {gt("Paused until {time}", {
-            time: formatDayAwareTimestamp(
+            time: formatUpcomingTimestamp(
               card.waitingUntil,
               timestampFormat,
               undefined,

@@ -11,15 +11,16 @@ import { T, useGT, Var } from "gt-react";
 import { ClockIcon, TriangleAlertIcon } from "lucide-react";
 import { useRef, useState } from "react";
 
+import { ApprovalText } from "~/components/chat/ApprovalText";
+import { Alert, AlertAction, AlertDescription, AlertTitle } from "~/components/ui/alert";
 import { Button, InlineButton } from "~/components/ui/button";
 import { Label } from "~/components/ui/label";
 import { Textarea } from "~/components/ui/textarea";
 import { toastManager } from "~/components/ui/toast";
-import { useClientSettings } from "~/hooks/useSettings";
-import { m } from "~/i18n/messages";
+import { RelativeLabel } from "~/components/workflows/WorkflowRunFeed";
+import { requestConfirmDialog } from "~/confirmDialog";
 import { factory } from "~/state/factory";
 import { useAtomCommand } from "~/state/use-atom-command";
-import { formatDayAwareTimestamp } from "~/timestampFormat";
 
 import { factoryFailureMessage, newFactoryRequestId } from "./factoryBoard.logic";
 import {
@@ -56,6 +57,13 @@ export function useFactoryRunControls(
         title: gt("You're offline. Nothing was changed. Try again once you're reconnected."),
       });
       return;
+    }
+    if (action === "cancel") {
+      const confirmed = await requestConfirmDialog(
+        gt("Cancel this run?\nThe task goes back to Backlog with its history."),
+        { variant: "destructive" },
+      );
+      if (confirmed !== true) return;
     }
     setBusy(true);
     const input = {
@@ -104,17 +112,14 @@ export function FactoryRunStopped({
   const showResume = attention.canResume;
   const showCancel = attention.canCancel && controls.cancelState === "allowed";
   return (
-    <section
-      aria-label={attention.title}
-      className="flex flex-col gap-2 rounded-xl border border-destructive/24 bg-destructive/4 p-3.5"
-    >
-      <h2 className="flex items-center gap-2 font-semibold text-destructive-foreground">
-        <TriangleAlertIcon aria-hidden className="size-4" />
-        {attention.title}
-      </h2>
-      {attention.detail === "" ? null : <p className="whitespace-pre-line">{attention.detail}</p>}
+    <Alert variant="error" aria-label={attention.title}>
+      <TriangleAlertIcon aria-hidden />
+      <AlertTitle>{attention.title}</AlertTitle>
+      {attention.detail === "" ? null : (
+        <AlertDescription className="whitespace-pre-line">{attention.detail}</AlertDescription>
+      )}
       {showResume || showCancel ? (
-        <div className="flex flex-wrap gap-2">
+        <AlertAction>
           {showResume ? (
             <Button size="sm" disabled={controls.resumeDisabled} onClick={controls.resume}>
               <T>Resume</T>
@@ -130,9 +135,9 @@ export function FactoryRunStopped({
               <T>Cancel and return to Backlog</T>
             </Button>
           ) : null}
-        </div>
+        </AlertAction>
       ) : null}
-    </section>
+    </Alert>
   );
 }
 
@@ -160,7 +165,6 @@ export function FactoryNeedsYou({
   readonly onOpenThread: (threadId: ThreadId) => void;
 }) {
   const gt = useGT();
-  const timestampFormat = useClientSettings((settings) => settings.timestampFormat);
   const canAnswer = useAtomValue(factory.answerApproval.permissionAtom(environmentId));
   const answerApproval = useAtomCommand(factory.answerApproval, {
     label: "factory answer",
@@ -246,13 +250,7 @@ export function FactoryNeedsYou({
             <T>
               Asked{" "}
               <Var>
-                {formatDayAwareTimestamp(
-                  question.askedAt,
-                  timestampFormat,
-                  undefined,
-                  undefined,
-                  m,
-                )}
+                <RelativeLabel value={question.askedAt} />
               </Var>
             </T>
           ) : (
@@ -260,13 +258,7 @@ export function FactoryNeedsYou({
               <T>
                 <Var>{source.title}</Var> · asked{" "}
                 <Var>
-                  {formatDayAwareTimestamp(
-                    question.askedAt,
-                    timestampFormat,
-                    undefined,
-                    undefined,
-                    m,
-                  )}
+                  <RelativeLabel value={question.askedAt} />
                 </Var>
               </T>{" "}
               ·{" "}
@@ -288,9 +280,7 @@ export function FactoryNeedsYou({
               {question.commands.map((command) => (
                 <li key={`${command.check}:${command.name}`} className="flex flex-col gap-0.5">
                   <span className="text-muted-foreground text-xs">{command.name}</span>
-                  <code className="wrap-anywhere whitespace-pre-wrap rounded-md bg-muted px-2 py-1 font-mono text-xs">
-                    {command.run}
-                  </code>
+                  <ApprovalText text={command.run} label={command.name} />
                 </li>
               ))}
             </ul>
@@ -357,14 +347,7 @@ export function FactoryNeedsYou({
               <Button
                 key={choice.value}
                 size="sm"
-                variant={
-                  index === 0
-                    ? "default"
-                    : choice.value === "reject"
-                      ? "destructive-outline"
-                      : "outline"
-                }
-                className={choice.value === "reject" ? "ms-auto" : undefined}
+                variant={index === 0 ? "default" : "outline"}
                 disabled={disabled}
                 onClick={() => void decide(choice)}
               >
