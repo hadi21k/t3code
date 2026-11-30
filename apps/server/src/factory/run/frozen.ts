@@ -45,6 +45,8 @@ export interface FrozenStage {
   readonly optional: boolean;
   readonly onFail: string | null;
   readonly retries: number;
+  /** When to run or skip it, for the coordinator. Absent in definitions frozen before it. */
+  readonly guidance?: string | null;
   // Agent stages read the fields up to `timeout`, check stages `check`, gates up to `onChanges`,
   // pull request stages the last two; the others keep their defaults.
   readonly agent: string | null;
@@ -212,6 +214,7 @@ export function freezeDefinition(files: ReadonlyArray<FactoryFile>): FrozenDefin
       optional: stage.optional === true,
       onFail: stringOr(stage.onFail, null),
       retries: typeof stage.retries === "number" ? stage.retries : retriesDefault,
+      guidance: stringOr(stage.guidance, null),
       agent: stringOr(stage.agent, null),
       inputs: strings(stage.inputs),
       criteria: stage.criteria === "required" ? "required" : "optional",

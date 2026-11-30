@@ -123,6 +123,55 @@ export function scriptedResult(
   };
 }
 
+export interface CoordinatorMove {
+  readonly kind: "run" | "ask";
+  readonly stage: string | null;
+  readonly brief: string;
+  readonly reason: string;
+}
+
+/** Whether the prompt is a coordinator turn's brief rather than a stage's. */
+export const isCoordinatorBrief = (text: string) =>
+  text.includes("## Your move") && text.includes("You may choose:");
+
+/** The scripted coordinator move for a brief: the default next stage unless a marker says. */
+export function scriptedMove(text: string): CoordinatorMove {
+  const fallback = /Default next stage: `([^`]+)`/.exec(text)?.[1] ?? null;
+  const firstDecision = !text.includes("## Results so far");
+  const question = /\[replay:question:([^\]]+)\]/i.exec(text)?.[1]?.trim();
+  if (question !== undefined && firstDecision && !text.includes("## The owner's answers")) {
+    return {
+      kind: "ask",
+      stage: null,
+      brief: question,
+      reason: "Replay coordinator asked on request: the task does not answer it.",
+    };
+  }
+  if (text.includes("[replay:wrong-move]") && firstDecision) {
+    return {
+      kind: "run",
+      stage: "replay-unknown-stage",
+      brief: "",
+      reason: "Replay coordinator chose a stage that does not exist, on request.",
+    };
+  }
+  const skip = /`([^`]+)` \([^)]*\), which skips ([^;.]+)/.exec(text);
+  if (text.includes("[replay:skip]") && skip !== null) {
+    return {
+      kind: "run",
+      stage: skip[1]!,
+      brief: "",
+      reason: `Replay coordinator skipped ${skip[2]!.trim()} on request: a small, clear change.`,
+    };
+  }
+  return {
+    kind: "run",
+    stage: fallback,
+    brief: "",
+    reason: "Replay coordinator took the default next stage.",
+  };
+}
+
 /** Reads every JSON-RPC message from a JSON or SSE MCP response. */
 async function mcpPayloads(response: Response): Promise<ReadonlyArray<unknown>> {
   const body = await response.text();
@@ -328,7 +377,7 @@ function runAgent(): void {
       await new Promise((resolve) => setTimeout(resolve, 45_000));
     }
     if (owedOutputSchema(text) !== undefined) {
-      const result = scriptedResult(text, notes);
+      const result = isCoordinatorBrief(text) ? scriptedMove(text) : scriptedResult(text, notes);
       if (session.mcp === undefined) {
         reply.push("No t3-code MCP server reached this session, so no result was submitted.");
       } else {
@@ -339,7 +388,9 @@ function runAgent(): void {
           reply.push(
             submitted.isError
               ? `T3 rejected the result: ${submitted.text}`
-              : `Submitted outcome ${result.outcome}.`,
+              : "kind" in result
+                ? `Submitted move ${result.kind} ${result.stage ?? ""}.`.replace(" .", ".")
+                : `Submitted outcome ${result.outcome}.`,
           );
         } catch (error) {
           reply.push(`Could not submit the result: ${(error as Error).message}`);

@@ -14,7 +14,7 @@ import * as ProviderAdapterRegistry from "../../orchestration-v2/ProviderAdapter
 import { ProcessRunner } from "../../processRunner.ts";
 import * as ServerSettings from "../../serverSettings.ts";
 import { FactoryStore } from "../FactoryStore.ts";
-import { pluginSkillsOf, stageLaunchOf } from "./agentProfile.ts";
+import { coordinatorStageOf, pluginSkillsOf, stageLaunchOf } from "./agentProfile.ts";
 import { diffRangeOf, worktreePathOf } from "./FactoryChanges.ts";
 import { FactoryForge } from "./FactoryForge.ts";
 import { FactoryRunStore } from "./FactoryRunStore.ts";
@@ -195,8 +195,15 @@ export const layer = Layer.effect(
           })
           .pipe(Effect.mapError(failed("record an event")));
       }),
-      launch: Effect.fn("FactoryStepPort.launch")(function* (p, definition, stageName, setup) {
-        const stage = stageOf(definition, stageName);
+      launch: Effect.fn("FactoryStepPort.launch")(function* (
+        p,
+        definition,
+        stageName,
+        setup,
+        role = "stage",
+      ) {
+        const stage =
+          role === "coordinator" ? coordinatorStageOf(definition) : stageOf(definition, stageName);
         const agent = definition.agents[stage?.agent ?? ""];
         if (stage === undefined) {
           return yield* new FactoryStepError({
@@ -236,6 +243,7 @@ export const layer = Layer.effect(
           definition,
           stage,
           pluginDir,
+          role,
           instance: {
             cap: setup.cap,
             mcpServers: [...new Set([...Object.keys(current.mcpServers), ...projectServers])],

@@ -24,13 +24,16 @@ import * as WorkflowEngine from "../../workflows/WorkflowEngine.ts";
 import { unavailable, WorkflowForge } from "../../workflows/WorkflowForge.ts";
 import * as Workflows from "../../workflows/Workflows.ts";
 import * as FactoryStore from "../FactoryStore.ts";
-import { stageLaunchOf } from "./agentProfile.ts";
+import { coordinatorStageOf, stageLaunchOf } from "./agentProfile.ts";
+import type { CoordinatorMove } from "./coordinator.ts";
 import * as FactoryRunStore from "./FactoryRunStore.ts";
 import { FactoryStepPort, type PullRequestOpened, type ReviewComment } from "./FactoryStepPort.ts";
 import { factoryTask } from "./factoryTask.ts";
 import { applyRunOverrides, filesOf, freezeDefinition, storeFiles } from "./frozen.ts";
 import type { RunOverrides } from "./FactoryStepPort.ts";
 import { runOverlayOf } from "./runView.ts";
+import { factoryDeniedToolNames } from "./t3ToolPolicy.ts";
+import { factoryRunEntryOf } from "./timeline.ts";
 
 const encoder = new TextEncoder();
 
@@ -75,22 +78,49 @@ interface Script {
   readonly agents: Record<string, Array<Outcome>>;
   /** Check outcomes in order; past the end, `pass`. */
   readonly checks: Array<"pass" | "fail">;
+  /** The coordinator's moves in order; past the end, the default next stage its brief names. */
+  readonly coordinator?: Array<CoordinatorMove>;
+  /** The workflow version the engine runs; the newest by default. */
+  readonly version?: 1 | 2;
 }
+
+/** A provider instance that does not apply agent profiles, for a launch that must be refused. */
+const NO_PROFILES = "noProfiles";
 
 /** Agents the test scripts: each turn answers at once with the next outcome for its stage. */
 const scriptedAgents = (script: Script) => {
   const started: Array<Parameters<WorkflowAgents["Service"]["start"]>[0]> = [];
   let threads = 0;
   const hold = { stage: null as string | null };
+  const moves = [...(script.coordinator ?? [])];
+  const threadOf = new Map<string, string>();
   const service = WorkflowAgents.of({
     start: (input) =>
       Effect.sync(() => {
         started.push(input);
-        return { threadId: input.thread ?? `thread-${++threads}`, turnId: input.key };
+        const threadId = input.thread ?? `thread-${++threads}`;
+        threadOf.set(input.key, threadId);
+        return { threadId, turnId: input.key };
       }),
     result: (turn) =>
       Effect.suspend(() => {
         const step = turn.turnId.split("/")[1] ?? "";
+        if (step.startsWith("coordinator:")) {
+          const brief = started.find((start) => start.key === turn.turnId)?.prompt ?? "";
+          const fallback = /Default next stage: `([^`]+)`/.exec(brief)?.[1] ?? null;
+          const output: CoordinatorMove = moves.shift() ?? {
+            kind: "run",
+            stage: fallback,
+            brief: "",
+            reason: "The default next stage.",
+          };
+          return Effect.succeed<AgentResult>({
+            ending: "completed",
+            detail: "",
+            reply: "",
+            output,
+          });
+        }
         const stage = step.split(":")[1] ?? "";
         if (hold.stage === stage) return Effect.never;
         const queue = script.agents[stage] ?? [];
@@ -112,7 +142,7 @@ const scriptedAgents = (script: Script) => {
       }),
     interrupt: () => Effect.succeed("stopped" as const),
   });
-  return { service, started, hold };
+  return { service, started, hold, threadOf };
 };
 
 /** The forge a test plays: pull requests it opens, comments and merges by hand. */
@@ -191,17 +221,21 @@ const setup = Effect.fn("setup")(function* (files: Record<string, string>, scrip
               dedupeKey: `run:${runId}:${step}`,
             })
             .pipe(Effect.asVoid, Effect.orDie),
-        launch: (_p, frozen, stage) =>
+        launch: (_p, frozen, stage, _setup, role = "stage") =>
           Effect.succeed(
             stageLaunchOf({
               definition: frozen,
-              stage: frozen.stages.find((entry) => entry.name === stage)!,
+              stage:
+                role === "coordinator"
+                  ? coordinatorStageOf(frozen)
+                  : frozen.stages.find((entry) => entry.name === stage)!,
               pluginDir: null,
+              role,
               instance: {
                 cap: "auto",
                 mcpServers: ["docs"],
-                supportsProfiles: () => true,
-                deniedTools: ["mcp__t3-code__pull_request_merge"],
+                supportsProfiles: (instanceId) => instanceId !== NO_PROFILES,
+                deniedTools: factoryDeniedToolNames(),
               },
             }),
           ),
@@ -301,7 +335,9 @@ const setup = Effect.fn("setup")(function* (files: Record<string, string>, scrip
   ) =>
     Effect.gen(function* () {
       const built = yield* Layer.build(port);
-      const engine = WorkflowEngine.layer([factoryTask(Context.get(built, FactoryStepPort))]).pipe(
+      const engine = WorkflowEngine.layer([
+        factoryTask(Context.get(built, FactoryStepPort), script.version ?? 2),
+      ]).pipe(
         Layer.provide(Layer.succeed(WorkflowAgents, agents.service)),
         Layer.provide(Layer.succeed(WorkflowForge, unavailable)),
         Layer.provide(database),
@@ -361,7 +397,7 @@ const setup = Effect.fn("setup")(function* (files: Record<string, string>, scrip
   const ownerAnswers = (
     runId: string,
     question: string,
-    decision: "approve" | "request-changes" | "reject" | "retry",
+    decision: "approve" | "request-changes" | "reject" | "retry" | "answer",
     comment: string | null = null,
   ) =>
     Effect.gen(function* () {
@@ -376,7 +412,9 @@ const setup = Effect.fn("setup")(function* (files: Record<string, string>, scrip
             ? "gate"
             : question.startsWith("commands")
               ? "commands"
-              : "budget",
+              : question.startsWith("question")
+                ? "question"
+                : "budget",
           stage: null,
           iteration: 1,
           decision,
@@ -437,17 +475,23 @@ it.effect(
             const runId = yield* harness.startTask;
             yield* harness.waiting(runId, "sleep pr:wait:1:1");
             const kinds = yield* harness.eventKinds;
+            // A coordinator turn picks every next stage.
             assert.deepStrictEqual(kinds, [
               "run.requested",
               "run.started",
+              "coordinator.decided",
               "stage.started",
               "stage.finished",
+              "coordinator.decided",
               "stage.started",
               "stage.finished",
+              "coordinator.decided",
               "stage.started",
               "stage.finished",
+              "coordinator.decided",
               "stage.started",
               "stage.finished",
+              "coordinator.decided",
               "pr.opened",
             ]);
             const runs = yield* FactoryRunStore.FactoryRunStore;
@@ -459,7 +503,10 @@ it.effect(
               ["specification:pass:auto", "build:pass:auto", "checks:pass:-", "review:pass:auto"],
             );
             // Every agent stage got its own profile and the factory's T3 tool policy, not the brief.
-            const launches = harness.agents.started.map((start) => ({
+            const stageStarts = harness.agents.started.filter((start) =>
+              start.key.includes("/stage:"),
+            );
+            const launches = stageStarts.map((start) => ({
               step: start.key.split("/")[1],
               launch: start.launch,
             }));
@@ -467,7 +514,7 @@ it.effect(
               launches[1]!.launch?.agentProfile?.instructions ?? "",
               "Builds the task.",
             );
-            assert.notInclude(harness.agents.started[1]!.prompt, "Builds the task.");
+            assert.notInclude(stageStarts[1]!.prompt, "Builds the task.");
             assert.include(
               launches[2]!.launch?.agentProfile?.deniedTools ?? [],
               "mcp__t3-code__pull_request_merge",
@@ -584,7 +631,7 @@ it.effect(
               start.key.includes("stage:specification"),
             );
             assert.equal(specs.length, 2);
-            assert.equal(specs[1]!.thread, "thread-1");
+            assert.equal(specs[1]!.thread, harness.agents.threadOf.get(specs[0]!.key));
             assert.include(specs[1]!.prompt, "Cover refunds too");
             // Reject ends the run, stopped with the reason.
             yield* harness.ownerAnswers(runId, "gate:approve:2", "reject", "Not this quarter");
@@ -941,6 +988,383 @@ it.effect("after the review-round limit, a further new comment stops the task in
           assert.equal(
             harness.agents.started.filter((start) => start.key.includes("stage:build")).length,
             4,
+          );
+        }),
+      );
+    }),
+  ),
+);
+
+/** The default workflow with the specification optional, as the plan's example setup has it. */
+const OPTIONAL_SPEC_SETUP: Record<string, string> = {
+  ...DEFAULT_SETUP,
+  "workflows/default.yaml": DEFAULT_SETUP["workflows/default.yaml"]!.replace(
+    "agent: specification\n    next: [build]",
+    "agent: specification\n    optional: true\n    guidance: Skip it for a small, clearly described change.\n    next: [build]",
+  ),
+};
+
+const runMove = (stage: string, reason: string, brief = ""): CoordinatorMove => ({
+  kind: "run",
+  stage,
+  brief,
+  reason,
+});
+
+const eventsOf = (kind: string) =>
+  Effect.gen(function* () {
+    const sql = yield* SqlClient.SqlClient;
+    const rows = yield* sql<{
+      readonly actor: string;
+      readonly data_json: string;
+    }>`SELECT actor, data_json FROM factory_task_events WHERE task_id = 'task-1' AND kind = ${kind} ORDER BY seq`;
+    return rows.map((row) => ({
+      actor: row.actor,
+      data: JSON.parse(row.data_json) as Record<string, unknown>,
+    }));
+  });
+
+const historyLine = (kind: string, data: Record<string, unknown>) =>
+  factoryRunEntryOf(
+    { id: "1", at: "2026-01-01T00:00:00.000Z", actor: "coordinator", link: null } as never,
+    kind,
+    data,
+  )?.text;
+
+it.effect(
+  "a small task skips the optional specification and the history records the coordinator's reason",
+  () =>
+    run(
+      Effect.gen(function* () {
+        const harness = yield* setup(OPTIONAL_SPEC_SETUP, {
+          agents: {},
+          checks: [],
+          coordinator: [runMove("build", "A one-word copy fix needs no written plan.")],
+        });
+        harness.approvedCommands.hash = harness.definition.commandsHash;
+        yield* harness.boot(
+          Effect.gen(function* () {
+            const runId = yield* harness.startTask;
+            yield* harness.waiting(runId, "sleep pr:wait:1:1");
+            assert.isFalse(
+              harness.agents.started.some((start) => start.key.includes("stage:specification")),
+            );
+            const [first] = yield* eventsOf("coordinator.decided");
+            assert.equal(first!.actor, "coordinator");
+            assert.deepInclude(first!.data, {
+              stage: "build",
+              skipped: ["specification"],
+              skippedTitles: ["Specification"],
+              reason: "A one-word copy fix needs no written plan.",
+            });
+            assert.equal(
+              historyLine("coordinator.decided", first!.data),
+              "Coordinator skipped Specification and chose Build: A one-word copy fix needs no written plan.",
+            );
+            // The first coordinator brief offered the skip in words, with the stage's guidance.
+            const brief = harness.agents.started.find((start) =>
+              start.key.includes("/coordinator:1"),
+            )!.prompt;
+            assert.include(brief, "`build` (Build), which skips Specification");
+            assert.include(brief, "Skip it for a small, clearly described change.");
+          }),
+        );
+      }),
+    ),
+);
+
+it.effect(
+  "a move that skips a gate or names a stage not next is refused and recorded; after 3 the default is taken",
+  () =>
+    run(
+      Effect.gen(function* () {
+        const harness = yield* setup(GATED_SETUP, {
+          agents: {},
+          checks: [],
+          coordinator: [
+            runMove("specification", "Start with the plan."),
+            runMove("build", "The plan is clear."),
+            runMove("review", "Review it."),
+            runMove("deploy", "Ship it."),
+          ],
+        });
+        harness.approvedCommands.hash = harness.definition.commandsHash;
+        yield* harness.boot(
+          Effect.gen(function* () {
+            const runId = yield* harness.startTask;
+            yield* harness.waiting(runId, "gate:approve:1");
+            const refused = yield* eventsOf("coordinator.refused");
+            assert.deepStrictEqual(
+              refused.map((event) => [event.data.rule, event.data.inARow]),
+              [
+                ["gate-skipped", 1],
+                ["not-allowed", 2],
+                ["unknown-stage", 3],
+              ],
+            );
+            assert.equal(
+              historyLine("coordinator.refused", refused[0]!.data),
+              "Coordinator's choice of build was refused: Approve the specification is a gate and cannot be skipped",
+            );
+            const [defaulted] = yield* eventsOf("coordinator.defaulted");
+            assert.deepInclude(defaulted!.data, { stage: "approve" });
+            assert.equal(
+              historyLine("coordinator.defaulted", defaulted!.data),
+              "Three choices refused; taking the default next stage, Approve the specification",
+            );
+            // Each refused turn's successor was told why.
+            const last = harness.agents.started.find((start) =>
+              start.key.includes("/coordinator:4"),
+            )!.prompt;
+            assert.include(last, "Your choice of build was refused");
+            assert.include(last, "Your choice of review was refused");
+            // Nothing ran past the gate.
+            assert.isFalse(
+              harness.agents.started.some((start) => start.key.includes("stage:build")),
+            );
+          }),
+        );
+      }),
+    ),
+);
+
+it.effect("a run that reaches its turn limit stops in Needs you, and Resume goes on", () =>
+  run(
+    Effect.gen(function* () {
+      const harness = yield* setup(
+        {
+          ...DEFAULT_SETUP,
+          "workflows/default.yaml": DEFAULT_SETUP["workflows/default.yaml"]!.replace(
+            "start: specification\n",
+            "start: specification\nlimits:\n  maxIterations: 2\n",
+          ),
+        },
+        { agents: {}, checks: [] },
+      );
+      harness.approvedCommands.hash = harness.definition.commandsHash;
+      yield* harness.boot(
+        Effect.gen(function* () {
+          const runId = yield* harness.startTask;
+          yield* harness.waiting(runId, "budget:run:3");
+          const workflows = yield* Workflows.Workflows;
+          const [question] = (yield* workflows.questions).filter((q) => q.runId === runId);
+          assert.equal(question!.kind, "budget");
+          const kinds = yield* harness.eventKinds;
+          assert.equal(kinds.filter((kind) => kind === "coordinator.decided").length, 2);
+          const spent = yield* eventsOf("budget.spent");
+          const overlay = runOverlayOf({
+            events: spent.map((event) => ({ kind: "budget.spent", data: event.data })),
+            run: { status: "waiting", detail: "budget:run:3" },
+            reconciled: false,
+            question: null,
+            limitedUntil: null,
+            criteriaTotal: 1,
+            criteriaPassed: 0,
+          });
+          assert.equal(overlay.column, "needs-you");
+          yield* harness.ownerAnswers(runId, "budget:run:3", "retry");
+          yield* harness.waiting(runId, "budget:run:5");
+        }),
+      );
+    }),
+  ),
+);
+
+it.effect(
+  "a question move puts the task in Needs you with the question, and the owner's answer continues the run",
+  () =>
+    run(
+      Effect.gen(function* () {
+        const harness = yield* setup(DEFAULT_SETUP, {
+          agents: {},
+          checks: [],
+          coordinator: [
+            {
+              kind: "ask",
+              stage: null,
+              brief: "Which currency should the export use?",
+              reason: "The task, the README and the export code name no currency.",
+            },
+          ],
+        });
+        harness.approvedCommands.hash = harness.definition.commandsHash;
+        yield* harness.boot(
+          Effect.gen(function* () {
+            const runId = yield* harness.startTask;
+            yield* harness.waiting(runId, "question:1");
+            const workflows = yield* Workflows.Workflows;
+            const [question] = (yield* workflows.questions).filter((q) => q.runId === runId);
+            assert.equal(question!.kind, "question");
+            assert.equal(
+              (question!.request as { title: string }).title,
+              "Which currency should the export use?",
+            );
+            const [asked] = yield* eventsOf("question.asked");
+            assert.equal(asked!.actor, "coordinator");
+            assert.isFalse(harness.agents.started.some((start) => start.key.includes("/stage:")));
+            yield* harness.ownerAnswers(runId, "question:1", "answer", "Euros");
+            yield* harness.waiting(runId, "sleep pr:wait:1:1");
+            // The next turn read the answer, and the stage it chose got it in its brief.
+            const next = harness.agents.started.find((start) =>
+              start.key.includes("/coordinator:2"),
+            )!.prompt;
+            assert.include(next, "Answer: Euros");
+            const spec = harness.agents.started.find((start) =>
+              start.key.includes("stage:specification"),
+            )!.prompt;
+            assert.include(spec, "The owner answered: Euros");
+          }),
+        );
+      }),
+    ),
+);
+
+it.effect(
+  "the coordinator's thread is read-only, in the main checkout, with no servers, helpers or workflow tool",
+  () =>
+    run(
+      Effect.gen(function* () {
+        const harness = yield* setup(
+          {
+            ...DEFAULT_SETUP,
+            // What its file asks for does not matter: a coordinator turn is always read-only.
+            "agents/coordinator.md": AGENT(
+              "Picks the next stage.",
+              "interactionMode: default\nmcpServers: [docs]\ncanLaunch: [builder]\n",
+            ),
+          },
+          { agents: {}, checks: [] },
+        );
+        harness.approvedCommands.hash = harness.definition.commandsHash;
+        yield* harness.boot(
+          Effect.gen(function* () {
+            const runId = yield* harness.startTask;
+            yield* harness.waiting(runId, "sleep pr:wait:1:1");
+            const turns = harness.agents.started.filter((start) =>
+              start.key.includes("/coordinator:"),
+            );
+            assert.equal(turns.length, 5);
+            for (const turn of turns) {
+              assert.equal(turn.launch?.interactionMode, "plan");
+              assert.deepEqual(turn.launch?.workspace, { type: "root" });
+              assert.deepEqual(turn.launch?.toolOverrides, { mcpServers: { docs: false } });
+              assert.isUndefined(turn.launch?.agentProfile?.helpers);
+              assert.include(
+                turn.launch?.agentProfile?.deniedTools ?? [],
+                "mcp__t3-code__t3_workflow",
+              );
+              // A new thread every turn: the coordinator holds no memory (D3).
+              assert.isUndefined(turn.thread);
+            }
+          }),
+        );
+      }),
+    ),
+);
+
+it.effect("a coordinator that cannot start counts as refused, and the run takes the default", () =>
+  run(
+    Effect.gen(function* () {
+      const harness = yield* setup(
+        {
+          ...DEFAULT_SETUP,
+          "agents/coordinator.md": `---\ndescription: Picks.\nmodel:\n  instanceId: ${NO_PROFILES}\n  model: any\n---\n\nPick.\n`,
+        },
+        { agents: {}, checks: [] },
+      );
+      harness.approvedCommands.hash = harness.definition.commandsHash;
+      yield* harness.boot(
+        Effect.gen(function* () {
+          const runId = yield* harness.startTask;
+          yield* harness.waiting(runId, "sleep pr:wait:1:1");
+          const refused = yield* eventsOf("coordinator.refused");
+          assert.isTrue(refused.every((event) => event.data.rule === "coordinator-failed"));
+          assert.include(String(refused[0]!.data.detail), "supports agent profiles");
+          // Every decision fell back to its default at once; no coordinator thread was started.
+          assert.equal(refused.length, 5);
+          const defaulted = yield* eventsOf("coordinator.defaulted");
+          assert.equal(defaulted.length, 5);
+          assert.include(
+            historyLine("coordinator.defaulted", defaulted[0]!.data) ?? "",
+            "The coordinator could not start",
+          );
+          assert.isFalse(
+            harness.agents.started.some((start) => start.key.includes("/coordinator:")),
+          );
+        }),
+      );
+    }),
+  ),
+);
+
+it.effect("a failed stage with no retries runs again after Resume instead of asking forever", () =>
+  run(
+    Effect.gen(function* () {
+      const harness = yield* setup(
+        {
+          ...DEFAULT_SETUP,
+          "workflows/default.yaml": DEFAULT_SETUP["workflows/default.yaml"]!.replace(
+            "check: project\n    next: [review, build]",
+            "check: project\n    retries: 0\n    next: [review, build]",
+          ),
+        },
+        { agents: {}, checks: ["fail"] },
+      );
+      harness.approvedCommands.hash = harness.definition.commandsHash;
+      yield* harness.boot(
+        Effect.gen(function* () {
+          const runId = yield* harness.startTask;
+          yield* harness.waiting(runId, "budget:checks:1");
+          yield* harness.ownerAnswers(runId, "budget:checks:1", "retry");
+          yield* harness.waiting(runId, "sleep pr:wait:1:1");
+          assert.deepEqual(yield* eventsOf("coordinator.refused"), []);
+        }),
+      );
+    }),
+  ),
+);
+
+it.effect("a stage named coordinator runs beside the coordinator's own steps", () =>
+  run(
+    Effect.gen(function* () {
+      const harness = yield* setup(
+        {
+          ...DEFAULT_SETUP,
+          "workflows/default.yaml": [
+            "start: coordinator",
+            "stages:",
+            "  coordinator:\n    kind: agent\n    title: Coordinate\n    agent: builder\n    next: [pr]",
+            "  pr:\n    kind: pr\n    title: Pull request\n    next: [coordinator]",
+            "",
+          ].join("\n"),
+        },
+        { agents: {}, checks: [] },
+      );
+      yield* harness.boot(
+        Effect.gen(function* () {
+          const runId = yield* harness.startTask;
+          yield* harness.waiting(runId, "sleep pr:wait:1:1");
+          assert.include(yield* harness.eventKinds, "pr.opened");
+        }),
+      );
+    }),
+  ),
+);
+
+it.effect("version 1 runs started before the coordinator keep the fixed path", () =>
+  run(
+    Effect.gen(function* () {
+      const harness = yield* setup(OPTIONAL_SPEC_SETUP, { agents: {}, checks: [], version: 1 });
+      harness.approvedCommands.hash = harness.definition.commandsHash;
+      yield* harness.boot(
+        Effect.gen(function* () {
+          const runId = yield* harness.startTask;
+          yield* harness.waiting(runId, "sleep pr:wait:1:1");
+          const kinds = yield* harness.eventKinds;
+          assert.isFalse(kinds.some((kind) => kind.startsWith("coordinator.")));
+          assert.deepStrictEqual(
+            harness.agents.started.map((start) => start.key.split("/")[1]),
+            ["stage:specification:1", "stage:build:1", "stage:review:1"],
           );
         }),
       );

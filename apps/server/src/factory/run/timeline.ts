@@ -11,6 +11,8 @@ const MODE_WORDS: Record<string, string> = {
 
 const str = (value: unknown, fallback = "") => (typeof value === "string" ? value : fallback);
 const num = (value: unknown) => (typeof value === "number" ? value : null);
+const record = (value: unknown): Record<string, unknown> =>
+  value !== null && typeof value === "object" ? (value as Record<string, unknown>) : {};
 const titleOf = (data: Record<string, unknown>) => str(data.title, str(data.stage, "A stage"));
 const by = (data: Record<string, unknown>) =>
   str(data.by, "you") === "you" ? "you" : str(data.by);
@@ -30,6 +32,40 @@ export function factoryRunEntryOf(
       return { ...base, tone: "muted", text: "Starting" };
     case "run.started":
       return { ...base, tone: "info", text: `Run started (attempt ${num(data.attempt) ?? 1})` };
+    case "coordinator.decided": {
+      const reason = str(data.reason);
+      const skipped = Array.isArray(data.skippedTitles)
+        ? data.skippedTitles.filter((title) => typeof title === "string")
+        : [];
+      const chose =
+        str(data.stage).length === 0
+          ? "Coordinator stopped to ask you"
+          : `Coordinator ${skipped.length === 0 ? "" : `skipped ${skipped.join(" and ")} and `}chose ${str(data.title, str(data.stage))}`;
+      return {
+        ...base,
+        tone: "muted",
+        text: reason.length === 0 ? chose : `${chose}: ${reason}`,
+        link: linkThread,
+      };
+    }
+    case "coordinator.refused": {
+      const move = record(data.move);
+      return {
+        ...base,
+        tone: "muted",
+        text: `Coordinator's choice of ${str(move.stage, str(move.kind, "a move"))} was refused: ${str(data.detail)}`,
+        link: linkThread,
+      };
+    }
+    case "coordinator.defaulted":
+      return {
+        ...base,
+        tone: "warn",
+        text:
+          str(data.blocked).length > 0
+            ? `The coordinator could not start (${str(data.blocked)}); taking the default next stage, ${str(data.title, str(data.stage))}`
+            : `Three choices refused; taking the default next stage, ${str(data.title, str(data.stage))}`,
+      };
     case "stage.started": {
       const tries = num(data.iteration) ?? 1;
       return {

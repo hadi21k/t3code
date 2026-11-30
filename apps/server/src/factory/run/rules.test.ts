@@ -5,12 +5,19 @@ import * as Path from "effect/Path";
 
 import { serversOf, skillsOf, stageLaunchOf } from "./agentProfile.ts";
 import { holdsSlot } from "./FactoryRuns.ts";
-import { lowerMode, resolveStage } from "./factoryTask.ts";
+import { resolveStage } from "./coordinator.ts";
+import { lowerMode } from "./factoryTask.ts";
 import { checkFactoryDefinition } from "../FactoryDefinition.ts";
 import { diffRangeOf, worktreePathOf } from "./FactoryChanges.ts";
 import { layerFactoryOverrides } from "../FactoryOverrides.ts";
 import { applyRunOverrides, freezeDefinition, runOverridesOf } from "./frozen.ts";
-import { gateResultsOf, pipelineOf, runOverlayOf, type RunOverlayInput } from "./runView.ts";
+import {
+  currentStageOf,
+  gateResultsOf,
+  pipelineOf,
+  runOverlayOf,
+  type RunOverlayInput,
+} from "./runView.ts";
 
 const encoder = new TextEncoder();
 const definitionOf = (files: Record<string, string>) =>
@@ -49,6 +56,30 @@ const files = Object.fromEntries(
 );
 
 describe("factory run rules", () => {
+  it.each([
+    ["a question before any stage started: none", [], null, null],
+    [
+      "a stage started: that stage",
+      [{ kind: "stage.started", data: { stage: "build" } }],
+      null,
+      "build",
+    ],
+    [
+      "a pull request opened: the pull request stage",
+      [{ kind: "pr.opened", data: {} }],
+      null,
+      "pr",
+    ],
+    [
+      "a gate asked: the gate",
+      [{ kind: "stage.started", data: { stage: "spec" } }],
+      "approve",
+      "approve",
+    ],
+  ] as const)("current stage of a run: %s", (_label, events, gate, expected) => {
+    assert.equal(currentStageOf(events, gate, "pr"), expected);
+  });
+
   it.each([
     ["asked full access on an unsealed instance runs with auto", "full-access", "auto", "auto"],
     ["asked full access on a sealed instance gets it", "full-access", "full-access", "full-access"],

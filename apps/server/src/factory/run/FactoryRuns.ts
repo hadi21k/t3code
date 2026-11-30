@@ -410,6 +410,8 @@ const make = Effect.gen(function* () {
       .getThreadShell(threadId)
       .pipe(Effect.orElseSucceed(() => null));
     const origin = shell?.workflowRun;
+    const stageName = (step: string) =>
+      step.startsWith("coordinator:") ? "Coordinator" : (step.split(":")[1] ?? step);
     if (shell === null || origin === undefined || origin.workflow !== FACTORY_WORKFLOW) return;
     const task = yield* runs
       .taskOfRun(origin.runId)
@@ -425,7 +427,7 @@ const make = Effect.gen(function* () {
         kind: pending ? "permission.asked" : "permission.answered",
         actor: pending ? "agent" : "owner",
         data: {
-          stage: origin.step.split(":")[1] ?? origin.step,
+          stage: stageName(origin.step),
           threadId,
           requestId,
           tool: request.kind,
@@ -439,7 +441,7 @@ const make = Effect.gen(function* () {
       kind: "permission.refused",
       actor: "factory",
       data: {
-        stage: origin.step.split(":")[1] ?? origin.step,
+        stage: stageName(origin.step),
         step: origin.step,
         threadId,
         requestId,

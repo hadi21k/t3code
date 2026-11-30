@@ -15,6 +15,15 @@ import {
 } from "../../workflows/workflow.ts";
 import { agent, ask } from "../../workflows/workflowAgent.ts";
 import { AgentStageResult, buildBrief, pullRequestBody, type SendBack } from "./brief.ts";
+import {
+  allowedMovesOf,
+  checkMove,
+  CoordinatorMove,
+  type CoordinatorEvent,
+  coordinatorBrief,
+  REFUSALS_BEFORE_DEFAULT,
+  type Situation,
+} from "./coordinator.ts";
 import { type FrozenDefinition, type FrozenStage, stageOf } from "./frozen.ts";
 import {
   type ApprovalRecord,
@@ -39,23 +48,6 @@ const nothing = Schema.Void;
 /** `.factory/` durations are validated as "<n> <unit>" by the loader. */
 const duration = (text: string) => text as Duration.Input;
 
-/** The stage a move to `name` lands on: a gate that is off is passed through to its `next`. */
-export const resolveStage = (
-  definition: FrozenDefinition,
-  name: string,
-  enabledGates: ReadonlyArray<string>,
-): string => {
-  const seen = new Set<string>();
-  let current = name;
-  for (;;) {
-    const stage = stageOf(definition, current);
-    if (stage === undefined || stage.kind !== "gate" || seen.has(current)) return current;
-    if (stage.enabled || enabledGates.includes(current)) return current;
-    seen.add(current);
-    current = stage.next[0] ?? current;
-  }
-};
-
 const MODE_ORDER = ["approval-required", "auto-accept-edits", "auto", "full-access"] as const;
 /** The lower of two permission modes (D25): what a stage runs with when it asked for more. */
 export const lowerMode = <A extends (typeof MODE_ORDER)[number]>(asked: A, cap: A): A =>
@@ -74,6 +66,16 @@ interface Position {
   rounds: number;
   readonly seen: Array<string>;
   commandsApproved: boolean;
+  /** Coordinator turns so far, and how many the run may take before the owner is asked. */
+  turns: number;
+  turnsAllowed: number;
+  /** Every stage result of the run, oldest first, for the coordinator's record. */
+  readonly history: Array<StageRecord>;
+  /** The owner's answers to the coordinator's questions; `answersPassed` reached a stage. */
+  readonly answers: Array<{ readonly question: string; readonly answer: string }>;
+  answersPassed: number;
+  /** The coordinator's note for the stage it chose, with any new answers of the owner. */
+  note: string | null;
 }
 
 const bump = (map: Map<string, number>, key: string) => {
@@ -82,7 +84,12 @@ const bump = (map: Map<string, number>, key: string) => {
   return next;
 };
 
-export const factoryTask = (port: FactoryStepPort["Service"]) => {
+/**
+ * The factory run. Version 2 asks the coordinator for each next move (F-13); version 1 takes the
+ * default next stage every time and stays registered for runs started under it.
+ */
+export const factoryTask = (port: FactoryStepPort["Service"], version: 1 | 2 = 2) => {
+  const coordinated = version >= 2;
   const event = (p: FactoryRunPayload, runId: string, name: string, write: FactoryEventWrite) =>
     step(name, { returns: nothing }, port.event(p, runId, name, write));
 
@@ -99,6 +106,8 @@ export const factoryTask = (port: FactoryStepPort["Service"]) => {
       readonly kind: "gate" | "budget" | "question" | "commands";
       readonly choices: ReadonlyArray<{ value: string; requireReason?: boolean }>;
       readonly data: Schema.Json;
+      /** Who raised it: the coordinator's own questions are its (events.md 9). */
+      readonly actor?: "factory" | "coordinator";
     },
   ) {
     for (let k = 0; ; k++) {
@@ -112,7 +121,7 @@ export const factoryTask = (port: FactoryStepPort["Service"]) => {
               : question.kind === "commands"
                 ? "commands.pending"
                 : "question.asked",
-        actor: "factory",
+        actor: question.actor ?? "factory",
         data: { question: asking, text: question.title, ...(question.data as object) },
       });
       const answered = yield* ask(asking, {
@@ -133,6 +142,190 @@ export const factoryTask = (port: FactoryStepPort["Service"]) => {
           actor: "factory",
           data: { question: asking },
         });
+      }
+    }
+  });
+
+  const allowanceOf = (stage: FrozenStage, pos: Position) =>
+    stage.retries * (1 + (pos.grants.get(stage.name) ?? 0));
+
+  /**
+   * The next stage after an event (tech-spec 6.1, 6.3): a fresh coordinator turn proposes a move,
+   * code checks it, and after three refusals in a row the run takes the default. A question
+   * stops the task for the owner, and the answer goes into the next turn's record.
+   */
+  const decide = Effect.fn("factory.decide")(function* (
+    p: FactoryRunPayload,
+    runId: string,
+    definition: FrozenDefinition,
+    setup: RunSetup,
+    pos: Position,
+    situation: Situation,
+    happened: CoordinatorEvent,
+  ) {
+    const { allowed, fallback } = allowedMovesOf(definition, situation, setup.enabledGates);
+    if (!coordinated || allowed.length === 0) {
+      if (fallback === null) return yield* stop("no-next-stage");
+      return fallback;
+    }
+    const refused: Array<string> = [];
+    for (;;) {
+      const t = ++pos.turns;
+      if (t > pos.turnsAllowed) {
+        yield* askOwner(p, runId, `budget:run:${t}`, {
+          title: `The run reached its limit of ${pos.turnsAllowed} steps. Run paused`,
+          kind: "budget",
+          choices: [{ value: "retry" }],
+          data: { stage: pos.stage, failures: pos.turnsAllowed },
+        });
+        pos.turnsAllowed += definition.maxIterations;
+      }
+      // Not `launch:<stage>:<n>`: a stage may be named "coordinator".
+      const launch = yield* step(
+        `coordinator-launch:${t}`,
+        { returns: json<StageLaunch>() },
+        port.launch(p, definition, definition.coordinatorAgent, setup, "coordinator"),
+      );
+      // A coordinator that cannot start counts as a refused move (tech-spec 6.1), so the
+      // default next stage still comes after three.
+      const proposed =
+        launch.blocked !== null
+          ? { outcome: "failed" as const, reason: launch.blocked, thread: undefined }
+          : yield* within(
+              FACTORY_POOL,
+              { limit: setup.poolSize },
+              agent.try(`coordinator:${t}`, {
+                brief: coordinatorBrief({
+                  definition,
+                  setup,
+                  event: happened,
+                  results: pos.history,
+                  answers: pos.answers,
+                  refused,
+                  allowed,
+                  fallback,
+                }),
+                returns: CoordinatorMove,
+                timeout: duration(launch.timeout),
+                project: p.projectId,
+                title: `${setup.key} Coordinator`,
+                ...(launch.model === null ? {} : { model: launch.model }),
+                runtimeMode: launch.runtimeMode,
+                interactionMode: "plan",
+                agentProfile: launch.agentProfile,
+                toolOverrides: launch.toolOverrides,
+                workspace: { type: "root" as const },
+              }),
+            );
+      const move = proposed.outcome === "done" ? proposed.value : null;
+      const threadId = proposed.thread?.threadId ?? null;
+      const checked = checkMove({
+        definition,
+        situation,
+        allowed,
+        enabledGates: setup.enabledGates,
+        move,
+        ...(proposed.outcome === "failed" ? { failure: proposed.reason } : {}),
+        budgetSpent: (name) => {
+          const stage = stageOf(definition, name);
+          // A stage with no retries is never "spent": the owner's Resume runs it again.
+          return (
+            stage !== undefined &&
+            stage.retries > 0 &&
+            (pos.failures.get(name) ?? 0) > allowanceOf(stage, pos)
+          );
+        },
+      });
+      const proposal = { kind: move?.kind ?? null, stage: move?.stage ?? null };
+      if (checked._tag === "Run") {
+        // Only an agent reads a note; the owner's answers wait for the next agent stage.
+        if (stageOf(definition, checked.stage)?.kind === "agent") {
+          const fresh = pos.answers.slice(pos.answersPassed);
+          pos.answersPassed = pos.answers.length;
+          const note = [
+            move?.brief.trim() ?? "",
+            ...fresh.map(
+              (a) => `The owner was asked: ${a.question}\nThe owner answered: ${a.answer}`,
+            ),
+          ].filter((part) => part.length > 0);
+          pos.note = note.length === 0 ? null : note.join("\n\n");
+        }
+        yield* event(p, runId, `ev:decided:${t}`, {
+          kind: "coordinator.decided",
+          actor: "coordinator",
+          data: {
+            iteration: t,
+            move: proposal,
+            stage: checked.stage,
+            title: stageOf(definition, checked.stage)?.title ?? checked.stage,
+            skipped: checked.skipped,
+            skippedTitles: checked.skipped.map((name) => stageOf(definition, name)?.title ?? name),
+            reason: move?.reason ?? "",
+            threadId,
+          },
+        });
+        return checked.stage;
+      }
+      if (checked._tag === "Ask") {
+        yield* event(p, runId, `ev:decided:${t}`, {
+          kind: "coordinator.decided",
+          actor: "coordinator",
+          data: { iteration: t, move: proposal, reason: move?.reason ?? "", threadId },
+        });
+        const answer = yield* askOwner(p, runId, `question:${t}`, {
+          title: checked.question,
+          kind: "question",
+          choices: [{ value: "answer", requireReason: true }],
+          data: { stage: null, reason: move?.reason ?? "" },
+          actor: "coordinator",
+        });
+        pos.answers.push({ question: checked.question, answer: answer.comment ?? "" });
+        refused.length = 0;
+        continue;
+      }
+      // The owner decides on a spent budget; it does not count toward the default (6.3, rule 3).
+      const counts = !(checked.rule === "budget-spent" && proposal.stage !== null);
+      const line = `Your choice of ${proposal.stage ?? proposal.kind ?? "a move"} was refused: ${checked.detail}.`;
+      if (counts) refused.push(line);
+      yield* event(p, runId, `ev:refused:${t}`, {
+        kind: "coordinator.refused",
+        actor: "factory",
+        data: {
+          iteration: t,
+          move: proposal,
+          rule: checked.rule,
+          detail: checked.detail,
+          inARow: refused.length,
+          threadId,
+        },
+      });
+      if (!counts && proposal.stage !== null) {
+        const stage = stageOf(definition, proposal.stage)!;
+        const allowance = allowanceOf(stage, pos);
+        yield* askOwner(p, runId, `budget:${stage.name}:c${t}`, {
+          title: `${stage.title} failed (${allowance} of ${allowance}). Run paused`,
+          kind: "budget",
+          choices: [{ value: "retry" }],
+          data: { stage: stage.name, failures: pos.failures.get(stage.name) ?? 0 },
+        });
+        bump(pos.grants, stage.name);
+        continue;
+      }
+      // A coordinator that cannot start will not start on a retry: the frozen definition decides.
+      if (launch.blocked !== null || refused.length >= REFUSALS_BEFORE_DEFAULT) {
+        if (fallback === null) return yield* stop("no-next-stage");
+        pos.note = null;
+        yield* event(p, runId, `ev:defaulted:${t}`, {
+          kind: "coordinator.defaulted",
+          actor: "factory",
+          data: {
+            iteration: t,
+            stage: fallback,
+            title: stageOf(definition, fallback)?.title ?? fallback,
+            blocked: launch.blocked,
+          },
+        });
+        return fallback;
       }
     }
   });
@@ -203,7 +396,9 @@ export const factoryTask = (port: FactoryStepPort["Service"]) => {
       latest: pos.latest,
       sendBack: pos.sendBack,
       continuing: continuing !== undefined,
+      note: pos.note,
     });
+    pos.note = null;
     const result = yield* within(
       FACTORY_POOL,
       { limit: setup.poolSize },
@@ -342,7 +537,7 @@ export const factoryTask = (port: FactoryStepPort["Service"]) => {
     });
 
     const pos: Position = {
-      stage: resolveStage(definition, definition.start, setup.enabledGates),
+      stage: definition.start,
       sendBack: null,
       runs: new Map(),
       failures: new Map(),
@@ -354,11 +549,21 @@ export const factoryTask = (port: FactoryStepPort["Service"]) => {
       rounds: 0,
       seen: [],
       commandsApproved: setup.commandsApproved,
+      turns: 0,
+      turnsAllowed: definition.maxIterations,
+      history: [],
+      answers: [],
+      answersPassed: 0,
+      note: null,
     };
+    const next = (situation: Situation, happened: CoordinatorEvent) =>
+      decide(p, run.id, definition, setup, pos, situation, happened);
+    pos.stage = yield* next({ after: null, failed: false }, { kind: "started" });
     let turnsAllowed = definition.maxIterations;
 
     for (let i = 1; ; i++) {
-      if (i > turnsAllowed) {
+      // Version 2 counts coordinator turns against the limit instead, in `decide`.
+      if (!coordinated && i > turnsAllowed) {
         yield* askOwner(p, run.id, `budget:run:${i}`, {
           title: `The run reached its limit of ${turnsAllowed} steps. Run paused`,
           kind: "budget",
@@ -401,7 +606,10 @@ export const factoryTask = (port: FactoryStepPort["Service"]) => {
             pos.stage = stage.onChanges;
           } else {
             pos.sendBack = null;
-            pos.stage = resolveStage(definition, stage.next[0] ?? stage.name, setup.enabledGates);
+            pos.stage = yield* next(
+              { after: stage.name, failed: false },
+              { kind: "approved", stage: stage.name },
+            );
           }
           continue;
         }
@@ -504,12 +712,23 @@ export const factoryTask = (port: FactoryStepPort["Service"]) => {
             continue;
           }
           pos.sendBack = { kind: "review", round: pos.rounds, comments: look.comments };
-          pos.stage = resolveStage(definition, back, setup.enabledGates);
+          pos.stage = yield* next(
+            { after: stage.name, failed: false },
+            {
+              kind: "feedback",
+              round: pos.rounds,
+              comments: look.comments.map(
+                (comment) =>
+                  `${comment.author ?? "someone"}${comment.path === null ? "" : ` on ${comment.path}${comment.line === null ? "" : `:${comment.line}`}`}: ${comment.body}`,
+              ),
+            },
+          );
           continue;
         }
       }
 
       pos.latest[stage.name] = record;
+      pos.history.push(record);
       yield* event(p, run.id, `ev:finished:${stage.name}:${n}`, {
         kind: "stage.finished",
         actor: stage.kind === "agent" ? "agent" : "factory",
@@ -525,7 +744,7 @@ export const factoryTask = (port: FactoryStepPort["Service"]) => {
 
       if (record.outcome === "pass") {
         pos.sendBack = null;
-        pos.stage = resolveStage(definition, stage.next[0] ?? stage.name, setup.enabledGates);
+        pos.stage = yield* next({ after: stage.name, failed: false }, { kind: "finished", record });
         continue;
       }
       if (record.outcome === "blocked") {
@@ -544,7 +763,7 @@ export const factoryTask = (port: FactoryStepPort["Service"]) => {
       }
       // A failed result: back to `onFail` within the stage's budget, else the owner decides.
       const failures = bump(pos.failures, stage.name);
-      const allowance = stage.retries * (1 + (pos.grants.get(stage.name) ?? 0));
+      const allowance = allowanceOf(stage, pos);
       if (stage.onFail === null || failures > allowance) {
         yield* askOwner(p, run.id, `budget:${stage.name}:${n}`, {
           title:
@@ -558,14 +777,18 @@ export const factoryTask = (port: FactoryStepPort["Service"]) => {
         bump(pos.grants, stage.name);
       }
       pos.sendBack = { kind: "result", record };
-      pos.stage = resolveStage(definition, stage.onFail ?? stage.name, setup.enabledGates);
+      // With no `onFail` the owner's Resume tries the same stage again.
+      pos.stage =
+        stage.onFail === null
+          ? stage.name
+          : yield* next({ after: stage.name, failed: true }, { kind: "finished", record });
     }
   });
 
   return workflow(
     FACTORY_WORKFLOW,
     {
-      version: 1,
+      version,
       payload: FactoryRunPayload,
       returns: Schema.Struct({ outcome: Schema.Literals(["merged", "opened"]) }),
       asks: {
