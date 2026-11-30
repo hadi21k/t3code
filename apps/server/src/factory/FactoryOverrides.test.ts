@@ -98,6 +98,26 @@ describe("layerFactoryOverrides", () => {
     });
   });
 
+  it("gives the coordinator's role key to the coordinator only when no agent has that name", () => {
+    const definition = content();
+    const lead = {
+      ...definition,
+      files: {
+        ...definition.files,
+        "factory.yaml": { format: 1, workflow: "default", coordinator: { agent: "builder" } },
+      },
+    };
+    const models = (overrides: Parameters<typeof layerFactoryOverrides>[1]) =>
+      Object.fromEntries(
+        layerFactoryOverrides(lead, overrides).agents.map((agent) => [agent.name, agent.model]),
+      );
+    // An agent named "coordinator" exists here, so the key is that agent's, not the role's.
+    expect(models({ models: { coordinator: HAIKU } })).toEqual({
+      builder: { instanceId: "claudeAgent", model: "claude-sonnet-4-5" },
+      coordinator: HAIKU,
+    });
+  });
+
   it("lowers the permission cap and never raises it", () => {
     const definition = content();
     expect(

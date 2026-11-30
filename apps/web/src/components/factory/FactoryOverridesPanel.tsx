@@ -34,12 +34,15 @@ type ModelDraft = {
   readonly instanceId: string;
   readonly model: string;
   readonly rest: Readonly<Record<string, unknown>>;
+  /** The instance the stored options were for; options never carry over to another one. */
+  readonly restInstance: string;
 };
 
 const modelOf = (value: unknown): ModelDraft | null => {
   if (typeof value !== "object" || value === null || Array.isArray(value)) return null;
   const { instanceId, model, ...rest } = value as Record<string, unknown>;
-  return { instanceId: String(instanceId ?? ""), model: String(model ?? ""), rest };
+  const instance = String(instanceId ?? "");
+  return { instanceId: instance, model: String(model ?? ""), rest, restInstance: instance };
 };
 
 /**
@@ -118,7 +121,11 @@ export function FactoryOverridesPanel({
       )
       .map(([agent, model]) => [
         agent,
-        { ...model.rest, instanceId: model.instanceId, model: model.model },
+        {
+          ...(model.instanceId === model.restInstance ? model.rest : {}),
+          instanceId: model.instanceId,
+          model: model.model,
+        },
       ]);
     const keptGates = [...gates].filter((stage) => gateNames.has(stage));
     const keptMode = lowerModes.some((mode) => mode.id === maxMode) ? maxMode : "";
@@ -193,7 +200,12 @@ export function FactoryOverridesPanel({
           {agents.map((agent) => {
             const file = filesByAgent.get(agent.name);
             const repository = file === undefined ? null : readFactoryAgent(file.content).model;
-            const override = models.get(agent.name) ?? { instanceId: "", model: "", rest: {} };
+            const override = models.get(agent.name) ?? {
+              instanceId: "",
+              model: "",
+              rest: {},
+              restInstance: "",
+            };
             const set = (patch: Partial<ModelDraft>) =>
               setModels(new Map(models).set(agent.name, { ...override, ...patch }));
             return (

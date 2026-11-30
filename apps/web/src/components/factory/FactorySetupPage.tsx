@@ -100,8 +100,8 @@ function FactorySetup({
   // Kept here, above the panels a save remounts, so the same agent or file stays open.
   const [chosenAgent, setChosenAgent] = useState<string | null>(null);
   const [chosenFile, setChosenFile] = useState<string | null>(null);
-  // The folder hash a written save started from: until a read brings another, the panels wait.
-  const [savedFrom, setSavedFrom] = useState<string | null>(null);
+  // When a written save's answer came: until a newer read lands (or a read fails), the panels wait.
+  const [savedAt, setSavedAt] = useState<number | null>(null);
 
   const target = {
     kind: "ready" as const,
@@ -207,16 +207,31 @@ function FactorySetup({
           })
         : undefined,
     });
-    setSavedFrom(data.diskHash);
+    setSavedAt(Date.now());
     definition.refresh();
     return { kind: "written" };
   };
-  const refreshing = savedFrom === data.diskHash;
+  const refreshing =
+    savedAt !== null && definition.dataUpdatedAt < savedAt && definition.error === null;
 
   return (
     <FactoryPage target={target} crumbs={crumbs}>
       <div className="flex max-w-6xl flex-col gap-4">
         <SetupHeader data={data} tab={tab} onTab={setTab} />
+        {definition.error === null ? null : (
+          <Alert variant="error">
+            <TriangleAlertIcon />
+            <AlertTitle>
+              <T>The setup could not be read again. What is shown may be out of date.</T>
+            </AlertTitle>
+            <AlertDescription>{definition.error}</AlertDescription>
+            <AlertAction>
+              <Button size="xs" variant="outline" onClick={definition.refresh}>
+                <T>Try again</T>
+              </Button>
+            </AlertAction>
+          </Alert>
+        )}
         {conflict ? (
           <Alert variant="warning">
             <TriangleAlertIcon />
