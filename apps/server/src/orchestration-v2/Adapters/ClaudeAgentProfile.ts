@@ -119,6 +119,8 @@ export function applyClaudeAgentProfile(
     ...(helpers.length === 0 ? {} : { agents }),
     // Only the servers T3 passes (its own and the thread's switched-on ones), none from files.
     strictMcpConfig: true,
+    // The user's own settings would add their plugins, skills and agents to every profiled thread.
+    settingSources: ["project", "local"],
     env,
     hooks: {
       ...options.hooks,

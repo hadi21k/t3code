@@ -179,4 +179,8 @@ describe("applyClaudeAgentProfile", () => {
     });
     assert.isTrue(options.strictMcpConfig);
   });
+
+  it("leaves the user's own settings, with their plugins and skills, out of a profiled thread", () => {
+    assert.deepEqual(optionsWith({ instructions: "" }).settingSources, ["project", "local"]);
+  });
 });
