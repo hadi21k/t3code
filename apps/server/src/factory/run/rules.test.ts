@@ -263,6 +263,27 @@ describe("factory run rules", () => {
       "Merged",
     ],
     [
+      "a run that opened its pull request without watching it is Done, not merged",
+      { events: [opened], run: { status: "completed", detail: null } },
+      "done",
+      "Pull request opened",
+    ],
+    [
+      "a run stopped because its pull request closed says so",
+      {
+        events: [opened, { kind: "pr.closed", data: {} }],
+        run: { status: "stopped", detail: "pr-closed" },
+      },
+      "done",
+      "Pull request closed",
+    ],
+    [
+      "a run stopped for another reason gives the reason",
+      { run: { status: "stopped", detail: "unknown-stage: deploy" } },
+      "done",
+      "Stopped: unknown-stage: deploy",
+    ],
+    [
       "a rejected run is Done and failed",
       { run: { status: "stopped", detail: "rejected: no" } },
       "done",

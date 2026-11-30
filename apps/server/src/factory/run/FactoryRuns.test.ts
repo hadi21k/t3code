@@ -1,5 +1,6 @@
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { assert, it } from "@effect/vitest";
+import { FactoryTaskId } from "@t3tools/contracts";
 import * as NodeSqliteClient from "@t3tools/shared/nodeSqliteClient";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
@@ -320,22 +321,321 @@ it.effect(
           for (const thread of ["t-write", "t-plan", "t-other"]) {
             harness.requests.set(`${thread}:r1`, { status: "pending", kind: "command" });
           }
+          // A read-only stage may still read, ask the owner, or refresh its sign-in.
+          for (const [requestId, kind] of [
+            ["r-read", "file-read"],
+            ["r-input", "user_input"],
+            ["r-mcp", "mcp-elicitation"],
+            ["r-auth", "auth_refresh"],
+          ]) {
+            harness.requests.set(`t-plan:${requestId}`, { status: "pending", kind });
+          }
           const factoryRuns = yield* FactoryRuns.FactoryRuns;
           yield* factoryRuns.start;
-          // In order: a thread the factory did not launch, a stage that may write, then the
-          // read-only stage, seen twice (as after a restart).
-          for (const thread of ["t-other", "t-write", "t-plan", "t-plan"]) {
-            yield* Queue.offer(harness.domainEvents, permissionEvent(thread, "r1"));
+          // In order: a thread the factory did not launch, a stage that may write, the read-only
+          // stage's requests that do not write, then its write request, seen twice (as after a
+          // restart).
+          for (const [thread, requestId] of [
+            ["t-other", "r1"],
+            ["t-write", "r1"],
+            ["t-plan", "r-read"],
+            ["t-plan", "r-input"],
+            ["t-plan", "r-mcp"],
+            ["t-plan", "r-auth"],
+            ["t-plan", "r1"],
+            ["t-plan", "r1"],
+          ] as const) {
+            yield* Queue.offer(harness.domainEvents, permissionEvent(thread, requestId));
           }
           const first = yield* Queue.take(harness.dispatched);
           const again = yield* Queue.take(harness.dispatched);
-          assert.deepStrictEqual([first.decision, again.decision], ["decline", "decline"]);
+          assert.deepStrictEqual(
+            [first.requestId, first.decision, again.requestId, again.decision],
+            ["r1", "decline", "r1", "decline"],
+          );
           const kinds = yield* harness.eventKinds("task-1");
           assert.equal(kinds.filter((kind) => kind === "permission.refused").length, 1);
-          // The writing stage's request was shown to the owner instead of declined.
-          assert.equal(kinds.filter((kind) => kind === "permission.asked").length, 1);
+          // The writing stage's request, and the read-only stage's other requests, are the owner's.
+          assert.equal(kinds.filter((kind) => kind === "permission.asked").length, 5);
           assert.equal(Option.isNone(yield* Queue.poll(harness.dispatched)), true);
         }).pipe(Effect.provide(harness.services));
       }),
     ),
+);
+
+it.effect(
+  "a restart cancels only a cancelled attempt's own run, and retries a cancel the engine missed",
+  () =>
+    run(
+      Effect.gen(function* () {
+        const harness = yield* setup();
+        yield* Effect.gen(function* () {
+          harness.engineRuns.set("run-2", { status: "running", detail: null });
+          harness.engineRuns.set("run-9", { status: "running", detail: null });
+          yield* harness.seed("project-1", [
+            { id: "task-1", priority: "normal", state: "started", runId: "run-2", attempt: 2 },
+            { id: "task-2", priority: "normal", state: "backlog", runId: "run-9", finishedAt: AT },
+          ]);
+          // Attempt 1 of task-1 was cancelled and ended; attempt 2 is live.
+          yield* harness.event("task-1", null, "run.requested", { attempt: 1 });
+          yield* harness.event("task-1", "run-1", "run.cancelled", { runId: "run-1" });
+          yield* harness.event("task-1", "run-1", "run.ended", { runId: "run-1" });
+          yield* harness.event("task-1", null, "run.requested", { attempt: 2 });
+          // task-2's cancel was written, but the engine never stopped its run.
+          yield* harness.event("task-2", "run-9", "run.cancelled", { runId: "run-9" });
+          const factoryRuns = yield* FactoryRuns.FactoryRuns;
+          yield* factoryRuns.start;
+          yield* Deferred.await(harness.settingsReads.reconciled);
+          assert.deepStrictEqual(harness.cancelled, ["run-9"]);
+        }).pipe(Effect.provide(harness.services));
+      }),
+    ),
+);
+
+it.effect("an earlier attempt's open pull request does not stop a cancel of this one", () =>
+  run(
+    Effect.gen(function* () {
+      const harness = yield* setup();
+      yield* Effect.gen(function* () {
+        harness.engineRuns.set("run-2", { status: "running", detail: null });
+        yield* harness.seed("project-1", [
+          { id: "task-1", priority: "normal", state: "started", runId: "run-2", attempt: 2 },
+        ]);
+        yield* harness.event("task-1", null, "run.requested", { attempt: 1 });
+        yield* harness.event("task-1", "run-1", "pr.opened", { number: 7, url: "https://x/pull/7" });
+        yield* harness.event("task-1", null, "run.requested", { attempt: 2 });
+        const factoryRuns = yield* FactoryRuns.FactoryRuns;
+        yield* factoryRuns.cancel(FactoryTaskId.make("task-1"), { sessionId: "s1" }, "req-1");
+        assert.equal(yield* harness.stateOf("task-1"), "backlog");
+        assert.deepStrictEqual(harness.cancelled, ["run-2"]);
+      }).pipe(Effect.provide(harness.services));
+    }),
+  ),
+);
+
+it.effect("the pipeline shows only this attempt's stage results", () =>
+  run(
+    Effect.gen(function* () {
+      const harness = yield* setup();
+      yield* Effect.gen(function* () {
+        harness.engineRuns.set("run-2", { status: "running", detail: null });
+        yield* harness.seed("project-1", [
+          { id: "task-1", priority: "normal", state: "started", runId: "run-2", attempt: 2 },
+        ]);
+        yield* harness.event("task-1", null, "run.requested", { attempt: 2 });
+        const runStore = yield* FactoryRunStore.FactoryRunStore;
+        const taskId = FactoryTaskId.make("task-1");
+        yield* runStore.recordStage(
+          taskId,
+          "run-1",
+          "agent:build:1",
+          {
+            stage: "build",
+            kind: "agent",
+            iteration: 1,
+            outcome: "pass",
+            summary: "",
+            findings: [],
+            criteria: [],
+            question: null,
+            threadId: null,
+            requestedRuntimeMode: null,
+            runtimeMode: null,
+            output: null,
+          },
+          AT,
+        );
+        const store = yield* FactoryStore.FactoryStore;
+        const task = Option.getOrThrow(yield* store.getTask(taskId));
+        const version = yield* store.getVersion(task.projectId, checked.hash);
+        const base = factoryTaskDetailOf({
+          task,
+          prefix: "SF",
+          definition: Option.getOrNull(version),
+          instanceLabel: "here",
+        });
+        const view = yield* FactoryRunView.FactoryRunView;
+        const detail = yield* view.detail(base, task, "SF");
+        assert.deepStrictEqual(
+          detail.pipeline.map((step) => [step.stage, step.state]),
+          [
+            ["build", "todo"],
+            ["pr", "now"],
+          ],
+        );
+      }).pipe(Effect.provide(harness.services));
+    }),
+  ),
+);
+
+it.effect("an ended run is asked of the engine neither by the scheduler nor by its card", () =>
+  run(
+    Effect.gen(function* () {
+      const harness = yield* setup();
+      yield* Effect.gen(function* () {
+        harness.engineRuns.set("run-0", { status: "completed", detail: null, endedAt: AT });
+        yield* harness.seed("project-1", [
+          { id: "task-0", priority: "normal", state: "started", runId: "run-0", finishedAt: AT },
+        ]);
+        yield* harness.event("task-0", null, "run.requested", { attempt: 1 });
+        yield* harness.event("task-0", "run-0", "pr.opened", { number: 7, url: "https://x/pull/7" });
+        yield* harness.event("task-0", "run-0", "pr.merged", {});
+        yield* harness.event("task-0", "run-0", "run.ended", {
+          runId: "run-0",
+          outcome: "completed",
+          reason: null,
+        });
+        const factoryRuns = yield* FactoryRuns.FactoryRuns;
+        yield* factoryRuns.tick;
+        const store = yield* FactoryStore.FactoryStore;
+        const task = Option.getOrThrow(yield* store.getTask(FactoryTaskId.make("task-0")));
+        const view = yield* FactoryRunView.FactoryRunView;
+        const card = yield* view.card({} as never, task);
+        assert.deepStrictEqual([card.column, card.stageLabel], ["done", "Merged"]);
+        assert.deepStrictEqual(harness.engineReads, { get: 0, questions: 0 });
+      }).pipe(Effect.provide(harness.services));
+    }),
+  ),
+);
+
+it.effect("a run's update wakes only its own task's views", () =>
+  run(
+    Effect.gen(function* () {
+      const harness = yield* setup();
+      yield* Effect.gen(function* () {
+        harness.engineRuns.set("run-1", { status: "running", detail: null });
+        yield* harness.seed("project-1", [
+          { id: "task-1", priority: "normal", state: "started", runId: "run-1" },
+        ]);
+        const store = yield* FactoryStore.FactoryStore;
+        const wakeUps = yield* PubSub.subscribe(store.wakeUps);
+        const factoryRuns = yield* FactoryRuns.FactoryRuns;
+        yield* factoryRuns.start;
+        yield* Queue.offer(harness.watch, {
+          runs: [
+            {
+              runId: "run-1",
+              workflow: FACTORY_WORKFLOW,
+              status: "waiting",
+              detail: "agent stage:build:1",
+              updatedAt: AT,
+            },
+          ],
+        });
+        const [wakeUp] = yield* Stream.fromSubscription(wakeUps).pipe(
+          Stream.take(1),
+          Stream.runCollect,
+        );
+        assert.deepStrictEqual(wakeUp, { projectId: "project-1", taskId: "task-1" });
+      }).pipe(Effect.provide(harness.services));
+    }),
+  ),
+);
+
+it.effect("an answer whose row was not written forwards nothing and approves no commands", () =>
+  run(
+    Effect.gen(function* () {
+      const harness = yield* setup();
+      yield* Effect.gen(function* () {
+        harness.engineRuns.set("run-1", { status: "waiting", detail: "ask commands:1" });
+        yield* harness.seed("project-1", [
+          { id: "task-1", priority: "normal", state: "started", runId: "run-1" },
+        ]);
+        harness.questions.push({
+          runId: "run-1",
+          name: "commands:1",
+          kind: "commands",
+          request: { data: { commandsHash: "hash-1" } },
+          askedAt: AT,
+        });
+        const taskId = FactoryTaskId.make("task-1");
+        const runStore = yield* FactoryRunStore.FactoryRunStore;
+        const store = yield* FactoryStore.FactoryStore;
+        const task = Option.getOrThrow(yield* store.getTask(taskId));
+        // A cancel withdrew the question first.
+        yield* runStore.insertApproval(
+          {
+            taskId,
+            runId: "run-1",
+            question: "commands:1",
+            kind: "commands",
+            stage: null,
+            iteration: 1,
+            decision: "withdrawn",
+            comment: null,
+            sessionId: "s2",
+            label: "phone",
+            requestId: "cancel-1:commands:1",
+          },
+          { kind: "approval.withdrawn", actor: "owner", data: {}, dedupeKey: "cmd:cancel-1" },
+          task.projectId,
+        );
+        const factoryRuns = yield* FactoryRuns.FactoryRuns;
+        const failure = yield* factoryRuns
+          .answer({
+            taskId,
+            question: "commands:1",
+            decision: "approve",
+            comment: null,
+            session: { sessionId: "s1" },
+            requestId: "req-1",
+          })
+          .pipe(Effect.flip, Effect.option);
+        assert.equal(Option.getOrNull(failure)?.reason, "stale");
+        assert.isNull(yield* runStore.approvedCommands(task.projectId));
+        assert.deepStrictEqual(harness.answered, []);
+      }).pipe(Effect.provide(harness.services));
+    }),
+  ),
+);
+
+it.effect("a restart refuses a write the running read-only stage left waiting", () =>
+  run(
+    Effect.gen(function* () {
+      const harness = yield* setup();
+      yield* Effect.gen(function* () {
+        harness.engineRuns.set("run-1", {
+          status: "waiting",
+          detail: "agent stage:review:1",
+          steps: [{ kind: "agent", status: "running", threadId: "t-plan" }],
+        });
+        yield* harness.seed("project-1", [
+          { id: "task-1", priority: "normal", state: "started", runId: "run-1" },
+        ]);
+        harness.shells.set("t-plan", {
+          workflowRun: { workflow: FACTORY_WORKFLOW, runId: "run-1", step: "agent:review:1" },
+          interactionMode: "plan",
+        });
+        harness.records.set("t-plan", [{ id: "r1", status: "pending" }]);
+        harness.requests.set("t-plan:r1", { status: "pending", kind: "file-change" });
+        const factoryRuns = yield* FactoryRuns.FactoryRuns;
+        yield* factoryRuns.start;
+        yield* Deferred.await(harness.settingsReads.reconciled);
+        const declined = yield* Queue.poll(harness.dispatched);
+        assert.equal(Option.getOrNull(declined)?.decision, "decline");
+      }).pipe(Effect.provide(harness.services));
+    }),
+  ),
+);
+
+it.effect("a long run's events read back with the newest kept", () =>
+  run(
+    Effect.gen(function* () {
+      const harness = yield* setup();
+      yield* Effect.gen(function* () {
+        yield* harness.seed("project-1", [
+          { id: "task-1", priority: "normal", state: "started", runId: "run-1" },
+        ]);
+        yield* harness.event("task-1", null, "run.requested", { attempt: 1 });
+        const sql = yield* SqlClient.SqlClient;
+        yield* sql`WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM n WHERE i < 2100)
+          INSERT INTO factory_task_events (project_id, task_id, run_id, dedupe_key, kind, actor, data_json, at)
+          SELECT 'project-1', 'task-1', 'run-1', 'note:' || i, 'stage.started', 'engine', '{"i":' || i || '}', ${AT} FROM n`;
+        const runStore = yield* FactoryRunStore.FactoryRunStore;
+        const events = yield* runStore.runEvents(FactoryTaskId.make("task-1"));
+        assert.equal(events.length, 2000);
+        assert.deepStrictEqual(events.at(-1)?.data, { i: 2100 });
+      }).pipe(Effect.provide(harness.services));
+    }),
+  ),
 );
