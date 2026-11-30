@@ -3,6 +3,7 @@ import * as NodeServices from "@effect/platform-node/NodeServices";
 import { assert, it } from "@effect/vitest";
 import * as NodeSqliteClient from "@t3tools/shared/nodeSqliteClient";
 import * as Effect from "effect/Effect";
+import * as Exit from "effect/Exit";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Path from "effect/Path";
@@ -33,7 +34,10 @@ workflow("greet", { version: 1, payload: Schema.Struct({}), returns: Schema.Stri
 );
 `;
 
-const runtimeWith = Effect.fn("runtimeWith")(function* (files: Record<string, string>) {
+const runtimeWith = Effect.fn("runtimeWith")(function* (
+  files: Record<string, string>,
+  loadFiles = true,
+) {
   const fileSystem = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
   const home = yield* fileSystem.makeTempDirectoryScoped({ prefix: "t3-workflow-builtins-" });
@@ -64,6 +68,7 @@ const runtimeWith = Effect.fn("runtimeWith")(function* (files: Record<string, st
       directory,
       Effect.succeed(false),
       [builtIn],
+      loadFiles,
     ),
   );
 });
@@ -85,5 +90,27 @@ it.effect("keeps the built-in when a user file defines the same workflow", () =>
   Effect.gen(function* () {
     const runtime = yield* runtimeWith({ "greet.ts": shadow });
     assert.equal(yield* greets.pipe(Effect.provide(runtime)), "from the server");
+  }).pipe(Effect.provide(NodeServices.layer), Effect.scoped),
+);
+
+/** A user workflow beside the built-in. */
+const other = `const { workflow } = T3;
+workflow("nightly", { version: 1, payload: Schema.Struct({}), returns: Schema.String }, () =>
+  Effect.succeed("from the file"),
+);
+`;
+
+it.effect("loads no file from the workflows folder when only the built-ins run", () =>
+  Effect.gen(function* () {
+    const nightly = Effect.gen(function* () {
+      const workflows = yield* Workflows.Workflows;
+      const { runId } = yield* workflows.start("nightly", {}, { idempotencyKey: "n" });
+      return (yield* workflows.waitFor(runId, (run) => run.status === "completed")).result;
+    });
+    const all = yield* runtimeWith({ "nightly.ts": other });
+    assert.equal(yield* nightly.pipe(Effect.provide(all)), "from the file");
+    const builtInsOnly = yield* runtimeWith({ "nightly.ts": other }, false);
+    assert.isTrue(Exit.isFailure(yield* Effect.exit(nightly.pipe(Effect.provide(builtInsOnly)))));
+    assert.equal(yield* greets.pipe(Effect.provide(builtInsOnly)), "from the server");
   }).pipe(Effect.provide(NodeServices.layer), Effect.scoped),
 );

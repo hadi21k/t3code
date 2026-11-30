@@ -305,6 +305,7 @@ export const make = Effect.fn("WorkflowRuntime.make")(function* <E, R>(
   where: string,
   kept: Effect.Effect<boolean>,
   builtIns: ReadonlyArray<WorkflowDefinition> = [],
+  files = true,
 ) {
   const fileSystem = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
@@ -353,6 +354,7 @@ export const make = Effect.fn("WorkflowRuntime.make")(function* <E, R>(
 
   /** Every name in the folder, or the one file. */
   const entries = Effect.gen(function* () {
+    if (!files) return [];
     if (single) {
       return (yield* fileSystem.exists(target)) ? [path.basename(target)] : [];
     }
@@ -963,7 +965,8 @@ export const gate = Effect.fn("WorkflowRuntime.gate")(function* <E, R>(
 /**
  * The workflow service for this server, and its definition files: those in the `workflows`
  * folder of the T3 home, or wherever `T3CODE_WORKFLOWS` points instead. A file that does not
- * load is reported and never stops the server. Nothing runs until `workflowsEnabled` is on.
+ * load is reported and never stops the server. Nothing runs until `workflowsEnabled` is on;
+ * the factory switch alone runs the built-in workflows and none of the folder's files.
  */
 export const layer = Layer.effectContext(
   Effect.gen(function* () {
@@ -978,33 +981,45 @@ export const layer = Layer.effectContext(
       yield* Effect.serviceOption(WorkflowBuiltIns),
       (): ReadonlyArray<WorkflowDefinition> => [],
     );
-    // The factory runs on the engine, so either switch turns it on.
-    const wanted = (current: { workflowsEnabled: boolean; factoryEnabled: boolean }) =>
-      current.workflowsEnabled || current.factoryEnabled;
+    // The factory runs on the engine, so either switch turns it on; only Workflows loads files.
+    const modeOf = (current: { workflowsEnabled: boolean; factoryEnabled: boolean }) =>
+      current.workflowsEnabled ? "all" : current.factoryEnabled ? "built-ins" : "off";
+    let mode: ReturnType<typeof modeOf> = "off";
     const gated = yield* gate(
-      make(
-        Effect.map(
-          Effect.promise((): Promise<typeof WorkflowEngine> => import("./WorkflowEngine.ts")),
-          (engine) => (definitions) =>
-            engine
-              .layer(definitions)
-              .pipe(Layer.provide(WorkflowAgentThreads.layer), Layer.provide(forge)),
+      Effect.suspend(() =>
+        make(
+          Effect.map(
+            Effect.promise((): Promise<typeof WorkflowEngine> => import("./WorkflowEngine.ts")),
+            (engine) => (definitions) =>
+              engine
+                .layer(definitions)
+                .pipe(Layer.provide(WorkflowAgentThreads.layer), Layer.provide(forge)),
+          ),
+          where,
+          sql`SELECT 1 FROM workflow_runs LIMIT 1`.pipe(
+            Effect.map((rows) => rows.length > 0),
+            Effect.orElseSucceed(() => true),
+          ),
+          builtIns,
+          // Read each time the engine starts; `apply` restarts it when the mode changes.
+          mode === "all",
         ),
-        where,
-        sql`SELECT 1 FROM workflow_runs LIMIT 1`.pipe(
-          Effect.map((rows) => rows.length > 0),
-          Effect.orElseSucceed(() => true),
-        ),
-        builtIns,
       ),
       where,
     );
-    const enabled = yield* settings.getSettings.pipe(
-      Effect.map(wanted),
-      Effect.orElseSucceed(() => false),
+    const apply = Effect.fn("WorkflowRuntime.apply")(function* (next: typeof mode) {
+      if (next === mode) return;
+      if (mode !== "off") yield* gated.turn(false);
+      mode = next;
+      if (next !== "off") yield* gated.turn(true);
+    });
+    yield* apply(
+      yield* settings.getSettings.pipe(
+        Effect.map(modeOf),
+        Effect.orElseSucceed(() => "off" as const),
+      ),
     );
-    yield* gated.turn(enabled);
-    yield* changes.pipe(Stream.map(wanted), Stream.runForEach(gated.turn), Effect.forkScoped);
+    yield* changes.pipe(Stream.map(modeOf), Stream.runForEach(apply), Effect.forkScoped);
     return gated.context;
   }),
 );
