@@ -6,6 +6,7 @@ import * as Layer from "effect/Layer";
 import * as Path from "effect/Path";
 import * as Ref from "effect/Ref";
 
+import * as GitManager from "../../git/GitManager.ts";
 import * as GitWorkflow from "../../git/GitWorkflowService.ts";
 import * as PullRequests from "../../pullRequest/PullRequestService.ts";
 import { ProcessRunner } from "../../processRunner.ts";
@@ -58,6 +59,7 @@ export const layer = Layer.effect(
   FactoryForge,
   Effect.gen(function* () {
     const git = yield* GitWorkflow.GitWorkflowService;
+    const manager = yield* GitManager.GitManager;
     const pullRequests = yield* PullRequests.PullRequestService;
     const refOf = (projectId: ProjectId, pullRequest: PullRequestOpened) => {
       const match = PULL_URL.exec(pullRequest.url);
@@ -75,11 +77,11 @@ export const layer = Layer.effect(
           .runStackedAction({
             actionId: input.actionId,
             cwd: input.worktree,
-            action: input.existing === null ? "commit_push_pr" : "commit_push",
+            action: "commit_push",
             commitMessage: input.title,
             projectId: input.projectId,
           })
-          .pipe(Effect.mapError(failed("push the branch and open its pull request")));
+          .pipe(Effect.mapError(failed("push the branch")));
         if (input.existing !== null) {
           return {
             ...input.existing,
@@ -87,23 +89,29 @@ export const layer = Layer.effect(
             pushed: result.push.status !== "skipped_up_to_date",
           };
         }
-        if (result.pr.url === undefined || result.pr.number === undefined) {
+        // Against the task's base and as the stage asks, never the repository's default.
+        const pr = yield* manager
+          .createPullRequest({
+            cwd: input.worktree,
+            projectId: input.projectId,
+            title: input.title,
+            body: input.body,
+            baseBranch: input.baseBranch,
+            draft: input.draft,
+          })
+          .pipe(Effect.mapError(failed("open the pull request")));
+        if (pr.url === undefined || pr.number === undefined) {
           return yield* new FactoryStepError({
             operation: "open the pull request",
-            detail: `the forge opened none (${result.pr.status})`,
+            detail: `the forge opened none (${pr.status})`,
           });
         }
-        const opened = {
-          number: result.pr.number,
-          url: result.pr.url,
+        return {
+          number: pr.number,
+          url: pr.url,
           commit: result.commit.commitSha ?? null,
           pushed: true,
         };
-        // The stacked action writes its own description; the factory's is the task's.
-        yield* pullRequests
-          .update({ ...refOf(input.projectId, opened), title: input.title, body: input.body })
-          .pipe(Effect.mapError(failed("write the pull request's description")));
-        return opened;
       }),
       look: Effect.fn("FactoryForge.look")(function* (projectId, pullRequest, seen) {
         const ref = refOf(projectId, pullRequest);

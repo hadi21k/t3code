@@ -3,6 +3,7 @@ import type * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import type * as Path from "effect/Path";
 
+import type * as GitManager from "../../git/GitManager.ts";
 import type * as GitWorkflow from "../../git/GitWorkflowService.ts";
 import type { ProcessRunner } from "../../processRunner.ts";
 import type * as PullRequests from "../../pullRequest/PullRequestService.ts";
@@ -23,6 +24,7 @@ const fakeForgeFile = process.env.T3CODE_FACTORY_FAKE_FORGE;
 const forgeLayer: Layer.Layer<
   FactoryForge.FactoryForge,
   never,
+  | GitManager.GitManager
   | GitWorkflow.GitWorkflowService
   | PullRequests.PullRequestService
   | FileSystem.FileSystem

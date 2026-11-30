@@ -15,6 +15,7 @@ import { ProcessRunner } from "../../processRunner.ts";
 import * as ServerSettings from "../../serverSettings.ts";
 import { FactoryStore } from "../FactoryStore.ts";
 import { pluginSkillsOf, stageLaunchOf } from "./agentProfile.ts";
+import { diffRangeOf } from "./FactoryChanges.ts";
 import { FactoryForge } from "./FactoryForge.ts";
 import { FactoryRunStore } from "./FactoryRunStore.ts";
 import { applyRunOverrides, filesOf, freezeDefinition, stageOf } from "./frozen.ts";
@@ -254,9 +255,16 @@ export const layer = Layer.effect(
           });
         }
         const root = project.value.workspaceRoot;
+        if (diffRangeOf(setup.baseBranch, setup.branch) === null) {
+          return yield* new FactoryStepError({
+            operation: "make the worktree",
+            detail: `the base branch ${setup.baseBranch} is not a plain branch name`,
+          });
+        }
+        // The project id keeps two projects with the same folder name apart.
         const target = path.join(
           config.worktreesDir,
-          path.basename(root),
+          `${path.basename(root)}-${p.projectId.slice(0, 8)}`,
           setup.branch.replaceAll("/", "-"),
         );
         const git = (args: ReadonlyArray<string>) =>
@@ -287,6 +295,8 @@ export const layer = Layer.effect(
             detail: added.stderr.trim(),
           });
         }
+        // The pull request opens against the task's base, which T3 reads from this key.
+        yield* git(["config", `branch.${setup.branch}.t3-merge-base`, setup.baseBranch]);
         return target;
       }),
       recordStage: Effect.fn("FactoryStepPort.recordStage")(function* (p, runId, step, record) {
