@@ -291,6 +291,19 @@ export function criteriaOf(
   });
 }
 
+/** Gates leave no stage result: an approved gate counts as a passed one. */
+export function approvedGatesOf(
+  events: ReadonlyArray<{ readonly kind: string; readonly data: unknown }>,
+): ReadonlyArray<Pick<FactoryStageResult, "stage" | "outcome">> {
+  return events.flatMap((event) => {
+    const data = event.data as { readonly question?: string; readonly decision?: string };
+    const gate = /^gate:(.+):\d+$/.exec(data.question ?? "");
+    return event.kind === "approval.decided" && data.decision === "approve" && gate !== null
+      ? [{ stage: gate[1]!, outcome: "pass" as const }]
+      : [];
+  });
+}
+
 /** Each stage of the setup with what the run has done of it. */
 export function pipelineOf(
   stages: ReadonlyArray<{
