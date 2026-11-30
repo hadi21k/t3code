@@ -9,7 +9,7 @@ A server instance is this fork's server running in a container on a machine you 
 - `sha-<commit>`: one per commit. Run these.
 - `main`: the newest build, for trying things. A server should not follow it, so a broken build never reaches running work.
 
-The package is private. The server pulls it with a token that can only read packages (`read:packages`):
+Keep the package private: after the first build, check its visibility under the package's settings on GitHub. The server pulls it with a token that can only read packages (`read:packages`):
 
 ```sh
 docker login ghcr.io -u <github-user>   # paste the read-only token
@@ -39,7 +39,7 @@ docker run -d --name t3code --restart unless-stopped \
   ghcr.io/hadi21k/t3code-server:sha-<commit>
 ```
 
-`-p 127.0.0.1:3773:3773` publishes the port on the machine's loopback only. Never publish it on `0.0.0.0` or a public address.
+`-p 127.0.0.1:3773:3773` publishes the port on the machine's loopback only. Never publish it on `0.0.0.0` or a public address. Use Docker Engine 28 or later: older engines let other hosts on the same network route to ports published on loopback ([Docker Engine v28 networking changes](https://www.docker.com/blog/docker-engine-28-hardening-container-networking-by-default/)).
 
 On a new volume the instance starts sealed (Settings → Labs → **This instance is sealed** is on). Keep it on only while the container holds nothing but its own projects and the credentials they need.
 

@@ -8,8 +8,8 @@
 .t3
 .claude
 .forge
-.env
-.env.local
+**/.env*
+!**/.env.example
 release
 artifacts
 apps/mobile/ios
