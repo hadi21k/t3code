@@ -530,9 +530,10 @@ it.effect("the pipeline shows only this attempt's stage results", () =>
         const detail = yield* view.detail(base, task, "SF");
         assert.deepStrictEqual(
           detail.pipeline.map((step) => [step.stage, step.state]),
+          // Attempt 2 has started no stage yet, so none is current.
           [
             ["build", "todo"],
-            ["pr", "now"],
+            ["pr", "todo"],
           ],
         );
       }).pipe(Effect.provide(harness.services));

@@ -18,6 +18,7 @@ import { FactoryRunStore } from "./FactoryRunStore.ts";
 import {
   gateResultsOf,
   criteriaOf,
+  currentStageOf,
   openQuestionOf,
   pipelineOf,
   runOverlayOf,
@@ -124,26 +125,20 @@ export const layer = Layer.effect(
       detail: Effect.fn("FactoryRunView.detail")(function* (detail, task, prefix) {
         if (task.attempt === 0) return detail;
         const state = yield* stateOf(task);
-        const current = state.events.findLast((event) =>
-          ["stage.started", "pr.opened", "pr.pushed"].includes(event.kind),
-        );
-        // A pull request waited on is the pull request stage's time, whatever ran before it.
-        const prStage = detail.pipeline.find((step) => step.kind === "pr")?.stage ?? null;
         const asking =
           state.question?.kind === "gate"
             ? ((state.question.request as { readonly data?: { readonly stage?: string } }).data
                 ?.stage ?? null)
             : null;
         const merged = state.events.some((event) => event.kind === "pr.merged");
-        const ended = state.end !== undefined;
         const currentStage =
-          task.state !== "started" || ended
+          task.state !== "started" || state.end !== undefined
             ? null
-            : asking !== null
-              ? asking
-              : current?.kind === "stage.started"
-                ? ((current.data as { readonly stage?: string }).stage ?? null)
-                : prStage;
+            : currentStageOf(
+                state.events,
+                asking,
+                detail.pipeline.find((step) => step.kind === "pr")?.stage ?? null,
+              );
         const titles = new Map(detail.pipeline.map((step) => [step.stage, step.title]));
         const stageOf = (result: (typeof state.results)[number]): FactoryStageResult => ({
           resultId: result.resultId,

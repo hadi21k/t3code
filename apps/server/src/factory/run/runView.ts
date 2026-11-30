@@ -317,6 +317,26 @@ export function criteriaOf(
   });
 }
 
+/**
+ * The stage a started run is at: the gate it asks about, else the last stage started, else the
+ * pull request stage once a pull request exists. None before any stage has started.
+ */
+export function currentStageOf(
+  events: ReadonlyArray<{ readonly kind: string; readonly data: unknown }>,
+  askingGate: string | null,
+  prStage: string | null,
+): string | null {
+  if (askingGate !== null) return askingGate;
+  const current = events.findLast((event) =>
+    ["stage.started", "pr.opened", "pr.pushed"].includes(event.kind),
+  );
+  if (current === undefined) return null;
+  // A pull request waited on is the pull request stage's time, whatever ran before it.
+  return current.kind === "stage.started"
+    ? ((current.data as { readonly stage?: string } | null)?.stage ?? null)
+    : prStage;
+}
+
 /** Stages the coordinator skipped in this run (`coordinator.decided`). */
 export function skippedStagesOf(
   events: ReadonlyArray<{ readonly kind: string; readonly data: unknown }>,
