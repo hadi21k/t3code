@@ -15,7 +15,7 @@ import { ProcessRunner } from "../../processRunner.ts";
 import * as ServerSettings from "../../serverSettings.ts";
 import { FactoryStore } from "../FactoryStore.ts";
 import { pluginSkillsOf, stageLaunchOf } from "./agentProfile.ts";
-import { diffRangeOf } from "./FactoryChanges.ts";
+import { diffRangeOf, worktreePathOf } from "./FactoryChanges.ts";
 import { FactoryForge } from "./FactoryForge.ts";
 import { FactoryRunStore } from "./FactoryRunStore.ts";
 import { applyRunOverrides, filesOf, freezeDefinition, stageOf } from "./frozen.ts";
@@ -261,12 +261,11 @@ export const layer = Layer.effect(
             detail: `the base branch ${setup.baseBranch} is not a plain branch name`,
           });
         }
-        // The project id keeps two projects with the same folder name apart.
-        const target = path.join(
-          config.worktreesDir,
-          `${path.basename(root)}-${p.projectId.slice(0, 8)}`,
-          setup.branch.replaceAll("/", "-"),
-        );
+        const target = worktreePathOf(path, config.worktreesDir, {
+          root,
+          projectId: p.projectId,
+          branch: setup.branch,
+        });
         const git = (args: ReadonlyArray<string>) =>
           runner
             .run({ command: "git", args, cwd: root })

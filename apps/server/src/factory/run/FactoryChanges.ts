@@ -6,8 +6,11 @@ import {
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
+import * as FileSystem from "effect/FileSystem";
 import * as Option from "effect/Option";
+import * as Path from "effect/Path";
 
+import * as ServerConfig from "../../config.ts";
 import { ProcessRunner } from "../../processRunner.ts";
 import * as PullRequests from "../../pullRequest/PullRequestService.ts";
 import { FactoryStore } from "../FactoryStore.ts";
@@ -15,11 +18,25 @@ import { FactoryRunStore } from "./FactoryRunStore.ts";
 
 /** Past this the patch is cut; the files list stays whole. */
 const PATCH_LIMIT = 200_000;
+/** New files past this are left out of a worktree's changes. */
+const NEW_FILES_LIMIT = 200;
 const PULL_URL = /^https?:\/\/([^/]+)\/(.+)\/(?:pull|merge_requests|pull-requests)\/(\d+)/;
 
 /** The branch a task's attempt works on, as the run names it. */
 export const taskBranch = (key: string, attempt: number) =>
   `factory/${key.toLowerCase()}-a${attempt}`;
+
+/** Where a task's worktree lives; the project id keeps two folders of the same name apart. */
+export const worktreePathOf = (
+  path: Path.Path,
+  worktreesDir: string,
+  input: { readonly root: string; readonly projectId: string; readonly branch: string },
+) =>
+  path.join(
+    worktreesDir,
+    `${path.basename(input.root)}-${input.projectId.slice(0, 8)}`,
+    input.branch.replaceAll("/", "-"),
+  );
 
 export class FactoryChanges extends Context.Service<
   FactoryChanges,
@@ -38,13 +55,41 @@ export const layer = Layer.effect(
     const runs = yield* FactoryRunStore;
     const runner = yield* ProcessRunner;
     const pullRequests = yield* PullRequests.PullRequestService;
-    const git = (cwd: string, args: ReadonlyArray<string>) =>
+    const config = yield* ServerConfig.ServerConfig;
+    const fileSystem = yield* FileSystem.FileSystem;
+    const path = yield* Path.Path;
+    // `diff --no-index` answers 1 when the files differ, which is the answer wanted.
+    const git = (cwd: string, args: ReadonlyArray<string>, accept: ReadonlyArray<number> = [0]) =>
       runner
         .run({ command: "git", args, cwd, outputMode: "truncate", maxOutputBytes: PATCH_LIMIT * 2 })
         .pipe(
-          Effect.map((output) => (Number(output.code ?? 1) === 0 ? output.stdout : null)),
+          Effect.map((output) =>
+            accept.includes(Number(output.code ?? 1)) ? output.stdout : null,
+          ),
           Effect.orElseSucceed(() => null),
         );
+    /** The worktree's changes against its base, uncommitted and new files included. */
+    const worktreeDiff = Effect.fn("FactoryChanges.worktreeDiff")(function* (
+      worktree: string,
+      base: string,
+    ) {
+      const mergeBase = (yield* git(worktree, ["merge-base", base, "HEAD"]))?.trim();
+      if (mergeBase === undefined || mergeBase.length === 0) return null;
+      let numstat = (yield* git(worktree, ["diff", "--numstat", mergeBase])) ?? "";
+      let patch = (yield* git(worktree, ["diff", mergeBase])) ?? "";
+      const listed = yield* git(worktree, ["ls-files", "--others", "--exclude-standard", "-z"]);
+      const untracked = (listed ?? "")
+        .split("\0")
+        .filter((file) => file.length > 0)
+        .slice(0, NEW_FILES_LIMIT);
+      for (const file of untracked) {
+        const added = ["diff", "--no-index", "--", "/dev/null", file];
+        const counted = ["diff", "--no-index", "--numstat", "--", "/dev/null", file];
+        numstat += (yield* git(worktree, counted, [0, 1])) ?? "";
+        if (patch.length < PATCH_LIMIT) patch += (yield* git(worktree, added, [0, 1])) ?? "";
+      }
+      return { numstat, patch };
+    });
     return FactoryChanges.of({
       read: Effect.fn("FactoryChanges.read")(function* (project, number) {
         const task = yield* store.getTaskByNumber(project.projectId, number).pipe(Effect.orDie);
@@ -60,9 +105,36 @@ export const layer = Layer.effect(
             ? null
             : taskBranch(`${row.value.taskPrefix}-${task.value.number}`, task.value.attempt);
         const range = branch === null ? null : diffRangeOf(task.value.baseBranch, branch);
+        // While the worktree is there it holds the latest work, committed or not.
+        const worktree =
+          branch === null
+            ? null
+            : worktreePathOf(path, config.worktreesDir, {
+                root: project.workspaceRoot,
+                projectId: project.projectId,
+                branch,
+              });
+        const hasWorktree =
+          worktree !== null &&
+          (yield* fileSystem
+            .exists(path.join(worktree, ".git"))
+            .pipe(Effect.orElseSucceed(() => false)));
+        const live =
+          range !== null && worktree !== null && hasWorktree
+            ? yield* worktreeDiff(worktree, task.value.baseBranch)
+            : null;
         const numstat =
-          range === null ? null : yield* git(project.workspaceRoot, ["diff", "--numstat", range]);
-        const patch = range === null ? null : yield* git(project.workspaceRoot, ["diff", range]);
+          live !== null
+            ? live.numstat
+            : range === null
+              ? null
+              : yield* git(project.workspaceRoot, ["diff", "--numstat", range]);
+        const patch =
+          live !== null
+            ? live.patch
+            : range === null
+              ? null
+              : yield* git(project.workspaceRoot, ["diff", range]);
         const files = (numstat ?? "")
           .split("\n")
           .filter((line) => line.trim().length > 0)
