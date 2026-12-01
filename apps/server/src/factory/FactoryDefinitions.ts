@@ -1,3 +1,6 @@
+// @effect-diagnostics nodeBuiltinImport:off - the project key's hash is computed in one plain call.
+import * as NodeCrypto from "node:crypto";
+
 import {
   type FactoryDefinitionProblem,
   type FactoryDefinitionReadResult,
@@ -500,13 +503,15 @@ const make = Effect.gen(function* () {
       rootFiles: new Set(STARTER_PROBED_FILES.filter((file) => names.has(file))),
       texts,
       services: options?.services === true,
-      key:
+      // The folder's name for people, a hash of its path so two folders named alike differ.
+      key: `${
         path
           .basename(location.workspaceRoot)
           .toLowerCase()
           .replace(/[^a-z0-9]+/g, "-")
           .replace(/^-+|-+$/g, "")
-          .slice(0, 40) || "project",
+          .slice(0, 32) || "project"
+      }-${NodeCrypto.createHash("sha256").update(location.workspaceRoot).digest("hex").slice(0, 6)}`,
     };
     return yield* save(
       location,

@@ -42,19 +42,50 @@ const helperLaunchGuard =
 export const MERGE_REFUSED = "Merging is refused here";
 
 const MAIN_BRANCH = /^\+?(?:[^:]*:)?(?:refs\/heads\/)?(?:main|master)$/;
-const WRAPPERS = new Set(["sudo", "command", "env", "exec", "nohup", "time"]);
+/** Claude Code's tools that run a shell command from their `command` input. */
+const COMMAND_TOOLS = new Set(["Bash", "Monitor", "PowerShell"]);
+const FORGE_TOOLS = new Set(["gh", "glab", "git"]);
+const SHELLS = new Set(["sh", "bash", "zsh", "dash", "eval"]);
+const basename = (word: string) => word.slice(word.lastIndexOf("/") + 1);
 
-/** One simple command's words, quotes removed, leading variable assignments and wrappers dropped. */
+/** One simple command's words, with quotes and escapes resolved. */
 const wordsOf = (command: string) => {
-  const words = (command.match(/"[^"]*"|'[^']*'|\S+/g) ?? []).map((word) =>
-    word.replace(/^["']|["']$/g, ""),
-  );
-  while (
-    words.length > 0 &&
-    (/^[A-Za-z_][A-Za-z0-9_]*=/.test(words[0]!) || WRAPPERS.has(words[0]!))
-  )
-    words.shift();
+  const words: Array<string> = [];
+  let current: string | null = null;
+  let quote: string | null = null;
+  for (let i = 0; i < command.length; i++) {
+    const char = command[i]!;
+    if (char === "\\" && quote !== "'" && i + 1 < command.length) {
+      current = (current ?? "") + command[++i];
+    } else if (quote !== null) {
+      if (char === quote) quote = null;
+      else current = (current ?? "") + char;
+    } else if (char === '"' || char === "'") {
+      quote = char;
+      current = current ?? "";
+    } else if (/\s/.test(char)) {
+      if (current !== null) words.push(current);
+      current = null;
+    } else current = (current ?? "") + char;
+  }
+  if (current !== null) words.push(current);
   return words;
+};
+
+/**
+ * Whether one simple command merges or pushes to main. The forge tool is found wherever it
+ * stands (after `sudo -u x`, `timeout 60`, `!`, `then`, a path), and a shell given a script runs
+ * that script, which is checked in turn.
+ */
+const simpleCommandMerges = (command: string): boolean => {
+  const words = wordsOf(command);
+  for (let i = 0; i < words.length; i++) {
+    const name = basename(words[i]!);
+    if (SHELLS.has(name))
+      return words.slice(i + 1).some((arg) => !arg.startsWith("-") && isMergeCommand(arg));
+    if (FORGE_TOOLS.has(name)) return mergesOrPushesMain([name, ...words.slice(i + 1)]);
+  }
+  return false;
 };
 
 const mergesOrPushesMain = (words: ReadonlyArray<string>) => {
@@ -81,34 +112,49 @@ const mergesOrPushesMain = (words: ReadonlyArray<string>) => {
     .some((ref) => MAIN_BRANCH.test(ref));
 };
 
-/** A command line's simple commands, split on separators outside quotes. */
+/**
+ * A command line's simple commands, split on separators outside single quotes, with each
+ * command substitution (`$(...)`, backticks) as a command of its own.
+ */
 const commandsOf = (line: string) => {
   const parts: Array<string> = [];
   let current = "";
   let quote: string | null = null;
-  for (const char of line) {
-    if (quote !== null) {
-      if (char === quote) quote = null;
+  for (let i = 0; i < line.length; i++) {
+    const char = line[i]!;
+    if (char === "\\" && quote !== "'" && i + 1 < line.length) {
+      current += char + line[++i];
+    } else if (quote === "'") {
+      if (char === "'") quote = null;
+      current += char;
+    } else if (char === "`" || (char === "$" && line[i + 1] === "(")) {
+      const close = char === "`" ? "`" : ")";
+      const start = char === "`" ? i + 1 : i + 2;
+      const end = line.indexOf(close, start);
+      parts.push(line.slice(start, end === -1 ? undefined : end));
+      i = end === -1 ? line.length : end;
+    } else if (quote === '"') {
+      if (char === '"') quote = null;
       current += char;
     } else if (char === '"' || char === "'") {
       quote = char;
       current += char;
-    } else if (char === ";" || char === "&" || char === "|" || char === "\n") {
+    } else if (";&|\n(){}".includes(char)) {
       parts.push(current);
       current = "";
     } else current += char;
   }
   parts.push(current);
-  return parts.map((part) => part.trim().replace(/^[({]\s*/, ""));
+  return parts.map((part) => part.trim()).filter((part) => part.length > 0);
 };
 
 /** Whether a shell command would merge a pull request or push to a main branch. */
-export const isMergeCommand = (command: string) =>
-  commandsOf(command).some((part) => mergesOrPushesMain(wordsOf(part)));
+export const isMergeCommand = (command: string): boolean =>
+  commandsOf(command).some(simpleCommandMerges);
 
 /** Refuses shell merges in every permission mode; pull requests are merged by a person. */
 const mergeGuard: HookCallback = async (input) => {
-  if (input.hook_event_name !== "PreToolUse" || input.tool_name !== "Bash") return {};
+  if (input.hook_event_name !== "PreToolUse" || !COMMAND_TOOLS.has(input.tool_name)) return {};
   const toolInput = (input.tool_input ?? {}) as Record<string, unknown>;
   const command = typeof toolInput.command === "string" ? toolInput.command : "";
   if (!isMergeCommand(command)) return {};
@@ -214,7 +260,9 @@ export function applyClaudeAgentProfile(
           hooks: [helperLaunchGuard(new Set(helpers.map(([name]) => name)))],
         },
         // Helpers run their Bash calls through the same hooks.
-        ...(profile.refuseMerges === true ? [{ matcher: "Bash", hooks: [mergeGuard] }] : []),
+        ...(profile.refuseMerges === true
+          ? [{ matcher: [...COMMAND_TOOLS].join("|"), hooks: [mergeGuard] }]
+          : []),
       ],
     },
   };

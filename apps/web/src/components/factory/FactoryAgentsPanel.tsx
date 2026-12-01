@@ -224,6 +224,8 @@ function AgentEditor({
     on ? [...list, item] : list.filter((entry) => entry !== item);
   const isNew = agent === null;
   const renamed = !isNew && name !== agent.name;
+  // The fixer's role comes from its own name, so nothing else holds it.
+  const heldBy = uses.filter((use) => use.kind !== "fixer");
   const [loaded] = useState(draft);
   useUnsavedChangesGuard(
     !busy && (name !== (agent?.name ?? "") || JSON.stringify(draft) !== JSON.stringify(loaded)),
@@ -237,7 +239,7 @@ function AgentEditor({
           ? gt("{agent} is still in use, so it can't be removed.", { agent: agent?.name ?? "" })
           : gt("{agent} is still in use, so it can't be renamed.", { agent: agent?.name ?? "" }),
       description: gt("Used by: {uses}. Point them at another agent first.", {
-        uses: labelsOfUses(uses, gt).join(", "),
+        uses: labelsOfUses(heldBy, gt).join(", "),
       }),
     });
   };
@@ -255,7 +257,7 @@ function AgentEditor({
       setNameProblem(gt("Another agent is already called {name}.", { name }));
       return;
     }
-    if (renamed && uses.length > 0) return refuseInUse("rename");
+    if (renamed && heldBy.length > 0) return refuseInUse("rename");
     setNameProblem(null);
     setBusy(true);
     const content = writeFactoryAgent(draft, agent?.content ?? "");
@@ -270,7 +272,7 @@ function AgentEditor({
 
   const remove = async () => {
     if (agent === null) return;
-    if (uses.length > 0) return refuseInUse("remove");
+    if (heldBy.length > 0) return refuseInUse("remove");
     const message = gt("Remove {agent}? Its file is deleted from {folder}/.", {
       agent: agent.name,
       folder,

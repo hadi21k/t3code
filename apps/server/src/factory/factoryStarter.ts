@@ -119,9 +119,19 @@ const composePostgres = (text: string) => {
         : {};
     const value = (key: string) =>
       typeof environment[key] === "string" ? (environment[key] as string) : undefined;
-    const published = (Array.isArray(service.ports) ? service.ports : [])
-      .map((port) => /^(?:[\d.]+:)?(\d+):5432(?:\/tcp)?$/.exec(String(port))?.[1])
-      .find((port) => port !== undefined);
+    // Short form ("5433:5432"), long form ({ target, published }), or the host's own network.
+    const published =
+      service.network_mode === "host"
+        ? "5432"
+        : (Array.isArray(service.ports) ? service.ports : [])
+            .map((port) =>
+              isObj(port)
+                ? Number(port.target) === 5432 && port.published !== undefined
+                  ? String(port.published)
+                  : undefined
+                : /^(?:[\d.]+:)?(\d+):5432(?:\/tcp)?$/.exec(String(port))?.[1],
+            )
+            .find((port) => port !== undefined && /^\d+$/.test(port));
     // Unpublished, the tests cannot reach it on localhost.
     if (published === undefined) continue;
     const user = value("POSTGRES_USER") ?? "postgres";
@@ -171,7 +181,7 @@ function starterDatabase(texts: ReadonlyMap<string, string>, key: string): Datab
       variable,
       url,
       // `--wait` waits for a health check only when the service has one.
-      start: `${compose} up -d --wait ${service.name} && until ${compose} exec -T ${service.name} pg_isready -q; do sleep 1; done`,
+      start: `${compose} up -d --wait ${service.name} && until ${compose} exec -T ${service.name} pg_isready -q -h 127.0.0.1; do sleep 1; done`,
     };
   }
   if (exampleUrl === null || exampleParts === null || !local) return null;
@@ -188,7 +198,7 @@ function starterDatabase(texts: ReadonlyMap<string, string>, key: string): Datab
   return {
     variable,
     url: exampleUrl,
-    start: `(docker start ${container} || ${run}) >/dev/null && until docker exec ${container} pg_isready -q -U ${shellQuote(exampleParts.user)}; do sleep 1; done`,
+    start: `(docker start ${container} || ${run}) >/dev/null && until docker exec ${container} pg_isready -q -h 127.0.0.1 -U ${shellQuote(exampleParts.user)}; do sleep 1; done`,
   };
 }
 

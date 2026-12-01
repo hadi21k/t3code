@@ -198,7 +198,7 @@ const make = Effect.gen(function* () {
             column: state,
           }),
         )
-        .pipe(Effect.onError(() => kept.release));
+        .pipe(Effect.tapError(() => kept.release));
       return {
         sequence,
         replayed: false,
@@ -295,7 +295,7 @@ const make = Effect.gen(function* () {
           },
           (updated, sequence) => ({ sequence, replayed: false, revision: updated.revision }),
         )
-        .pipe(Effect.onError(() => kept?.release ?? Effect.void));
+        .pipe(Effect.tapError(() => kept?.release ?? Effect.void));
       if (Option.isNone(changed)) {
         if (kept !== undefined) yield* kept.release;
         return yield* stale();

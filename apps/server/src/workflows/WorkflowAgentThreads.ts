@@ -22,6 +22,9 @@ import * as Option from "effect/Option";
 
 import * as FileSystem from "effect/FileSystem";
 
+import type { ChatAttachment } from "@t3tools/contracts";
+
+import { resolveAttachmentPath } from "../attachmentStore.ts";
 import * as ServerConfig from "../config.ts";
 import * as AttachmentClaims from "../orchestration-v2/AttachmentClaims.ts";
 import * as DocumentText from "../provider/DocumentText.ts";
@@ -62,6 +65,24 @@ const make = Effect.gen(function* () {
   const serverConfig = yield* ServerConfig.ServerConfig;
   const fileSystem = yield* FileSystem.FileSystem;
   const documents = yield* DocumentText.DocumentText;
+  /** Removes the claimed copies no message holds. */
+  const releaseClaims = (
+    claimedPaths: ReadonlyArray<string>,
+    accepted: ReadonlyArray<ChatAttachment>,
+  ) => {
+    const kept = new Set(
+      accepted.flatMap((attachment) => {
+        const path = resolveAttachmentPath({
+          attachmentsDir: serverConfig.attachmentsDir,
+          attachment,
+        });
+        return path === null ? [] : [path, `${path}.txt`];
+      }),
+    );
+    return AttachmentClaims.releaseClaimedAttachments(
+      claimedPaths.filter((path) => !kept.has(path)),
+    ).pipe(Effect.provideService(FileSystem.FileSystem, fileSystem));
+  };
   const forge = yield* WorkflowForge;
   const threadIssues = yield* ThreadIssueService.ThreadIssueService;
   // A tracker that is down must not cost the step its agent.
@@ -251,7 +272,18 @@ const make = Effect.gen(function* () {
           creationSource: "server",
           workflowRun: { environmentId: here, ...input.origin },
         })
-        .pipe(Effect.mapError(failed("Could not start the thread")));
+        .pipe(
+          Effect.tapError(() => releaseClaims(claimed.claimedPaths, [])),
+          Effect.mapError(failed("Could not start the thread")),
+        );
+      // A launch replayed under the same command keeps its first message's files, not these.
+      const message = launched.projection.turnItems.find(
+        (item) => item.type === "user_message" && item.messageId === messageId,
+      );
+      yield* releaseClaims(
+        claimed.claimedPaths,
+        message?.type === "user_message" ? message.attachments : claimed.attachments,
+      );
       const run = launched.projection.runs.find(
         (candidate) => candidate.userMessageId === messageId,
       );

@@ -474,13 +474,16 @@ export function FactoryTaskAttachments({
 export const pastedFiles = (event: ClipboardEvent): ReadonlyArray<File> => {
   const files = filesOfTransfer(event.clipboardData);
   if (files.length === 0) return [];
-  // The composer's rule: a picture Word or Pages puts beside copied text leaves the text to paste.
-  const takes = shouldHandleComposerAttachmentPaste({
-    files,
-    plainText: event.clipboardData.getData("text/plain"),
-    htmlIsOnlyImage:
-      clipboardHtmlImageContent(event.clipboardData.getData("text/html")) === "only-image",
-  });
+  // The composer's rule for images: a picture Word or Pages puts beside copied text leaves the
+  // text to paste. A copied file of another kind (Finder's spec.pdf) always attaches.
+  const takes =
+    files.some((file) => classifyComposerAttachmentFile(file) === "file") ||
+    shouldHandleComposerAttachmentPaste({
+      files,
+      plainText: event.clipboardData.getData("text/plain"),
+      htmlIsOnlyImage:
+        clipboardHtmlImageContent(event.clipboardData.getData("text/html")) === "only-image",
+    });
   if (!takes) return [];
   event.preventDefault();
   return files;

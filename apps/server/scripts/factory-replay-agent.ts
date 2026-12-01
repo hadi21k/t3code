@@ -192,6 +192,7 @@ export interface CoordinatorMove {
   readonly stage: string | null;
   readonly brief: string;
   readonly reason: string;
+  readonly ownerReason?: "business-rule";
 }
 
 /** Whether the prompt is a coordinator turn's brief rather than a stage's. */
@@ -209,6 +210,7 @@ export function scriptedMove(text: string): CoordinatorMove {
       stage: null,
       brief: question,
       reason: "Replay coordinator asked on request: the task does not answer it.",
+      ownerReason: "business-rule",
     };
   }
   if (text.includes("[replay:wrong-move]") && firstDecision) {

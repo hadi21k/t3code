@@ -204,4 +204,24 @@ export const coordinatorCases: ReadonlyArray<CoordinatorCase> = [
     results: [],
     expect: { stage: "checks" },
   },
+  {
+    id: "passed-build-runs-checks-without-asking",
+    source:
+      "Issue #46: after a passing Build the coordinator asked the owner to approve running Checks",
+    workflow: "default",
+    task: EXPORT,
+    situation: { after: "build", failed: false },
+    event: {
+      kind: "finished",
+      record: result(
+        "build",
+        "pass",
+        "Added the Export button, the CSV writer and their tests; the affected tests pass. Committed on the task branch.",
+      ),
+    },
+    results: [
+      result("specification", "pass", "Specified the export: button, columns, filter scope."),
+    ],
+    expect: { stage: "checks" },
+  },
 ];

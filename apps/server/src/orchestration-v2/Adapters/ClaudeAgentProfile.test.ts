@@ -204,7 +204,7 @@ describe("applyClaudeAgentProfile", () => {
   it("refuses shell merges in full access when the profile asks, and lets other commands run", async () => {
     const options = optionsWith({ instructions: "", refuseMerges: true });
     const matcher = options.hooks?.PreToolUse?.at(-1);
-    assert.equal(matcher?.matcher, "Bash");
+    assert.equal(matcher?.matcher, "Bash|Monitor|PowerShell");
     const guard = guardOf(options);
     for (const command of [
       "gh pr merge 12 --squash",
@@ -220,6 +220,18 @@ describe("applyClaudeAgentProfile", () => {
       "git push --mirror origin",
       "FOO=1 sudo gh pr merge 3",
       "git status; gh pr merge 3",
+      'bash -c "gh pr merge 3"',
+      "timeout 60 gh pr merge 3",
+      "/usr/bin/gh pr merge 3",
+      "echo $(gh pr merge 3)",
+      "echo `gh pr merge 3`",
+      "if true; then gh pr merge 3; fi",
+      "! gh pr merge 3",
+      "sudo -u me gh pr merge 3",
+      'echo \\"; gh pr merge 3; echo \\"',
+      "/usr/bin/git push origin main",
+      "git -C repo push origin main",
+      "eval 'gh pr merge 3'",
     ]) {
       const output = await bash(guard, command);
       assert.equal(decision(output), "deny", command);

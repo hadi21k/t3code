@@ -506,9 +506,10 @@ const make = Effect.gen(function* () {
       ? guard(event.threadId, event.payload.id)
       : event.type === "turn-item.updated" &&
           event.payload.type === "command_execution" &&
-          // The guard's own refusal: a merge command whose output opens with its reason.
-          isMergeCommand(event.payload.input) &&
-          (event.payload.output ?? "").slice(0, 200).includes(MERGE_REFUSED)
+          // The guard's own refusal: a merge command whose output opens with its reason. The
+          // cheap test first: this runs on every command update of every thread.
+          (event.payload.output ?? "").slice(0, 200).includes(MERGE_REFUSED) &&
+          isMergeCommand(event.payload.input)
         ? recordMergeRefusal(event.payload.threadId, event.payload.id)
         : Effect.void;
 

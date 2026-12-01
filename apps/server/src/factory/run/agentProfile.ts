@@ -8,8 +8,17 @@ import type { StageLaunch } from "./FactoryStepPort.ts";
 const MAX_HELPERS = 3;
 /** Claude Code's tool that asks the user to approve leaving plan mode. */
 const UNATTENDED_DENIED = ["ExitPlanMode"];
-/** Everything that changes files or runs commands. */
-const COORDINATOR_DENIED = ["Edit", "Write", "MultiEdit", "NotebookEdit", "Bash"];
+/** Everything that changes files or runs commands, kept as a second fence. */
+const COORDINATOR_DENIED = [
+  "Edit",
+  "Write",
+  "MultiEdit",
+  "NotebookEdit",
+  "Bash",
+  "Monitor",
+  "PowerShell",
+];
+const COORDINATOR_TOOLS = ["Read", "Glob", "Grep"];
 
 const unique = (values: ReadonlyArray<string>) => [...new Set(values)];
 
@@ -172,7 +181,9 @@ export function stageLaunchOf(input: {
         const helper = definition.agents[name];
         return helper === undefined ? [] : [[name, helperOf(definition, helper)] as const];
       });
-  const tools = agent.tools ?? definition.defaults.tools;
+  // The coordinator only reads, through an allow-list: a list of removals would miss a tool
+  // that runs commands under another name (Monitor, PowerShell).
+  const tools = coordinator ? COORDINATOR_TOOLS : (agent.tools ?? definition.defaults.tools);
   const agentProfile: AgentProfile = {
     instructions: agent.instructions,
     ...(tools === null ? {} : { tools: [...tools] }),

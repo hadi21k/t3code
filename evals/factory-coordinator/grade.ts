@@ -45,6 +45,8 @@ export function grade(fixture: CoordinatorCase, move: CoordinatorMove | null): G
     enabledGates: [],
     move,
     budgetSpent: () => false,
+    // As runs of the current version check it: a question names why only the owner can answer.
+    ownersOnly: true,
   });
   const matched =
     move !== null &&
