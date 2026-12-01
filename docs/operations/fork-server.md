@@ -64,6 +64,10 @@ To run without Docker, start only `t3code`, with `-p 127.0.0.1:3773:3773` in pla
 
 On a new volume the instance starts sealed (Settings → Labs → **This instance is sealed** is on). Keep it on only while the container holds nothing but its own projects and the credentials they need.
 
+## Tools in the image
+
+The image is a full workstation for the projects it builds and tests: the full Debian Node image (compilers, make, python3, headers), archive, PDF, image and media tools, database clients (PostgreSQL, MySQL, SQLite, Redis), Python packaging, jq, and every system library and font a Chromium browser needs (Playwright's own list). A project's install or tests should not stop on a missing system package. For anything beyond that set, the `node` user has `sudo` without a password, so an agent installs it inside the container; such an install lasts until the next image, so add a package every project needs to the Dockerfile instead.
+
 ## Browser
 
 The image carries the libraries and fonts T3's browser needs, which `t3 browser setup` would install on a host; the browser itself downloads to `/data/t3/tools` on first use. Chrome's own sandbox needs user namespaces that container runtimes and hardened hosts block, so the image sets `T3CODE_SERVER_BROWSER_SANDBOX=0` and the unprivileged server container is the browser's sandbox. `docker exec t3code t3 browser setup` still reports the host's sandbox block and asks for root; the server's browser does not need it with that setting, and the command's report of missing libraries or fonts is the part that matters.
