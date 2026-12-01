@@ -12,11 +12,10 @@ import {
 import { ReadOnlyThreadTimeline } from "~/components/chat/ReadOnlyThreadTimeline";
 import type { TurnItemSource } from "~/components/chat/timelineRowContext";
 import { Spinner } from "~/components/ui/spinner";
+import { useAssetUrls } from "~/assets/assetUrls";
 import { useThreadProjection, useThreadStatus } from "~/state/entities";
 import { orchestrationEnvironment } from "~/state/orchestration";
 
-const NO_ATTACHMENT_URLS: ReadonlyMap<string, string> = new Map();
-const noAttachmentUrls = () => NO_ATTACHMENT_URLS;
 const ignore = () => {};
 
 /**
@@ -41,6 +40,28 @@ export function FactoryStageThread({
     detail: (input) => orchestrationEnvironment.turnItem({ environmentId, input }),
   }));
   const projection = thread?.projection ?? null;
+  // The task's images reach a stage on its first message; show them as the chat would.
+  const images = (projection?.turnItems ?? []).flatMap((item) =>
+    item.type === "user_message"
+      ? item.attachments.filter((attachment) => attachment.type === "image")
+      : [],
+  );
+  const urls = useAssetUrls(
+    environmentId,
+    images.map((image) => ({
+      _tag: "attachment" as const,
+      attachmentId: image.id,
+      fileName: image.name,
+      mimeType: image.mimeType,
+      disposition: "inline" as const,
+    })),
+  );
+  const urlById: ReadonlyMap<string, string> = new Map(
+    images.flatMap((image, index) => {
+      const url = urls[index];
+      return url === null || url === undefined ? [] : [[image.id, url] as const];
+    }),
+  );
   const renderHtmlRender = () => (
     <p className="chat-content-lane text-muted-foreground text-xs">
       <T>Open this thread in T3 Code to see this visual.</T>
@@ -79,7 +100,7 @@ export function FactoryStageThread({
             projection={projection}
             historyControls={undefined}
             turnItemSource={turnItemSource}
-            attachmentUrls={noAttachmentUrls}
+            attachmentUrls={() => urlById}
             onImageExpand={ignore}
             onFileOpen={ignore}
             renderHtmlRender={renderHtmlRender}

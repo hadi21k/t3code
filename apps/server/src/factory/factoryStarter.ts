@@ -567,9 +567,7 @@ model:
   model: claude-sonnet-5-5
   options:
     effort: medium
-interactionMode: plan
 timeout: 10 minutes
-disallowedTools: [Edit, Write, NotebookEdit]
 ---
 
 You coordinate one task through this project's workflow. You are woken after
