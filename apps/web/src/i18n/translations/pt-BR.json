@@ -9359,6 +9359,7 @@
   "d52b3d6bf9f2a013": "Misto",
   "2ad255ce317f4c0f": "Cada servidor define seu próprio autor de commits. Selecione um ambiente para alterar.",
   "9b53b56570e0205d": "O nome e o e-mail nos commits da fábrica. Se ficar vazio, é preenchido com o login do GitHub na primeira tarefa.",
+  "d97c5688aed4245a": "Redefinir o autor dos commits da fábrica",
   "ab40caa067a37005": "Nome do autor dos commits",
   "7b622c5432d953dc": "E-mail do autor dos commits",
   "b50c41465e5408b3": "E-mail",

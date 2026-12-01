@@ -9370,6 +9370,7 @@
   "d52b3d6bf9f2a013": "Mixed",
   "2ad255ce317f4c0f": "Each server sets its own commit author. Select one environment to change this.",
   "9b53b56570e0205d": "The name and email on the factory's commits. Filled from the GitHub sign-in on the first task when left empty.",
+  "d97c5688aed4245a": "Reset factory commit author to default",
   "ab40caa067a37005": "Commit author name",
   "7b622c5432d953dc": "Commit author email",
   "b50c41465e5408b3": "Email",

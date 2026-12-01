@@ -9368,6 +9368,7 @@
   "d52b3d6bf9f2a013": "Mieszane",
   "2ad255ce317f4c0f": "Każdy serwer ustawia własnego autora commitów. Wybierz jedno środowisko, aby to zmienić.",
   "9b53b56570e0205d": "Imię i e-mail na commitach fabryki. Puste pola zostaną wypełnione z logowania GitHub przy pierwszym zadaniu.",
+  "d97c5688aed4245a": "Przywróć domyślnego autora commitów fabryki",
   "ab40caa067a37005": "Imię autora commitów",
   "7b622c5432d953dc": "E-mail autora commitów",
   "b50c41465e5408b3": "E-mail",

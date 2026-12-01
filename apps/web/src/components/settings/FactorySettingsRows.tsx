@@ -209,6 +209,14 @@ function CommitAuthorRow() {
       description={gt(
         "The name and email on the factory's commits. Filled from the GitHub sign-in on the first task when left empty.",
       )}
+      resetAction={
+        mixed || settings.factoryCommitName !== "" || settings.factoryCommitEmail !== "" ? (
+          <SettingResetButton
+            ariaLabel={gt("Reset factory commit author to default")}
+            onClick={() => updateSettings({ factoryCommitName: "", factoryCommitEmail: "" })}
+          />
+        ) : null
+      }
       control={
         <div className="flex w-72 flex-col gap-1.5">
           {field("factoryCommitName", gt("Commit author name"), gt("Name"))}
