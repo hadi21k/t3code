@@ -11,6 +11,7 @@ import {
   type FactoryDefinitionReadResult,
   type FactoryDefinitionSaveInput,
   type FactoryDefinitionSaveResult,
+  type FactoryDefinitionStarterInput,
   type FactoryProjectEnableInput,
   type FactoryProjectUpdateInput,
   FactoryRequestError,
@@ -81,6 +82,10 @@ export class FactoryRpc extends Context.Service<
     }) => Effect.Effect<FactoryDefinitionReadResult, FactoryRequestError>;
     readonly saveDefinition: (
       input: FactoryDefinitionSaveInput,
+      session: FactoryTasks.FactorySession,
+    ) => Effect.Effect<FactoryDefinitionSaveResult, FactoryRequestError>;
+    readonly createStarter: (
+      input: FactoryDefinitionStarterInput,
       session: FactoryTasks.FactorySession,
     ) => Effect.Effect<FactoryDefinitionSaveResult, FactoryRequestError>;
     readonly enableProject: (
@@ -261,6 +266,44 @@ const make = Effect.gen(function* () {
     });
   };
 
+  /** A write to the definition folder, allowed while the factory is on for the project. */
+  const writeDefinition = Effect.fn("FactoryRpc.writeDefinition")(function* (
+    method: string,
+    input: { readonly requestId: string; readonly projectId: ProjectId },
+    session: FactoryTasks.FactorySession,
+    write: (
+      location: FactoryDefinitions.FactoryProjectLocation,
+      afterWrite: FactoryDefinitions.FactorySaveHook,
+    ) => Effect.Effect<
+      Omit<FactoryDefinitionSaveResult, "sequence" | "replayed">,
+      FactoryStore.FactoryStoreError | FactoryRequestError
+    >,
+  ) {
+    yield* open();
+    const location = yield* locationOf(input.projectId);
+    const row = yield* orDieOnStore(store.getProject(input.projectId));
+    if (Option.isNone(row) || !row.value.enabled)
+      return yield* factoryProjectUnavailable(Option.isSome(row));
+    const receipt = {
+      requestId: input.requestId,
+      method,
+      sessionId: session.sessionId,
+      payload: input,
+    };
+    return yield* once(
+      input.requestId,
+      input,
+      // Only a write is kept: a refused write changed nothing, so its retry checks again.
+      write(location, (saved) =>
+        store.recordReceipt({
+          projectId: input.projectId,
+          receipt,
+          response: { ...saved, sequence: 0, replayed: false },
+        }),
+      ).pipe(Effect.map((saved) => ({ ...saved, sequence: 0, replayed: false }))),
+    );
+  });
+
   /** A run command kept by its request id, so a retry after a lost reply answers the same. */
   const runCommand = <E extends FactoryRequestError>(
     method: string,
@@ -337,30 +380,16 @@ const make = Effect.gen(function* () {
       return yield* orDieOnStore(definitions.read(location));
     }),
     saveDefinition: Effect.fn("FactoryRpc.saveDefinition")(function* (input, session) {
-      yield* open();
-      const location = yield* locationOf(input.projectId);
-      const row = yield* orDieOnStore(store.getProject(input.projectId));
-      if (Option.isNone(row) || !row.value.enabled)
-        return yield* factoryProjectUnavailable(Option.isSome(row));
-      const receipt = {
-        requestId: input.requestId,
-        method: "factory.definition.save",
-        sessionId: session.sessionId,
-        payload: input,
-      };
-      return yield* once(
-        input.requestId,
+      return yield* writeDefinition("factory.definition.save", input, session, (location, kept) =>
+        definitions.save(location, input, kept),
+      );
+    }),
+    createStarter: Effect.fn("FactoryRpc.createStarter")(function* (input, session) {
+      return yield* writeDefinition(
+        "factory.definition.starter",
         input,
-        definitions
-          // Only a write is kept: a refused save changed nothing, so its retry checks again.
-          .save(location, input, (saved) =>
-            store.recordReceipt({
-              projectId: input.projectId,
-              receipt,
-              response: { ...saved, sequence: 0, replayed: false },
-            }),
-          )
-          .pipe(Effect.map((saved) => ({ ...saved, sequence: 0, replayed: false }))),
+        session,
+        definitions.createStarter,
       );
     }),
     enableProject: Effect.fn("FactoryRpc.enableProject")(function* (input, session) {

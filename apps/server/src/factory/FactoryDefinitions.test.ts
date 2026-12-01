@@ -339,3 +339,92 @@ it.live(
       }).pipe(Effect.provide(services));
     }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
 );
+
+it.live("a starter goes into a project with no folder, uncommitted, and never over one", () =>
+  Effect.gen(function* () {
+    const { services, root: shop, fileSystem, path } = yield* setup();
+    const root = path.join(shop, "..", "bare");
+    yield* fileSystem.makeDirectory(root, { recursive: true });
+    yield* fileSystem.writeFileString(
+      path.join(root, "package.json"),
+      JSON.stringify({ packageManager: "pnpm@10.0.0", scripts: { test: "vitest run" } }),
+    );
+    yield* fileSystem.writeFileString(path.join(root, "pnpm-lock.yaml"), "lockfileVersion: 9\n");
+    yield* git(root, "init", "-q", "-b", "main");
+    yield* git(root, "add", ".");
+    yield* git(root, "-c", "user.name=t", "-c", "user.email=t@t", "commit", "-q", "-m", "init");
+    const project = {
+      projectId: ProjectId.make("project-bare"),
+      title: "Bare",
+      workspaceRoot: root,
+    };
+    const location = { projectId: project.projectId, workspaceRoot: root, folder: ".factory" };
+    yield* Effect.gen(function* () {
+      const tasks = yield* FactoryTasks.FactoryTasks;
+      const definitions = yield* FactoryDefinitions.FactoryDefinitions;
+      yield* tasks.enableProject(
+        project,
+        { requestId: requestId(), projectId: project.projectId },
+        session,
+      );
+      const headBefore = yield* git(root, "rev-parse", "HEAD");
+
+      const created = yield* definitions.createStarter(location);
+      const read = yield* definitions.read(location);
+      const status = yield* git(root, "status", "--porcelain", "--untracked-files=all");
+      const checks = yield* fileSystem.readFileString(
+        path.join(root, ".factory", "checks", "project.yaml"),
+      );
+      const again = yield* reasonOf(definitions.createStarter(location));
+      const afterAgain = yield* definitions.read(location);
+
+      assert.deepStrictEqual(
+        {
+          written: created.written,
+          problems: created.problems,
+          current: created.current?.ordinal,
+          readCurrent: read.current?.ordinal,
+          statusOnlyNewFactoryFiles: status
+            .trimEnd()
+            .split("\n")
+            .every((line) => line.startsWith("?? .factory/")),
+          uncommitted: created.uncommitted.length,
+          sameHead: (yield* git(root, "rev-parse", "HEAD")) === headBefore,
+          fitted: checks.includes("run: pnpm run test"),
+          again,
+          untouched: afterAgain.diskHash === read.diskHash,
+        },
+        {
+          written: true,
+          problems: [],
+          current: 1,
+          readCurrent: 1,
+          statusOnlyNewFactoryFiles: true,
+          uncommitted: 10,
+          sameHead: true,
+          fitted: true,
+          again: "save-conflict",
+          untouched: true,
+        },
+      );
+
+      // Anything already by the folder's name is left alone, even a file or an empty folder.
+      const fileRoot = path.join(root, "..", "file");
+      const emptyRoot = path.join(root, "..", "empty");
+      yield* fileSystem.makeDirectory(fileRoot, { recursive: true });
+      yield* fileSystem.writeFileString(path.join(fileRoot, ".factory"), "mine\n");
+      yield* fileSystem.makeDirectory(path.join(emptyRoot, ".factory"), { recursive: true });
+      const refusals = yield* Effect.forEach([fileRoot, emptyRoot], (workspaceRoot) =>
+        reasonOf(definitions.createStarter({ ...location, workspaceRoot })),
+      );
+      assert.deepStrictEqual(
+        {
+          refusals,
+          file: yield* fileSystem.readFileString(path.join(fileRoot, ".factory")),
+          empty: yield* fileSystem.readDirectory(path.join(emptyRoot, ".factory")),
+        },
+        { refusals: ["save-conflict", "save-conflict"], file: "mine\n", empty: [] },
+      );
+    }).pipe(Effect.provide(services));
+  }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
+);

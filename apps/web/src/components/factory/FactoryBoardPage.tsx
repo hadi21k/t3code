@@ -28,7 +28,7 @@ import { T, useGT, useMessages, Var } from "gt-react";
 import { useState } from "react";
 
 import { PullRequestSearchInput } from "~/components/pullRequest/PullRequestListFilters";
-import { Alert, AlertDescription, AlertTitle } from "~/components/ui/alert";
+import { Alert, AlertAction, AlertDescription, AlertTitle } from "~/components/ui/alert";
 import { Button } from "~/components/ui/button";
 import {
   Empty,
@@ -61,6 +61,7 @@ import {
 } from "./factoryBoard.logic";
 import { FactoryNewTaskForm } from "./FactoryNewTaskForm";
 import { FactoryPage, useFactoryPageTarget } from "./FactoryPage";
+import { FactoryStarterButton } from "./FactoryStarterButton";
 import { factoryFailureToast } from "./factoryToast";
 
 const newRequestId = newFactoryRequestId;
@@ -331,6 +332,13 @@ export function FactoryBoard({
     }
   };
 
+  const openSetup = () =>
+    void navigate({
+      to: "/projects/$projectKey/factory/setup",
+      params: { projectKey },
+      search: { env: environmentId },
+    });
+
   const failure = board.failure as { readonly _tag?: string; readonly reason?: string } | null;
   // A failed stream keeps its last board, so these are read from the failure alone.
   const turnedOff = failure?._tag === "FactoryRequestError" && failure.reason === "project-off";
@@ -519,6 +527,18 @@ export function FactoryBoard({
                 </p>
               )}
             </AlertDescription>
+            {errors.some((problem) => problem.code === "no-folder") ? (
+              <AlertAction>
+                <FactoryStarterButton
+                  environmentId={environmentId}
+                  projectId={projectId}
+                  offline={offline}
+                  size="xs"
+                  onCreated={() => board.refresh()}
+                  review={{ label: gt("Open setup"), onClick: openSetup }}
+                />
+              </AlertAction>
+            ) : null}
           </Alert>
         ) : null}
         {formOpen ? (

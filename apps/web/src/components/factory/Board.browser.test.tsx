@@ -63,6 +63,7 @@ vi.mock(import("~/state/factory"), () => ({
     moveTask: { permissionAtom: () => allowed } as never,
     enableProject: { permissionAtom: () => allowed } as never,
     createTask: { permissionAtom: () => allowed } as never,
+    createStarter: { permissionAtom: () => allowed } as never,
   } as never,
 }));
 vi.mock(import("~/state/query"), async (original) => ({
@@ -79,7 +80,10 @@ vi.mock(import("~/state/use-atom-command"), async (original) => ({
   ...(await original()),
   useAtomCommand: (() => (value: { readonly input: unknown }) => {
     state.moves.push(value.input);
-    return Promise.resolve({ _tag: "Success", value: { sequence: 1 } });
+    return Promise.resolve({
+      _tag: "Success",
+      value: { sequence: 1, written: true, problems: [] },
+    });
   }) as never,
 }));
 vi.mock(import("~/components/ui/toast"), async (original) => ({
@@ -102,8 +106,16 @@ vi.mock(import("./FactoryPage"), async (original) => ({
   )) as never,
 }));
 
-function setup(cards: ReadonlyArray<FactoryCardData>) {
-  state.board = { project, cards, lastSequence: 1, live: true };
+function setup(
+  cards: ReadonlyArray<FactoryCardData>,
+  problems: FactoryProjectState["definition"]["problems"] = [],
+) {
+  state.board = {
+    project: { ...project, definition: { ...project.definition, problems } },
+    cards,
+    lastSequence: 1,
+    live: true,
+  };
   state.moves = [];
   state.said = [];
 }
@@ -146,6 +158,36 @@ describe("FactoryBoard", () => {
         expect.objectContaining({ taskId: "task-1", expectedRevision: 3, to: "ready" }),
       ]),
     );
+  });
+
+  it("offers a starter setup only when the project has no folder, and sends it", async () => {
+    await browserPage.viewport(2000, 900);
+    setup(
+      [],
+      [{ severity: "error", code: "invalid-yaml", message: "factory.yaml is not valid YAML." }],
+    );
+    {
+      await using screen = await render(board());
+      await expect.element(screen.getByText("factory.yaml is not valid YAML.")).toBeVisible();
+      await expect
+        .element(screen.getByRole("button", { name: "Create a starter setup" }))
+        .not.toBeInTheDocument();
+    }
+
+    setup(
+      [],
+      [
+        {
+          severity: "error",
+          code: "no-folder",
+          message: "This project has no .factory/ folder yet.",
+        },
+      ],
+    );
+    await using screen = await render(board());
+    await screen.getByRole("button", { name: "Create a starter setup" }).click();
+    await vi.waitFor(() => expect(state.said).toEqual(["Starter setup saved. Not committed."]));
+    expect(state.moves).toEqual([expect.objectContaining({ projectId: "shop" })]);
   });
 
   it("shows a task held by a usage limit as paused until its reset", async () => {

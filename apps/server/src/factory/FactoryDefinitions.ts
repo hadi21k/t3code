@@ -27,6 +27,7 @@ import {
   type FactoryFile,
 } from "./FactoryDefinition.ts";
 import { layerFactoryOverrides, storedFactoryOverrides } from "./FactoryOverrides.ts";
+import { factoryStarterFiles, STARTER_PROBED_FILES } from "./factoryStarter.ts";
 import * as FactoryStore from "./FactoryStore.ts";
 
 /** Bounds what one read takes in, so a stray large folder cannot stall the server. */
@@ -74,6 +75,17 @@ export class FactoryDefinitions extends Context.Service<
       location: FactoryProjectLocation,
       input: Pick<FactoryDefinitionSaveInput, "baseDiskHash" | "changes">,
       /** Runs after a write, before the next save may start: where a receipt is kept. */
+      afterWrite?: FactorySaveHook,
+    ) => Effect.Effect<
+      Omit<FactoryDefinitionSaveResult, "sequence" | "replayed">,
+      FactoryStore.FactoryStoreError | FactoryRequestError
+    >;
+    /**
+     * Writes a starter setup fitted to the repository through `save`, so it is checked, versioned
+     * and left uncommitted like any save. Refused once anything by the folder's name exists.
+     */
+    readonly createStarter: (
+      location: FactoryProjectLocation,
       afterWrite?: FactorySaveHook,
     ) => Effect.Effect<
       Omit<FactoryDefinitionSaveResult, "sequence" | "replayed">,
@@ -405,6 +417,36 @@ const make = Effect.gen(function* () {
 
   const decoder = new TextDecoder();
 
+  const createStarter = Effect.fn("FactoryDefinitions.createStarter")(function* (
+    location: FactoryProjectLocation,
+    afterWrite?: FactorySaveHook,
+  ) {
+    // Listed rather than stat'ed, so a file or a dangling link by that name also counts as there.
+    const rootEntries = yield* fileSystem
+      .readDirectoryEntries(location.workspaceRoot)
+      .pipe(Effect.orElseSucceed(() => []));
+    const names = new Set(rootEntries.map((entry) => entry.name));
+    if (names.has(location.folder))
+      return yield* new FactoryRequestError({
+        reason: "save-conflict",
+        message: `This project already has a ${location.folder}/ folder, so no starter was written. Reload to see it.`,
+      });
+    const packageJson = names.has("package.json")
+      ? yield* fileSystem
+          .readFileString(path.join(location.workspaceRoot, "package.json"))
+          .pipe(Effect.orElseSucceed(() => null))
+      : null;
+    const project = {
+      packageJson,
+      rootFiles: new Set(STARTER_PROBED_FILES.filter((file) => names.has(file))),
+    };
+    return yield* save(
+      location,
+      { baseDiskHash: factoryFolderHash([]), changes: factoryStarterFiles(project) },
+      afterWrite,
+    );
+  });
+
   return FactoryDefinitions.of({
     refresh: Effect.fn("FactoryDefinitions.refresh")(function* (location) {
       return (yield* load(location)).check;
@@ -433,6 +475,9 @@ const make = Effect.gen(function* () {
     }),
     save: Effect.fn("FactoryDefinitions.saveOneAtATime")((location, input, afterWrite) =>
       saveLock.withPermits(1)(save(location, input, afterWrite)),
+    ),
+    createStarter: Effect.fn("FactoryDefinitions.createStarterOneAtATime")((location, afterWrite) =>
+      saveLock.withPermits(1)(createStarter(location, afterWrite)),
     ),
     currentBranch: Effect.fn("FactoryDefinitions.currentBranch")(function* (workspaceRoot) {
       const branch = yield* git("factory.branch", workspaceRoot, [

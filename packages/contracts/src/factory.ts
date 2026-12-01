@@ -23,6 +23,7 @@ export const FACTORY_WS_METHODS = {
   taskArchive: "factory.task.archive",
   definitionRead: "factory.definition.read",
   definitionSave: "factory.definition.save",
+  definitionStarter: "factory.definition.starter",
   projectEnable: "factory.project.enable",
   projectUpdate: "factory.project.update",
   taskCancel: "factory.task.cancel",
@@ -650,6 +651,10 @@ export const FactoryDefinitionSaveResult = Schema.Struct({
 });
 export type FactoryDefinitionSaveResult = typeof FactoryDefinitionSaveResult.Type;
 
+/** Writes a starter setup into a project that has no definition folder; refused once it has one. */
+export const FactoryDefinitionStarterInput = Command({ projectId: ProjectId });
+export type FactoryDefinitionStarterInput = typeof FactoryDefinitionStarterInput.Type;
+
 export const FactoryTaskPrefix = Schema.String.check(Schema.isPattern(/^[A-Z][A-Z0-9]{0,7}$/));
 
 export const FactoryProjectEnableInput = Command({
@@ -734,6 +739,12 @@ export const FactoryDefinitionReadRpc = Rpc.make(FACTORY_WS_METHODS.definitionRe
 
 export const FactoryDefinitionSaveRpc = Rpc.make(FACTORY_WS_METHODS.definitionSave, {
   payload: FactoryDefinitionSaveInput,
+  success: FactoryDefinitionSaveResult,
+  error: FactoryError,
+});
+
+export const FactoryDefinitionStarterRpc = Rpc.make(FACTORY_WS_METHODS.definitionStarter, {
+  payload: FactoryDefinitionStarterInput,
   success: FactoryDefinitionSaveResult,
   error: FactoryError,
 });

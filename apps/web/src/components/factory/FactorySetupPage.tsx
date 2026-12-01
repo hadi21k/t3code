@@ -21,6 +21,7 @@ import { Alert, AlertAction, AlertDescription, AlertTitle } from "~/components/u
 import { Button } from "~/components/ui/button";
 import {
   Empty,
+  EmptyContent,
   EmptyDescription,
   EmptyHeader,
   EmptyMedia,
@@ -40,6 +41,7 @@ import { FactoryAgentsPanel } from "./FactoryAgentsPanel";
 import { FactoryOverridesPanel } from "./FactoryOverridesPanel";
 import { FactoryPage, useFactoryPageTarget } from "./FactoryPage";
 import { type FactorySave, FactoryProblemList } from "./FactoryProblemList";
+import { FactoryStarterButton } from "./FactoryStarterButton";
 import { factoryTextFilesOf } from "./factorySetup.logic";
 import { factoryFailureToast } from "./factoryToast";
 import { useUnsavedChangesGuard } from "./useUnsavedChangesGuard";
@@ -219,7 +221,15 @@ function FactorySetup({
   return (
     <FactoryPage target={target} page={crumb} width="expanded">
       <div className="flex flex-col gap-4">
-        <SetupHeader data={data} tab={tab} onTab={setTab} />
+        <SetupHeader
+          data={data}
+          tab={tab}
+          onTab={setTab}
+          onReviewChecks={(path) => {
+            setTab("files");
+            setChosenFile(path);
+          }}
+        />
         {definition.error === null ? null : (
           <Alert variant="error">
             <TriangleAlertIcon />
@@ -285,11 +295,25 @@ function FactorySetup({
               </EmptyTitle>
               <EmptyDescription>
                 <T>
-                  Add one to the repository with factory.yaml, a workflow and its agents. This page
-                  edits it once it is there.
+                  Start from a starter setup: the default workflow, its agents, and checks for this
+                  project. It is saved to the folder and not committed, and you can change any of it
+                  here.
                 </T>
               </EmptyDescription>
             </EmptyHeader>
+            <EmptyContent>
+              <FactoryStarterButton
+                environmentId={environmentId}
+                projectId={projectId}
+                offline={offline}
+                onCreated={() => {
+                  setTab("files");
+                  setChosenFile("checks/project.yaml");
+                  setSavedAt(Date.now());
+                  definition.refresh();
+                }}
+              />
+            </EmptyContent>
           </Empty>
         ) : tab === "agents" ? (
           <FactoryAgentsPanel
@@ -334,13 +358,20 @@ function SetupHeader({
   data,
   tab,
   onTab,
+  onReviewChecks,
 }: {
   readonly data: FactoryDefinitionReadResult;
   readonly tab: SetupTab;
   readonly onTab: (tab: SetupTab) => void;
+  /** Opens a checks file, by its path inside the folder. */
+  readonly onReviewChecks: (path: string) => void;
 }) {
   const gt = useGT();
   const firstError = data.problems.find((problem) => problem.severity === "error");
+  // Uncommitted command lists are new or changed: the factory runs them in every task's worktree.
+  const checksToReview = data.uncommitted
+    .map((path) => path.slice(data.folder.length + 1))
+    .find((path) => path.startsWith("checks/"));
   return (
     <div className="flex flex-col gap-3">
       <div className="flex flex-wrap items-center gap-3">
@@ -397,11 +428,35 @@ function SetupHeader({
           </AlertDescription>
         </Alert>
       ) : null}
-      {firstError === undefined ? null : (
+      {checksToReview === undefined ? null : (
+        <Alert variant="warning" role="status">
+          <TriangleAlertIcon />
+          <AlertTitle>
+            <T>Review the check commands before the first task runs.</T>
+          </AlertTitle>
+          <AlertDescription>
+            <T>
+              The factory runs them in every task's worktree. Where this project has type check,
+              test or lint scripts they are used; otherwise a placeholder stands in for your own.
+            </T>
+          </AlertDescription>
+          <AlertAction>
+            <Button size="xs" variant="outline" onClick={() => onReviewChecks(checksToReview)}>
+              <T>Review checks</T>
+            </Button>
+          </AlertAction>
+        </Alert>
+      )}
+      {/* With no folder the empty state below says so; repeating it here adds nothing. */}
+      {firstError === undefined || !data.exists ? null : (
         <Alert variant="error">
           <TriangleAlertIcon />
           <AlertTitle>
-            <T>The files on disk have a problem, so new tasks use the last working version.</T>
+            {data.current === null ? (
+              <T>The factory setup has a problem, so new tasks can't start.</T>
+            ) : (
+              <T>The files on disk have a problem, so new tasks use the last working version.</T>
+            )}
           </AlertTitle>
           <AlertDescription>{firstError.message}</AlertDescription>
         </Alert>
