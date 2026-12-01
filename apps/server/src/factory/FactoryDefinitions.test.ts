@@ -414,16 +414,31 @@ it.live("a starter goes into a project with no folder, uncommitted, and never ov
       yield* fileSystem.makeDirectory(fileRoot, { recursive: true });
       yield* fileSystem.writeFileString(path.join(fileRoot, ".factory"), "mine\n");
       yield* fileSystem.makeDirectory(path.join(emptyRoot, ".factory"), { recursive: true });
-      const refusals = yield* Effect.forEach([fileRoot, emptyRoot], (workspaceRoot) =>
-        reasonOf(definitions.createStarter({ ...location, workspaceRoot })),
+      const linkRoot = path.join(root, "..", "link");
+      yield* fileSystem.makeDirectory(linkRoot, { recursive: true });
+      yield* fileSystem.symlink(path.join(linkRoot, "missing"), path.join(linkRoot, ".factory"));
+      const goneRoot = path.join(root, "..", "gone");
+      const refusals = yield* Effect.forEach(
+        [fileRoot, emptyRoot, linkRoot, goneRoot],
+        (workspaceRoot) => reasonOf(definitions.createStarter({ ...location, workspaceRoot })),
       );
+      const linkRead = yield* definitions.read({ ...location, workspaceRoot: linkRoot });
       assert.deepStrictEqual(
         {
           refusals,
           file: yield* fileSystem.readFileString(path.join(fileRoot, ".factory")),
           empty: yield* fileSystem.readDirectory(path.join(emptyRoot, ".factory")),
+          goneCreated: yield* fileSystem.exists(goneRoot),
+          // Shown instead of "no folder", so no client offers a starter that would be refused.
+          linkProblem: linkRead.problems.map((problem) => problem.code),
         },
-        { refusals: ["save-conflict", "save-conflict"], file: "mine\n", empty: [] },
+        {
+          refusals: ["save-conflict", "save-conflict", "save-conflict", "setup-problem"],
+          file: "mine\n",
+          empty: [],
+          goneCreated: false,
+          linkProblem: ["not-a-folder"],
+        },
       );
     }).pipe(Effect.provide(services));
   }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),

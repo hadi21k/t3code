@@ -94,3 +94,22 @@ export function splitFactoryAgentProblems(
   }
   return { byField, other };
 }
+
+/**
+ * The first uncommitted checks file still in the folder, by its path inside the folder. Uncommitted
+ * paths come from git, relative to the repository root, which may hold the project in a subfolder.
+ */
+export function factoryUncommittedChecks(
+  uncommitted: ReadonlyArray<string>,
+  folder: string,
+  files: ReadonlyArray<FactoryDefinitionFile>,
+): string | undefined {
+  const marker = `${folder}/`;
+  for (const path of uncommitted) {
+    const at = path.startsWith(marker) ? 0 : path.lastIndexOf(`/${marker}`) + 1;
+    if (at === 0 && !path.startsWith(marker)) continue;
+    const inside = path.slice(at + marker.length);
+    if (inside.startsWith("checks/") && files.some((file) => file.path === inside)) return inside;
+  }
+  return undefined;
+}

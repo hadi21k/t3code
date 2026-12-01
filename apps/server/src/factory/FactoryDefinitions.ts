@@ -50,6 +50,11 @@ const noFolder = (folder: string): FactoryDefinitionProblem => ({
   code: "no-folder",
   message: `This project has no ${folder}/ folder yet, so its tasks can't start.`,
 });
+const notAFolder = (folder: string): FactoryDefinitionProblem => ({
+  severity: "error",
+  code: "not-a-folder",
+  message: `${folder} in this project is not a folder the app can read. Remove or fix it, then reload.`,
+});
 const tooLarge = (folder: string): FactoryDefinitionProblem => ({
   severity: "error",
   code: "folder-too-large",
@@ -145,15 +150,24 @@ const make = Effect.gen(function* () {
     return { files, withinBounds };
   });
 
+  /** The checkout's top-level names, or null when it cannot be listed (moved, unmounted). */
+  const rootNames = (location: FactoryProjectLocation) =>
+    fileSystem.readDirectoryEntries(location.workspaceRoot).pipe(
+      Effect.map((entries) => new Set(entries.map((entry) => entry.name))),
+      Effect.orElseSucceed(() => null),
+    );
+
   const inspect = Effect.fn("FactoryDefinitions.inspect")(function* (
     location: FactoryProjectLocation,
   ) {
     const root = path.join(location.workspaceRoot, location.folder);
     const exists = yield* fileSystem.exists(root).pipe(Effect.orElseSucceed(() => false));
     if (!exists) {
+      // A file or a dangling link by the folder's name is not a missing folder: no starter goes there.
+      const blocked = (yield* rootNames(location))?.has(location.folder) === true;
       const check: FactoryDefinitionCheck = {
         valid: false,
-        problems: [noFolder(location.folder)],
+        problems: [blocked ? notAFolder(location.folder) : noFolder(location.folder)],
         hash: factoryDefinitionHash([]),
         commandsHash: "",
         content: null,
@@ -422,10 +436,13 @@ const make = Effect.gen(function* () {
     afterWrite?: FactorySaveHook,
   ) {
     // Listed rather than stat'ed, so a file or a dangling link by that name also counts as there.
-    const rootEntries = yield* fileSystem
-      .readDirectoryEntries(location.workspaceRoot)
-      .pipe(Effect.orElseSucceed(() => []));
-    const names = new Set(rootEntries.map((entry) => entry.name));
+    const names = yield* rootNames(location);
+    // Writing would recreate a checkout that was moved or is on a drive that is not mounted.
+    if (names === null)
+      return yield* new FactoryRequestError({
+        reason: "setup-problem",
+        message: `The project's folder ${location.workspaceRoot} could not be read, so no starter was written.`,
+      });
     if (names.has(location.folder))
       return yield* new FactoryRequestError({
         reason: "save-conflict",

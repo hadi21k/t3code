@@ -54,7 +54,7 @@ const packageManagerOf = (
 const installCommand = (manager: PackageManager, locked: boolean): string => {
   if (!locked) return `${manager} install`;
   if (manager === "npm") return "npm ci";
-  if (manager === "yarn") return "yarn install --immutable";
+  // Yarn 1 knows only --frozen-lockfile; later Yarn still accepts it for --immutable.
   return `${manager} install --frozen-lockfile`;
 };
 

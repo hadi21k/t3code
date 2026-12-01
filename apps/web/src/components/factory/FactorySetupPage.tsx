@@ -42,7 +42,7 @@ import { FactoryOverridesPanel } from "./FactoryOverridesPanel";
 import { FactoryPage, useFactoryPageTarget } from "./FactoryPage";
 import { type FactorySave, FactoryProblemList } from "./FactoryProblemList";
 import { FactoryStarterButton } from "./FactoryStarterButton";
-import { factoryTextFilesOf } from "./factorySetup.logic";
+import { factoryTextFilesOf, factoryUncommittedChecks } from "./factorySetup.logic";
 import { factoryFailureToast } from "./factoryToast";
 import { useUnsavedChangesGuard } from "./useUnsavedChangesGuard";
 
@@ -369,9 +369,9 @@ function SetupHeader({
   const gt = useGT();
   const firstError = data.problems.find((problem) => problem.severity === "error");
   // Uncommitted command lists are new or changed: the factory runs them in every task's worktree.
-  const checksToReview = data.uncommitted
-    .map((path) => path.slice(data.folder.length + 1))
-    .find((path) => path.startsWith("checks/"));
+  const checksToReview = data.exists
+    ? factoryUncommittedChecks(data.uncommitted, data.folder, data.files)
+    : undefined;
   return (
     <div className="flex flex-col gap-3">
       <div className="flex flex-wrap items-center gap-3">

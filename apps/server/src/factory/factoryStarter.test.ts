@@ -1,4 +1,4 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it } from "vite-plus/test";
 
 import { checkFactoryDefinition } from "./FactoryDefinition.ts";
 import { factoryStarterFiles, starterCheckCommands } from "./factoryStarter.ts";
@@ -48,7 +48,7 @@ describe("factory starter", () => {
       name: "yarn found by its lockfile",
       packageJson: manifest({ scripts: { lint: "biome check" } }),
       rootFiles: ["yarn.lock"],
-      runs: ["yarn install --immutable", "yarn run lint"],
+      runs: ["yarn install --frozen-lockfile", "yarn run lint"],
     },
     {
       name: "no commands when no script fits",

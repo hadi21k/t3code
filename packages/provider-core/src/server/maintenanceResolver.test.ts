@@ -24,7 +24,7 @@ import {
   makeTargetedProviderUpdateAction,
   enrichProviderSnapshotWithVersionAdvisory,
   homebrewOwnershipFromCommandPath,
-  installFolderOf,
+  installFoldersOf,
   invalidateLatestProviderVersion,
   makeCachedProviderMaintenanceResolution,
   makeManualOnlyProviderMaintenanceCapabilities,
@@ -1740,6 +1740,12 @@ it.layer(
         );
 
         expect((yield* resolve).update?.executable).toBe("npm");
+        // npm also relinks the command in <prefix>/bin.
+        const binDir = NodePath.join(tempDir, "bin");
+        NodeFS.chmodSync(binDir, 0o555);
+        yield* Effect.addFinalizer(() => Effect.sync(() => NodeFS.chmodSync(binDir, 0o755)));
+        expect(yield* resolve).toMatchObject({ update: null, readOnlyInstallFolder: binDir });
+        NodeFS.chmodSync(binDir, 0o755);
         NodeFS.chmodSync(scopeDir, 0o555);
         yield* Effect.addFinalizer(() => Effect.sync(() => NodeFS.chmodSync(scopeDir, 0o755)));
         const capabilities = yield* resolve;
@@ -1765,27 +1771,37 @@ it.layer(
           canUpdate: false,
           canInstallVersion: false,
           updateCommand: null,
-          message: `Version 1.1.0 is out. This server can't write to ${scopeDir}, so this install updates only with whatever installed it, such as a new server image.`,
+          message: `Version 1.1.0 is out. T3 Code can't write to ${scopeDir}, so update it with the tool or server image that installed it.`,
         });
       }),
     // Permissions do not bind root, and Windows folders have no write bit to clear.
     { skip: !symlinksSupported || windowsHost || process.getuid?.() === 0 },
   );
 
-  it("finds the folder an update rewrites", () => {
-    expect(installFolderOf("/usr/local/lib/node_modules/@scope/tool/bin/tool.exe")).toBe(
-      "/usr/local/lib/node_modules/@scope",
-    );
-    expect(installFolderOf("/usr/lib/node_modules/tool/bin/tool.js")).toBe("/usr/lib/node_modules");
-    expect(installFolderOf("/a/node_modules/@s/b/node_modules/tool/cli.js")).toBe(
-      "/a/node_modules/@s/b/node_modules",
-    );
-    expect(installFolderOf("/home/me/.local/share/tool/versions/2.1.0")).toBe(
-      "/home/me/.local/share/tool/versions",
-    );
-    expect(installFolderOf("C:\\Users\\me\\AppData\\Roaming\\npm\\node_modules\\tool\\x.js")).toBe(
-      "C:/Users/me/AppData/Roaming/npm/node_modules",
-    );
+  it.each([
+    {
+      path: "/usr/local/lib/node_modules/@scope/tool/bin/tool.exe",
+      folders: ["/usr/local/lib/node_modules/@scope", "/usr/local/bin"],
+    },
+    {
+      path: "/usr/lib/node_modules/tool/bin/tool.js",
+      folders: ["/usr/lib/node_modules", "/usr/bin"],
+    },
+    { path: "/lib/node_modules/tool/cli.js", folders: ["/lib/node_modules", "/bin"] },
+    {
+      path: "/a/node_modules/@s/b/node_modules/tool/cli.js",
+      folders: ["/a/node_modules/@s/b/node_modules"],
+    },
+    {
+      path: "/home/me/.local/share/tool/versions/2.1.0",
+      folders: ["/home/me/.local/share/tool/versions"],
+    },
+    {
+      path: "C:\\Users\\me\\AppData\\Roaming\\npm\\node_modules\\tool\\x.js",
+      folders: ["C:/Users/me/AppData/Roaming/npm/node_modules"],
+    },
+  ])("finds the folders an update of $path rewrites", ({ path, folders }) => {
+    expect(installFoldersOf(path)).toEqual(folders);
   });
 
   it.effect(
