@@ -1,6 +1,7 @@
 import type {
   EnvironmentId,
   FactoryCard,
+  FactoryStopReason,
   FactoryColumn,
   FactoryPriority,
   ProjectId,
@@ -135,3 +136,13 @@ export function pickFactoryProject<P extends FactoryProjectChoice>(
     null
   );
 }
+
+/** Why a task stopped for the owner, in the owner's words (D39). */
+export const FACTORY_STOP_REASON_WORDS: Record<FactoryStopReason, string> = {
+  "sign-in": msg("A sign-in, secret or setting only you hold"),
+  "business-rule": msg("A business rule nobody wrote down"),
+  "visible-action": msg("An action other people will see"),
+  gate: msg("A gate this project or task added"),
+  "retries-spent": msg("Retries spent"),
+  "machine-failed": msg("The machine kept failing"),
+};

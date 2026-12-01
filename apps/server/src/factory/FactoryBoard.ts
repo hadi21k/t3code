@@ -7,6 +7,7 @@ import {
   type ProjectId,
 } from "@t3tools/contracts";
 import * as Context from "effect/Context";
+import * as DateTime from "effect/DateTime";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
@@ -27,7 +28,10 @@ import {
 import * as FactoryDefinitions from "./FactoryDefinitions.ts";
 import * as FactoryStore from "./FactoryStore.ts";
 import * as FactoryRunView from "./run/FactoryRunView.ts";
+import { OWNER_ASK_EVENTS, ownerStopsOf } from "./run/runView.ts";
 
+/** The window of the board's owner-stop count (D39). */
+const OWNER_STOP_DAYS = 30;
 /** Past this many missed events a board gets a fresh snapshot instead of a replay. */
 const REPLAY_LIMIT = 500;
 
@@ -104,6 +108,10 @@ const make = Effect.gen(function* () {
       project.value.currentDefinitionHash === null
         ? Option.none()
         : yield* store.getVersion(context.project.projectId, project.value.currentDefinitionHash);
+    const since = DateTime.formatIso(
+      DateTime.subtract(yield* DateTime.now, { days: OWNER_STOP_DAYS }),
+    );
+    const stops = yield* store.ownerStops(context.project.projectId, since, OWNER_ASK_EVENTS);
     return {
       row: project.value,
       current: Option.getOrNull(current),
@@ -113,6 +121,7 @@ const make = Effect.gen(function* () {
         project: project.value,
         current: Option.getOrNull(current),
         instance: context.instance,
+        ownerStops: ownerStopsOf(stops, OWNER_STOP_DAYS),
       }),
     };
   });
@@ -202,13 +211,17 @@ const make = Effect.gen(function* () {
           Stream.mapEffect(
             Effect.fnUntraced(function* (wakeUp) {
               const items: Array<FactoryBoardStreamItem> = [];
-              if (wakeUp.taskId === null) {
-                const project = yield* projectState(context);
-                items.push({ kind: "project.updated", project: project.state });
-              }
               const after = yield* Ref.get(lastSent);
               const changed = yield* changedCards(after, REPLAY_LIMIT);
               yield* Ref.set(lastSent, changed.last);
+              // A task that finished changes the owner-stop count in the header.
+              const finished = changed.items.some(
+                (item) => item.kind === "card.upserted" && item.card.column === "done",
+              );
+              if (wakeUp.taskId === null || finished) {
+                const project = yield* projectState(context);
+                items.push({ kind: "project.updated", project: project.state });
+              }
               items.push(...changed.items);
               return items;
             }),

@@ -64,9 +64,20 @@ export interface AgentOptions<A, I> extends AgentLaunch {
   readonly quiet?: Duration.Input;
 }
 
+/**
+ * Why an agent step failed: its turn died under it twice, it never started, someone or its
+ * timeout stopped it, or it ended without a result that fits.
+ */
+export type AgentFailure = "died" | "not-started" | "stopped" | "no-result";
+
 type Attempt<A> =
   | { readonly outcome: "done"; readonly value: A; readonly thread: AgentThread }
-  | { readonly outcome: "failed"; readonly reason: string; readonly thread?: AgentThread };
+  | {
+      readonly outcome: "failed";
+      readonly reason: string;
+      readonly cause: AgentFailure;
+      readonly thread?: AgentThread;
+    };
 
 const AGENT_OPTIONS = [
   "brief",
@@ -483,6 +494,14 @@ const attempt = Effect.fn("workflow.agent")(function* <A, I>(
       return {
         outcome: "failed",
         reason: problem,
+        cause:
+          turn.failed !== undefined
+            ? "not-started"
+            : died
+              ? "died"
+              : stopped
+                ? "stopped"
+                : "no-result",
         ...(turn.failed === undefined ? { thread: threadOf(turn) } : {}),
       };
     }

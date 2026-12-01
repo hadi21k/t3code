@@ -618,6 +618,13 @@ export const SETTINGS_SEARCH_ITEMS = [
     searchTerms: [msg("factory run limit concurrent parallel tasks capacity")],
   },
   {
+    id: "factory-commit-author",
+    title: msg("Factory commit author"),
+    to: "/settings/labs",
+    scope: "environment",
+    searchTerms: [msg("factory git commit author name email identity")],
+  },
+  {
     id: "prompt-suggestions-beta",
     title: msg("Suggest next prompt"),
     to: "/settings/labs",

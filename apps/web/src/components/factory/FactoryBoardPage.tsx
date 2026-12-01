@@ -13,6 +13,7 @@ import {
   type FactoryCard as FactoryCardData,
   type FactoryColumn,
   factoryMoveDecision,
+  type FactoryOwnerStops as FactoryOwnerStopsData,
   type FactoryPriority,
   type ProjectId,
 } from "@t3tools/contracts";
@@ -43,6 +44,7 @@ import { Menu, MenuItem, MenuPopup, MenuTrigger } from "~/components/ui/menu";
 import { RefreshIcon } from "~/components/ui/refresh-icon";
 import { Skeleton } from "~/components/ui/skeleton";
 import { toastManager } from "~/components/ui/toast";
+import { Tooltip, TooltipPopup, TooltipTrigger } from "~/components/ui/tooltip";
 import { PullRequestCompactFilterMenu } from "~/components/pullRequest/PullRequestCompactFilterMenu";
 import { useClientSettings } from "~/hooks/useSettings";
 import { m } from "~/i18n/messages";
@@ -56,6 +58,7 @@ import { FactoryCard, FactoryCardPreview, FactoryPriorityBarsIcon } from "./Fact
 import {
   FACTORY_COLUMNS,
   FACTORY_PRIORITIES,
+  FACTORY_STOP_REASON_WORDS,
   factoryFailureMessage,
   filterFactoryCards,
   newFactoryRequestId,
@@ -383,6 +386,9 @@ export function FactoryBoard({
         ]}
         onChange={setPriority}
       />
+      {state?.project.ownerStops === undefined ? null : (
+        <FactoryOwnerStops stops={state.project.ownerStops} />
+      )}
       <Button
         variant="outline"
         className="ms-auto"
@@ -650,5 +656,44 @@ export function FactoryBoard({
     >
       {body}
     </FactoryPage>
+  );
+}
+
+/**
+ * How often finished tasks stopped for the owner, and why (D39). The factory aims for none: a
+ * stop is either the owner's alone or a failure to fix.
+ */
+function FactoryOwnerStops({ stops }: { readonly stops: FactoryOwnerStopsData }) {
+  const gt = useGT();
+  const resolve = useMessages();
+  const perTask = stops.finishedTasks === 0 ? null : (stops.stops / stops.finishedTasks).toFixed(1);
+  const reasons = stops.reasons
+    .map((entry) => `${resolve(FACTORY_STOP_REASON_WORDS[entry.reason])}: ${entry.count}`)
+    .join("\n");
+  return (
+    <Tooltip>
+      <TooltipTrigger
+        render={
+          <span
+            data-testid="factory-owner-stops"
+            className="whitespace-nowrap text-muted-foreground text-xs"
+          />
+        }
+      >
+        {perTask === null
+          ? gt("No finished tasks in the last {days} days", { days: stops.days })
+          : gt("{perTask} stops for you per finished task ({stops} in {tasks}, last {days} days)", {
+              perTask,
+              stops: stops.stops,
+              tasks: stops.finishedTasks,
+              days: stops.days,
+            })}
+      </TooltipTrigger>
+      <TooltipPopup>
+        <span className="whitespace-pre-line">
+          {reasons === "" ? gt("No task stopped for you.") : reasons}
+        </span>
+      </TooltipPopup>
+    </Tooltip>
   );
 }

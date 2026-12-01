@@ -582,6 +582,67 @@ function FactoryTask({
                   </ol>
                 </section>
               ) : null}
+              {(task.decisions ?? []).length > 0 ? (
+                <section className="flex flex-col gap-2">
+                  <h2 className="font-semibold">
+                    <T>Decisions made</T>
+                  </h2>
+                  <p className="text-muted-foreground text-xs">
+                    <T>
+                      The agents decided these on their own instead of stopping for you. Each is
+                      also in the pull request.
+                    </T>
+                  </p>
+                  <ul className="rounded-lg border bg-card">
+                    {(task.decisions ?? []).map((decision, index) => (
+                      <li
+                        // Decisions are append-only, so their order is their identity.
+                        // oxlint-disable-next-line react/no-array-index-key
+                        key={index}
+                        className="flex items-start gap-2.5 border-b px-3 py-2 last:border-b-0"
+                      >
+                        <span className="shrink-0 font-medium text-xs">{decision.stage}</span>
+                        <span className="min-w-0 flex-1">{decision.text}</span>
+                      </li>
+                    ))}
+                  </ul>
+                </section>
+              ) : null}
+              {(task.preExistingChecks ?? []).length > 0 ? (
+                <section className="flex flex-col gap-2">
+                  <h2 className="font-semibold">
+                    <T>Checks already failing on the base</T>
+                  </h2>
+                  <p className="text-muted-foreground text-xs">
+                    <T>
+                      These fail before this task changes anything, so they did not fail it. A task
+                      to fix each is in Backlog.
+                    </T>
+                  </p>
+                  <ul className="rounded-lg border bg-card">
+                    {(task.preExistingChecks ?? []).map((check) => (
+                      <li
+                        key={check.name}
+                        className="flex flex-col gap-1 border-b px-3 py-2 last:border-b-0"
+                      >
+                        <div className="flex flex-wrap items-center gap-2">
+                          <span className="font-medium font-mono text-xs">{check.name}</span>
+                          {check.followUp === null ? null : (
+                            <span className="text-muted-foreground text-xs">
+                              {gt("Follow-up task {key}", { key: check.followUp })}
+                            </span>
+                          )}
+                        </div>
+                        {check.tail.trim() === "" ? null : (
+                          <pre className="max-h-40 overflow-auto whitespace-pre-wrap rounded-md bg-muted px-2 py-1.5 font-mono text-xs">
+                            {check.tail.trimEnd().split("\n").slice(-15).join("\n")}
+                          </pre>
+                        )}
+                      </li>
+                    ))}
+                  </ul>
+                </section>
+              ) : null}
             </>
           ) : tab === "activity" ? (
             <>

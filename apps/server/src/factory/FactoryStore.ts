@@ -256,6 +256,21 @@ export class FactoryStore extends Context.Service<
       taskId: FactoryTaskId,
       match: { readonly kind: string } | { readonly dedupeKey: string },
     ) => Effect.Effect<Option.Option<FactoryEventRow>, FactoryStoreError>;
+    /**
+     * Tasks of the project that finished since `since`, and every question their runs put to the
+     * owner (D39), for the board's count of owner stops.
+     */
+    readonly ownerStops: (
+      projectId: ProjectId,
+      since: string,
+      askKinds: ReadonlyArray<string>,
+    ) => Effect.Effect<
+      {
+        readonly finishedTasks: number;
+        readonly asks: ReadonlyArray<{ readonly kind: string; readonly data: unknown }>;
+      },
+      FactoryStoreError
+    >;
   }
 >()("t3/factory/FactoryStore") {}
 
@@ -763,6 +778,28 @@ const make = Effect.gen(function* () {
           }
           ORDER BY seq DESC LIMIT 1
         `.pipe(Effect.map((rows) => Option.map(Option.fromNullishOr(rows[0]), eventOf))),
+      );
+    }),
+    ownerStops: Effect.fn("FactoryStore.ownerStops")(function* (projectId, since, askKinds) {
+      return yield* read(
+        "count the owner stops",
+        Effect.gen(function* () {
+          const [finished] = yield* sql<{ readonly n: number }>`
+            SELECT COUNT(*) AS n FROM factory_tasks
+            WHERE project_id = ${projectId} AND finished_at IS NOT NULL AND finished_at >= ${since}
+          `;
+          const asks = yield* sql<{ readonly kind: string; readonly data_json: string }>`
+            SELECT e.kind, e.data_json FROM factory_task_events e
+            JOIN factory_tasks t ON t.task_id = e.task_id
+            WHERE t.project_id = ${projectId} AND t.finished_at IS NOT NULL
+              AND t.finished_at >= ${since} AND e.kind IN ${sql.in(askKinds)}
+            ORDER BY e.seq
+          `;
+          return {
+            finishedTasks: Number(finished?.n ?? 0),
+            asks: asks.map((row) => ({ kind: row.kind, data: parseJson(row.data_json, {}) })),
+          };
+        }),
       );
     }),
   });

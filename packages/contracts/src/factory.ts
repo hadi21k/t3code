@@ -87,6 +87,54 @@ export type FactoryCriterion = typeof FactoryCriterion.Type;
 export const FactoryVerdict = Schema.Literals(["pass", "fail", "not-verified", "pending", "todo"]);
 export type FactoryVerdict = typeof FactoryVerdict.Type;
 
+/** Why only the owner can answer: a sign-in or secret, an unwritten business rule, an action others see. */
+export const FACTORY_OWNER_REASONS = ["sign-in", "business-rule", "visible-action"] as const;
+export const FactoryOwnerReason = Schema.Literals(FACTORY_OWNER_REASONS);
+export type FactoryOwnerReason = typeof FactoryOwnerReason.Type;
+
+/**
+ * Why a task stopped for the owner (D39). The first four are the owner's alone; a spent retry
+ * budget and a machine that kept failing are the factory's own failures, counted as such.
+ */
+export const FACTORY_STOP_REASONS = [
+  ...FACTORY_OWNER_REASONS,
+  "gate",
+  "retries-spent",
+  "machine-failed",
+] as const;
+export const FactoryStopReason = Schema.Literals(FACTORY_STOP_REASONS);
+export type FactoryStopReason = typeof FactoryStopReason.Type;
+export const FACTORY_OWNER_ONLY_STOP_REASONS: ReadonlyArray<FactoryStopReason> = [
+  ...FACTORY_OWNER_REASONS,
+  "gate",
+];
+
+/** A judgement call an agent made on its own and recorded instead of asking (D39). */
+export const FactoryDecision = Schema.Struct({
+  stage: Schema.String,
+  text: Schema.String,
+});
+export type FactoryDecision = typeof FactoryDecision.Type;
+
+/** A check command that already fails on the task's base commit (D39). */
+export const FactoryPreExistingCheck = Schema.Struct({
+  name: Schema.String,
+  baseCommit: Schema.String,
+  tail: Schema.String,
+  /** The Backlog task made to fix it, as `SF-12`. */
+  followUp: Schema.NullOr(Schema.String),
+});
+export type FactoryPreExistingCheck = typeof FactoryPreExistingCheck.Type;
+
+/** Stops that reached the owner, per finished task, over the board's window (D39). */
+export const FactoryOwnerStops = Schema.Struct({
+  days: PositiveInt,
+  finishedTasks: NonNegativeInt,
+  stops: NonNegativeInt,
+  reasons: Schema.Array(Schema.Struct({ reason: FactoryStopReason, count: PositiveInt })),
+});
+export type FactoryOwnerStops = typeof FactoryOwnerStops.Type;
+
 /** Why a task waits in Needs you, or is marked failed. */
 export const FactoryAttentionKind = Schema.Literals([
   "gate",
@@ -108,6 +156,8 @@ export const FactoryAttention = Schema.Struct({
   question: Schema.NullOr(Schema.String),
   canResume: Schema.Boolean,
   canCancel: Schema.Boolean,
+  /** Why the task stopped for the owner. Absent from older servers. */
+  reason: Schema.optionalKey(FactoryStopReason),
 });
 export type FactoryAttention = typeof FactoryAttention.Type;
 
@@ -192,6 +242,8 @@ export const FactoryProjectState = Schema.Struct({
     maxConcurrentRuns: PositiveInt,
     running: NonNegativeInt,
   }),
+  /** Owner stops per finished task in the last days. Absent from older servers. */
+  ownerStops: Schema.optionalKey(FactoryOwnerStops),
   revision: NonNegativeInt,
 });
 export type FactoryProjectState = typeof FactoryProjectState.Type;
@@ -319,11 +371,6 @@ export const FactoryAnswerDecision = Schema.Literals([
 export type FactoryAnswerDecision = typeof FactoryAnswerDecision.Type;
 
 /** What the owner is asked in Needs you, and the answers it takes. */
-/** Why only the owner can answer: a sign-in or secret, an unwritten business rule, an action others see. */
-export const FACTORY_OWNER_REASONS = ["sign-in", "business-rule", "visible-action"] as const;
-export const FactoryOwnerReason = Schema.Literals(FACTORY_OWNER_REASONS);
-export type FactoryOwnerReason = typeof FactoryOwnerReason.Type;
-
 export const FactoryOpenQuestion = Schema.Struct({
   name: Schema.String,
   kind: Schema.Literals(["gate", "budget", "question", "commands"]),
@@ -363,6 +410,10 @@ export const FactoryTaskDetail = Schema.Struct({
   stages: Schema.optionalKey(Schema.Array(FactoryStageResult)),
   /** The question the run waits on the owner for, if any. */
   question: Schema.optionalKey(Schema.NullOr(FactoryOpenQuestion)),
+  /** What the agents decided on their own in the current attempt. Absent from older servers. */
+  decisions: Schema.optionalKey(Schema.Array(FactoryDecision)),
+  /** Checks that already failed on the base commit. Absent from older servers. */
+  preExistingChecks: Schema.optionalKey(Schema.Array(FactoryPreExistingCheck)),
 });
 export type FactoryTaskDetail = typeof FactoryTaskDetail.Type;
 

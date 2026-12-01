@@ -6,6 +6,11 @@ import {
   type FactoryOpenQuestion,
   type FactoryPipelineStep,
   type FactoryStageResult,
+  type FactoryDecision,
+  type FactoryOwnerStops,
+  type FactoryPreExistingCheck,
+  FACTORY_STOP_REASONS,
+  type FactoryStopReason,
 } from "@t3tools/contracts";
 
 /** What the board reads of the engine's run (T3's `WorkflowRun`). */
@@ -62,7 +67,11 @@ const attention = (
   kind: FactoryAttention["kind"],
   title: string,
   detail: string,
-  options: { readonly question?: string; readonly canResume?: boolean } = {},
+  options: {
+    readonly question?: string;
+    readonly canResume?: boolean;
+    readonly reason?: FactoryStopReason | null;
+  } = {},
 ): FactoryAttention => ({
   kind,
   title,
@@ -70,7 +79,20 @@ const attention = (
   question: options.question ?? null,
   canResume: options.canResume ?? false,
   canCancel: true,
+  ...(options.reason === undefined || options.reason === null ? {} : { reason: options.reason }),
 });
+
+/** Why an ask reached the owner (D39), from its event; older events name only `ownerReason`. */
+export const stopReasonOf = (eventKind: string, data: unknown): FactoryStopReason | null => {
+  const fields = record(data);
+  const named = FACTORY_STOP_REASONS.find(
+    (reason) => reason === fields.reason || reason === fields.ownerReason,
+  );
+  if (named !== undefined) return named;
+  if (eventKind === "gate.asked" || eventKind === "commands.pending") return "gate";
+  if (eventKind === "budget.spent") return "retries-spent";
+  return null;
+};
 
 const ASK_TITLES: Record<string, string> = {
   gate: "Waiting for your approval",
@@ -79,13 +101,76 @@ const ASK_TITLES: Record<string, string> = {
   commands: "New check commands to approve",
 };
 
+/** The timeline events that put a question to the owner. */
+export const OWNER_ASK_EVENTS = [
+  "gate.asked",
+  "budget.spent",
+  "question.asked",
+  "commands.pending",
+];
+
+/** Stops that reached the owner per finished task, by reason (D39). */
+export function ownerStopsOf(
+  input: {
+    readonly finishedTasks: number;
+    readonly asks: ReadonlyArray<{ readonly kind: string; readonly data: unknown }>;
+  },
+  days: number,
+): FactoryOwnerStops {
+  const counts = new Map<FactoryStopReason, number>();
+  for (const ask of input.asks) {
+    const reason = stopReasonOf(ask.kind, ask.data) ?? "business-rule";
+    counts.set(reason, (counts.get(reason) ?? 0) + 1);
+  }
+  return {
+    days,
+    finishedTasks: input.finishedTasks,
+    stops: input.asks.length,
+    reasons: FACTORY_STOP_REASONS.flatMap((reason) => {
+      const count = counts.get(reason);
+      return count === undefined ? [] : [{ reason, count }];
+    }),
+  };
+}
+
+/** What the agents decided on their own in the run, oldest first (D39). */
+export function decisionsOf(events: ReadonlyArray<TaskEvent>): ReadonlyArray<FactoryDecision> {
+  return events.flatMap((event) => {
+    const data = record(event.data);
+    return event.kind === "decision.recorded" && typeof data.text === "string"
+      ? [{ stage: String(data.title ?? data.stage ?? ""), text: data.text }]
+      : [];
+  });
+}
+
+/** Checks the run found already failing on the base commit (D39). */
+export function preExistingChecksOf(
+  events: ReadonlyArray<TaskEvent>,
+): ReadonlyArray<FactoryPreExistingCheck> {
+  return events.flatMap((event) => {
+    const data = record(event.data);
+    return event.kind === "check.pre-existing" &&
+      typeof data.name === "string" &&
+      typeof data.baseCommit === "string"
+      ? [
+          {
+            name: data.name,
+            baseCommit: data.baseCommit,
+            tail: typeof data.tail === "string" ? data.tail : "",
+            followUp: typeof data.followUp === "string" ? data.followUp : null,
+          },
+        ]
+      : [];
+  });
+}
+
 /** Asks announced on the timeline and the answers that close them, by question name. */
 const pendingAsk = (events: ReadonlyArray<TaskEvent>) => {
   const open = new Map<string, TaskEvent>();
   for (const event of events) {
     const question = record(event.data).question;
     if (typeof question !== "string") continue;
-    if (["gate.asked", "budget.spent", "question.asked", "commands.pending"].includes(event.kind)) {
+    if (OWNER_ASK_EVENTS.includes(event.kind)) {
       open.set(question, event);
     } else if (
       [
@@ -232,6 +317,7 @@ export function runOverlayOf(input: RunOverlayInput): CardOverlay {
       stageLabel: stageTitle === null ? "Stopped" : `${stageTitle} stopped`,
       attention: attention("paused", "Stopped", run.detail ?? "A step failed.", {
         canResume: true,
+        reason: "machine-failed",
       }),
     };
   }
@@ -244,14 +330,17 @@ export function runOverlayOf(input: RunOverlayInput): CardOverlay {
       typeof record(asked?.data).text === "string"
         ? String(record(asked?.data).text)
         : (ASK_TITLES[kind] ?? "Needs you");
+    const reason = asked === null ? null : stopReasonOf(asked.kind, asked.data);
+    const title = reason === "machine-failed" ? "The machine failed" : (ASK_TITLES[kind] ?? text);
     return {
       ...base,
       column: "needs-you",
       failed: kind === "budget",
-      stageLabel: ASK_TITLES[kind] ?? text,
-      attention: attention(kind, ASK_TITLES[kind] ?? text, text, {
+      stageLabel: title,
+      attention: attention(kind, title, text, {
         question: input.question?.name ?? String(record(asked?.data).question ?? ""),
         canResume: kind === "budget",
+        reason,
       }),
     };
   }

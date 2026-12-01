@@ -1,0 +1,46 @@
+import type { CommitIdentity } from "./FactoryStepPort.ts";
+
+/** Used when neither the settings nor the forge login name anyone, so a commit never stops a task. */
+const FALLBACK_COMMIT_IDENTITY: CommitIdentity = {
+  name: "T3 Factory",
+  email: "factory@localhost",
+};
+
+/**
+ * The commit author a forge login gives (D39): its name and public email, else GitHub's
+ * no-reply address, which links the commit to the account without publishing an email.
+ */
+export function identityFromForgeUser(user: unknown): CommitIdentity | null {
+  if (user === null || typeof user !== "object") return null;
+  const { login, id, name, email } = user as Record<string, unknown>;
+  if (typeof login !== "string" || login.length === 0) return null;
+  const shownName = typeof name === "string" && name.trim().length > 0 ? name.trim() : login;
+  const shownEmail =
+    typeof email === "string" && email.includes("@")
+      ? email
+      : typeof id === "number"
+        ? `${id}+${login}@users.noreply.github.com`
+        : `${login}@users.noreply.github.com`;
+  return { name: shownName, email: shownEmail };
+}
+
+/**
+ * The identity a task's worktree gets (D39): the instance's, else none when git already has one,
+ * else the fallback, so a commit never waits on a missing identity.
+ */
+export const identityToSet = (
+  configured: CommitIdentity | null,
+  gitEmail: string,
+): CommitIdentity | null => configured ?? (gitEmail.length > 0 ? null : FALLBACK_COMMIT_IDENTITY);
+
+/**
+ * The git arguments that make one worktree commit as `identity`, leaving the project's own
+ * checkout and the machine's identity alone.
+ */
+export const commitIdentityCommands = (
+  identity: CommitIdentity,
+): ReadonlyArray<ReadonlyArray<string>> => [
+  ["config", "extensions.worktreeConfig", "true"],
+  ["config", "--worktree", "user.name", identity.name],
+  ["config", "--worktree", "user.email", identity.email],
+];

@@ -19,7 +19,9 @@ import {
   gateResultsOf,
   criteriaOf,
   currentStageOf,
+  decisionsOf,
   openQuestionOf,
+  preExistingChecksOf,
   pipelineOf,
   runOverlayOf,
   type RunState,
@@ -174,6 +176,8 @@ export const layer = Layer.effect(
           branch: taskBranch(`${prefix}-${task.number}`, task.attempt),
           stages,
           question: openQuestionOf(state.question),
+          decisions: decisionsOf(state.events),
+          preExistingChecks: preExistingChecksOf(state.events),
         };
       }),
     });

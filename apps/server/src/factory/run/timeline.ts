@@ -141,6 +141,26 @@ export function factoryRunEntryOf(
         tone: "info",
         text: `${titleOf(data)} kept failing; the fixer is looking for the cause`,
       };
+    case "stop.refused":
+      return {
+        ...base,
+        tone: "info",
+        text: `${titleOf(data)} asked something that is not yours to answer, so it decides and records it: ${str(data.question)}`,
+      };
+    case "stage.retried":
+      return {
+        ...base,
+        tone: "warn",
+        text: `The machine cut ${titleOf(data)} short (${str(data.cause)}); retry ${num(data.retry) ?? 1} of ${num(data.of) ?? 3} after ${str(data.wait)}`,
+      };
+    case "decision.recorded":
+      return { ...base, tone: "info", text: `${titleOf(data)} decided: ${str(data.text)}` };
+    case "check.pre-existing":
+      return {
+        ...base,
+        tone: "warn",
+        text: `${str(data.name)} already fails on the base branch, so it does not fail this task${str(data.followUp).length === 0 ? "" : `; follow-up task ${str(data.followUp)}`}`,
+      };
     case "fixer.finished": {
       const cause = str(data.cause);
       const outcome = str(data.outcome);
