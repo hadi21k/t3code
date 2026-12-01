@@ -66,7 +66,7 @@ On a new volume the instance starts sealed (Settings → Labs → **This instanc
 
 ## Browser
 
-The image carries the libraries and fonts T3's browser needs, which `t3 browser setup` would install on a host; the browser itself downloads to `/data/t3/tools` on first use. Chrome's own sandbox needs user namespaces that container runtimes and hardened hosts block, so the image sets `T3CODE_SERVER_BROWSER_SANDBOX=0` and the unprivileged server container is the browser's sandbox. `docker exec t3code t3 browser setup` reports what is still missing, if anything.
+The image carries the libraries and fonts T3's browser needs, which `t3 browser setup` would install on a host; the browser itself downloads to `/data/t3/tools` on first use. Chrome's own sandbox needs user namespaces that container runtimes and hardened hosts block, so the image sets `T3CODE_SERVER_BROWSER_SANDBOX=0` and the unprivileged server container is the browser's sandbox. `docker exec t3code t3 browser setup` still reports the host's sandbox block and asks for root; the server's browser does not need it with that setting, and the command's report of missing libraries or fonts is the part that matters.
 
 ## Reaching it privately
 
