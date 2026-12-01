@@ -20,11 +20,13 @@ const LOCKFILES = {
 type PackageManager = keyof typeof LOCKFILES;
 
 const AGENT_GUIDES = ["AGENTS.md", "CLAUDE.md"] as const;
+const YARN_BERRY_CONFIG = ".yarnrc.yml";
 
 /** Root files the starter looks for, so the caller reads only these. */
 export const STARTER_PROBED_FILES: ReadonlyArray<string> = [
   ...Object.values(LOCKFILES).flat(),
   ...AGENT_GUIDES,
+  YARN_BERRY_CONFIG,
 ];
 
 const TYPECHECK_SCRIPTS = ["typecheck", "type-check", "check-types", "tsc"];
@@ -51,10 +53,20 @@ const packageManagerOf = (
   return "npm";
 };
 
-const installCommand = (manager: PackageManager, locked: boolean): string => {
+/** Yarn 2 and later, from `packageManager` or else the `.yarnrc.yml` only they read. */
+const isModernYarn = (manifest: Record<string, unknown>, rootFiles: ReadonlySet<string>) => {
+  const version =
+    typeof manifest.packageManager === "string"
+      ? /^yarn@(\d+)/.exec(manifest.packageManager)?.[1]
+      : undefined;
+  return version === undefined ? rootFiles.has(YARN_BERRY_CONFIG) : Number(version) >= 2;
+};
+
+const installCommand = (manager: PackageManager, locked: boolean, modernYarn: boolean): string => {
   if (!locked) return `${manager} install`;
   if (manager === "npm") return "npm ci";
-  // Yarn 1 knows only --frozen-lockfile; later Yarn still accepts it for --immutable.
+  // Yarn 1 knows only --frozen-lockfile; later Yarn enforces the lockfile only with --immutable.
+  if (manager === "yarn" && modernYarn) return "yarn install --immutable";
   return `${manager} install --frozen-lockfile`;
 };
 
@@ -84,7 +96,11 @@ export function starterCheckCommands(
   if (typecheck === undefined && test === undefined && lint === undefined) return null;
   const locked = LOCKFILES[manager].some((file) => project.rootFiles.has(file));
   return [
-    { name: "install", run: installCommand(manager, locked), timeout: "10 minutes" },
+    {
+      name: "install",
+      run: installCommand(manager, locked, isModernYarn(record, project.rootFiles)),
+      timeout: "10 minutes",
+    },
     ...(typecheck === undefined
       ? []
       : [{ name: "typecheck", run: run(typecheck), timeout: "10 minutes" }]),

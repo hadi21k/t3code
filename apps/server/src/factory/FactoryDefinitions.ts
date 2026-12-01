@@ -55,6 +55,11 @@ const notAFolder = (folder: string): FactoryDefinitionProblem => ({
   code: "not-a-folder",
   message: `${folder} in this project is not a folder the app can read. Remove or fix it, then reload.`,
 });
+const checkoutUnreadable = (workspaceRoot: string): FactoryDefinitionProblem => ({
+  severity: "error",
+  code: "checkout-unreadable",
+  message: `The project's folder ${workspaceRoot} could not be read. It may have moved or be on a drive that is not mounted.`,
+});
 const tooLarge = (folder: string): FactoryDefinitionProblem => ({
   severity: "error",
   code: "folder-too-large",
@@ -161,13 +166,20 @@ const make = Effect.gen(function* () {
     location: FactoryProjectLocation,
   ) {
     const root = path.join(location.workspaceRoot, location.folder);
-    const exists = yield* fileSystem.exists(root).pipe(Effect.orElseSucceed(() => false));
+    const info = yield* fileSystem.stat(root).pipe(Effect.option);
+    const exists = Option.isSome(info) && info.value.type === "Directory";
     if (!exists) {
-      // A file or a dangling link by the folder's name is not a missing folder: no starter goes there.
-      const blocked = (yield* rootNames(location))?.has(location.folder) === true;
+      // Only a truly missing folder is "no folder", the one case a starter may fill.
+      const names = yield* rootNames(location);
+      const problem =
+        names === null
+          ? checkoutUnreadable(location.workspaceRoot)
+          : names.has(location.folder)
+            ? notAFolder(location.folder)
+            : noFolder(location.folder);
       const check: FactoryDefinitionCheck = {
         valid: false,
-        problems: [blocked ? notAFolder(location.folder) : noFolder(location.folder)],
+        problems: [problem],
         hash: factoryDefinitionHash([]),
         commandsHash: "",
         content: null,
@@ -292,6 +304,12 @@ const make = Effect.gen(function* () {
     afterWrite?: FactorySaveHook,
   ) {
     const root = path.join(location.workspaceRoot, location.folder);
+    // Writing would recreate a checkout that was moved or is on a drive that is not mounted.
+    if ((yield* rootNames(location)) === null)
+      return yield* new FactoryRequestError({
+        reason: "setup-problem",
+        message: `The project's folder ${location.workspaceRoot} could not be read, so nothing was saved.`,
+      });
     const realWorkspace = yield* fileSystem
       .realPath(location.workspaceRoot)
       .pipe(Effect.orElseSucceed(() => location.workspaceRoot));

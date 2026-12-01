@@ -42,7 +42,11 @@ import { FactoryOverridesPanel } from "./FactoryOverridesPanel";
 import { FactoryPage, useFactoryPageTarget } from "./FactoryPage";
 import { type FactorySave, FactoryProblemList } from "./FactoryProblemList";
 import { FactoryStarterButton } from "./FactoryStarterButton";
-import { factoryTextFilesOf, factoryUncommittedChecks } from "./factorySetup.logic";
+import {
+  factoryFolderMissing,
+  factoryTextFilesOf,
+  factoryUncommittedChecks,
+} from "./factorySetup.logic";
 import { factoryFailureToast } from "./factoryToast";
 import { useUnsavedChangesGuard } from "./useUnsavedChangesGuard";
 
@@ -282,7 +286,7 @@ function FactorySetup({
             </AlertDescription>
           </Alert>
         ) : null}
-        {!data.exists ? (
+        {!data.exists && !factoryFolderMissing(data.problems) ? null : !data.exists ? (
           <Empty>
             <EmptyMedia variant="icon">
               <FactoryIcon />
@@ -448,7 +452,7 @@ function SetupHeader({
         </Alert>
       )}
       {/* With no folder the empty state below says so; repeating it here adds nothing. */}
-      {firstError === undefined || !data.exists ? null : (
+      {firstError === undefined || factoryFolderMissing(data.problems) ? null : (
         <Alert variant="error">
           <TriangleAlertIcon />
           <AlertTitle>

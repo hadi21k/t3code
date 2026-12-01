@@ -95,6 +95,11 @@ export function splitFactoryAgentProblems(
   return { byField, other };
 }
 
+/** Only a truly missing folder may get a starter; a file or link by its name, or an unreadable checkout, may not. */
+export function factoryFolderMissing(problems: ReadonlyArray<FactoryDefinitionProblem>): boolean {
+  return problems.some((problem) => problem.code === "no-folder");
+}
+
 /**
  * The first uncommitted checks file still in the folder, by its path inside the folder. Uncommitted
  * paths come from git, relative to the repository root, which may hold the project in a subfolder.
@@ -106,7 +111,8 @@ export function factoryUncommittedChecks(
 ): string | undefined {
   const marker = `${folder}/`;
   for (const path of uncommitted) {
-    const at = path.startsWith(marker) ? 0 : path.lastIndexOf(`/${marker}`) + 1;
+    // The first match is the project's own folder; a later one is nested inside it.
+    const at = path.startsWith(marker) ? 0 : path.indexOf(`/${marker}`) + 1;
     if (at === 0 && !path.startsWith(marker)) continue;
     const inside = path.slice(at + marker.length);
     if (inside.startsWith("checks/") && files.some((file) => file.path === inside)) return inside;

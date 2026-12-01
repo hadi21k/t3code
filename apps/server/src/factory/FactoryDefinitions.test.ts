@@ -422,7 +422,16 @@ it.live("a starter goes into a project with no folder, uncommitted, and never ov
         [fileRoot, emptyRoot, linkRoot, goneRoot],
         (workspaceRoot) => reasonOf(definitions.createStarter({ ...location, workspaceRoot })),
       );
-      const linkRead = yield* definitions.read({ ...location, workspaceRoot: linkRoot });
+      const problemsOf = (workspaceRoot: string) =>
+        definitions
+          .read({ ...location, workspaceRoot })
+          .pipe(Effect.map((read) => read.problems.map((problem) => problem.code)));
+      const goneSave = yield* reasonOf(
+        definitions.save(
+          { ...location, workspaceRoot: goneRoot },
+          { baseDiskHash: afterAgain.diskHash, changes: [] },
+        ),
+      );
       assert.deepStrictEqual(
         {
           refusals,
@@ -430,14 +439,20 @@ it.live("a starter goes into a project with no folder, uncommitted, and never ov
           empty: yield* fileSystem.readDirectory(path.join(emptyRoot, ".factory")),
           goneCreated: yield* fileSystem.exists(goneRoot),
           // Shown instead of "no folder", so no client offers a starter that would be refused.
-          linkProblem: linkRead.problems.map((problem) => problem.code),
+          problems: [
+            yield* problemsOf(fileRoot),
+            yield* problemsOf(linkRoot),
+            yield* problemsOf(goneRoot),
+          ],
+          goneSave,
         },
         {
           refusals: ["save-conflict", "save-conflict", "save-conflict", "setup-problem"],
           file: "mine\n",
           empty: [],
           goneCreated: false,
-          linkProblem: ["not-a-folder"],
+          problems: [["not-a-folder"], ["not-a-folder"], ["checkout-unreadable"]],
+          goneSave: "setup-problem",
         },
       );
     }).pipe(Effect.provide(services));

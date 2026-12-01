@@ -45,10 +45,22 @@ describe("factory starter", () => {
       runs: ["npm ci", "npm run check-types"],
     },
     {
-      name: "yarn found by its lockfile",
+      name: "Yarn 1 found by its lockfile",
       packageJson: manifest({ scripts: { lint: "biome check" } }),
       rootFiles: ["yarn.lock"],
       runs: ["yarn install --frozen-lockfile", "yarn run lint"],
+    },
+    {
+      name: "Yarn 2 and later by their config file",
+      packageJson: manifest({ scripts: { lint: "biome check" } }),
+      rootFiles: ["yarn.lock", ".yarnrc.yml"],
+      runs: ["yarn install --immutable", "yarn run lint"],
+    },
+    {
+      name: "Yarn by its declared version",
+      packageJson: manifest({ packageManager: "yarn@4.5.0", scripts: { test: "jest" } }),
+      rootFiles: ["yarn.lock"],
+      runs: ["yarn install --immutable", "yarn run test"],
     },
     {
       name: "no commands when no script fits",
