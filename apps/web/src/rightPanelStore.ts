@@ -143,12 +143,30 @@ export const ISSUES_PANEL_REF = scopeThreadRef(
   ThreadId.make("issues-panel"),
 );
 
+const FACTORY_TASK_PANEL = "factory-task-panel~";
+
+/** A factory task page's panel, for its stage threads; the route is in the id for reopening. */
+export const factoryTaskPanelRef = (
+  environmentId: EnvironmentId,
+  projectKey: string,
+  number: number,
+) => scopeThreadRef(environmentId, ThreadId.make(`${FACTORY_TASK_PANEL}${projectKey}~${number}`));
+
+/** The task page a factory task panel belongs to, or null for any other ref. */
+export const factoryTaskPanelRoute = (ref: ScopedThreadRef) => {
+  if (!ref.threadId.startsWith(FACTORY_TASK_PANEL)) return null;
+  const [projectKey, number] = ref.threadId.slice(FACTORY_TASK_PANEL.length).split("~");
+  return projectKey === undefined || number === undefined ? null : { projectKey, number };
+};
+
 /**
- * The pull-request and issues lists' shared panels are session
+ * The pull-request and issues lists' and the factory task pages' panels are session
  * state: reopening the app should show the list, not last session's tabs and detail fetches.
  */
 const isPullRequestsPanelKey = (threadKey: string) =>
-  threadKey.endsWith(":pull-requests-panel") || threadKey.endsWith(":issues-panel");
+  threadKey.endsWith(":pull-requests-panel") ||
+  threadKey.endsWith(":issues-panel") ||
+  threadKey.includes(`:${FACTORY_TASK_PANEL}`);
 
 export interface ThreadRightPanelState {
   isOpen: boolean;

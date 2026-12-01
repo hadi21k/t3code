@@ -20,6 +20,14 @@ import * as Hex from "effect/encoding/Hex";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 
+import * as FileSystem from "effect/FileSystem";
+
+import type { ChatAttachment } from "@t3tools/contracts";
+
+import { resolveAttachmentPath } from "../attachmentStore.ts";
+import * as ServerConfig from "../config.ts";
+import * as AttachmentClaims from "../orchestration-v2/AttachmentClaims.ts";
+import * as DocumentText from "../provider/DocumentText.ts";
 import * as ThreadIssueService from "../orchestration-v2/ThreadIssueService.ts";
 import * as ThreadLaunch from "../orchestration-v2/ThreadLaunchService.ts";
 import * as ThreadManagement from "../orchestration-v2/ThreadManagementService.ts";
@@ -54,6 +62,27 @@ const make = Effect.gen(function* () {
   const settings = yield* ServerSettings.ServerSettingsService;
   const digest = yield* Digest.Digest;
   const linked = yield* WorkflowAgentLinks.make;
+  const serverConfig = yield* ServerConfig.ServerConfig;
+  const fileSystem = yield* FileSystem.FileSystem;
+  const documents = yield* DocumentText.DocumentText;
+  /** Removes the claimed copies no message holds. */
+  const releaseClaims = (
+    claimedPaths: ReadonlyArray<string>,
+    accepted: ReadonlyArray<ChatAttachment>,
+  ) => {
+    const kept = new Set(
+      accepted.flatMap((attachment) => {
+        const path = resolveAttachmentPath({
+          attachmentsDir: serverConfig.attachmentsDir,
+          attachment,
+        });
+        return path === null ? [] : [path, `${path}.txt`];
+      }),
+    );
+    return AttachmentClaims.releaseClaimedAttachments(
+      claimedPaths.filter((path) => !kept.has(path)),
+    ).pipe(Effect.provideService(FileSystem.FileSystem, fileSystem));
+  };
   const forge = yield* WorkflowForge;
   const threadIssues = yield* ThreadIssueService.ThreadIssueService;
   // A tracker that is down must not cost the step its agent.
@@ -206,29 +235,56 @@ const make = Effect.gen(function* () {
           reason: `Project ${input.project} has no default model. Give the agent step a \`model\`.`,
         });
       }
-      const launched = yield* launches
-        .launch({
-          commandId,
-          threadId: ThreadId.make(id),
-          projectId,
-          title: input.title,
-          titleRenamed: true,
-          modelSelection,
-          runtimeMode: input.launch?.runtimeMode ?? defaults.defaultRuntimeMode,
-          interactionMode: input.launch?.interactionMode ?? "default",
-          workspaceStrategy: input.launch?.workspace ?? { type: "root" },
-          ...(input.launch?.toolOverrides === undefined
-            ? {}
-            : { toolOverrides: input.launch.toolOverrides }),
-          ...(input.launch?.agentProfile === undefined
-            ? {}
-            : { agentProfile: input.launch.agentProfile }),
-          initialMessage: { messageId, text: input.prompt, attachments: [], ...outputSchema },
-          createdBy: "system",
-          creationSource: "server",
-          workflowRun: { environmentId: here, ...input.origin },
-        })
-        .pipe(Effect.mapError(failed("Could not start the thread")));
+      // A launch does not claim uploads as a sent message does; unclaimed ones are swept in a day.
+      const claimed = yield* AttachmentClaims.claimPendingAttachments({
+        threadId: id,
+        attachments: input.launch?.attachments ?? [],
+      }).pipe(
+        Effect.provideService(ServerConfig.ServerConfig, serverConfig),
+        Effect.provideService(FileSystem.FileSystem, fileSystem),
+        Effect.provideService(DocumentText.DocumentText, documents),
+        Effect.mapError(failed("Could not attach the files")),
+      );
+      const launched = yield* (
+        launches
+          .launch({
+            commandId,
+            threadId: ThreadId.make(id),
+            projectId,
+            title: input.title,
+            titleRenamed: true,
+            modelSelection,
+            runtimeMode: input.launch?.runtimeMode ?? defaults.defaultRuntimeMode,
+            interactionMode: input.launch?.interactionMode ?? "default",
+            workspaceStrategy: input.launch?.workspace ?? { type: "root" },
+            ...(input.launch?.toolOverrides === undefined
+              ? {}
+              : { toolOverrides: input.launch.toolOverrides }),
+            ...(input.launch?.agentProfile === undefined
+              ? {}
+              : { agentProfile: input.launch.agentProfile }),
+            initialMessage: {
+              messageId,
+              text: input.prompt,
+              attachments: claimed.attachments,
+              ...outputSchema,
+            },
+            createdBy: "system",
+            creationSource: "server",
+            workflowRun: { environmentId: here, ...input.origin },
+          })
+          // Not released on a failure: the thread may already hold its first message, and the
+          // retried step's replay keeps that message's files.
+          .pipe(Effect.mapError(failed("Could not start the thread")))
+      );
+      // A launch replayed under the same command keeps its first message's files, not these.
+      const message = launched.projection.turnItems.find(
+        (item) => item.type === "user_message" && item.messageId === messageId,
+      );
+      yield* releaseClaims(
+        claimed.claimedPaths,
+        message?.type === "user_message" ? message.attachments : claimed.attachments,
+      );
       const run = launched.projection.runs.find(
         (candidate) => candidate.userMessageId === messageId,
       );

@@ -9,6 +9,7 @@ import type { ProcessRunner } from "../../processRunner.ts";
 import type * as PullRequests from "../../pullRequest/PullRequestService.ts";
 import { WorkflowBuiltIns } from "../../workflows/WorkflowRuntime.ts";
 import * as FactoryStore from "../FactoryStore.ts";
+import * as FactoryTaskFiles from "../FactoryTaskFiles.ts";
 import * as FactoryForge from "./FactoryForge.ts";
 import * as FactoryRunStore from "./FactoryRunStore.ts";
 import { FactoryStepPort } from "./FactoryStepPort.ts";
@@ -40,11 +41,11 @@ export const FactoryBuiltIns = Layer.effect(
   WorkflowBuiltIns,
   Effect.gen(function* () {
     const port = yield* FactoryStepPort;
-    // Version 1 stays registered for runs started before the coordinator.
-    return [factoryTask(port, 1), factoryTask(port, 2)];
+    // Older versions stay registered for runs started under them.
+    return [factoryTask(port, 1), factoryTask(port, 2), factoryTask(port, 3)];
   }),
 ).pipe(
-  Layer.provide(Port.layer),
+  Layer.provide(Port.layer.pipe(Layer.provide(FactoryTaskFiles.layer))),
   Layer.provide(forgeLayer),
   Layer.provideMerge(FactoryRunStore.layer),
   Layer.provideMerge(FactoryStore.layer),

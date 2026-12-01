@@ -4,7 +4,7 @@ import * as Effect from "effect/Effect";
 import * as Path from "effect/Path";
 
 import { serversOf, skillsOf, stageLaunchOf } from "./agentProfile.ts";
-import { holdsSlot } from "./FactoryRuns.ts";
+import { holdsSlot, refusedMergeOf } from "./FactoryRuns.ts";
 import { resolveStage } from "./coordinator.ts";
 import { lowerMode } from "./factoryTask.ts";
 import { checkFactoryDefinition } from "../FactoryDefinition.ts";
@@ -56,6 +56,34 @@ const files = Object.fromEntries(
 );
 
 describe("factory run rules", () => {
+  it("recognizes the merge guard's refusal from a command item or a command tool item, and nothing else", () => {
+    const base = { id: "item-1", threadId: "thread-1" } as const;
+    const refusal = "Merging is refused here: this thread may push its own branch ...";
+    const of = (item: Record<string, unknown>) =>
+      refusedMergeOf({ ...base, ...item } as unknown as Parameters<typeof refusedMergeOf>[0]);
+    assert.isTrue(of({ type: "command_execution", input: "gh pr merge 3", output: refusal }));
+    assert.isTrue(
+      of({
+        type: "dynamic_tool",
+        toolName: "Monitor",
+        input: { command: "gh pr merge 3" },
+        output: refusal,
+      }),
+    );
+    // A search that prints the guard's text is not an attempt.
+    assert.isFalse(
+      of({ type: "command_execution", input: "rg 'Merging is refused'", output: refusal }),
+    );
+    assert.isFalse(
+      of({
+        type: "dynamic_tool",
+        toolName: "Read",
+        input: { command: "gh pr merge 3" },
+        output: refusal,
+      }),
+    );
+  });
+
   it.each([
     ["a question before any stage started: none", [], null, null],
     [
@@ -124,7 +152,10 @@ describe("factory run rules", () => {
     assert.deepEqual([launch.requestedRuntimeMode, launch.runtimeMode], ["full-access", "auto"]);
     assert.equal(launch.agentProfile.instructions, "Build it.");
     assert.deepEqual(launch.agentProfile.tools, ["Read", "Edit"]);
-    assert.deepEqual(launch.agentProfile.deniedTools, ["mcp__t3-code__delegate_task"]);
+    assert.deepEqual(launch.agentProfile.deniedTools, [
+      "mcp__t3-code__delegate_task",
+      "ExitPlanMode",
+    ]);
     assert.deepEqual(launch.agentProfile.pluginDirs, ["/home/factory/plugins/abc/builder"]);
     assert.deepEqual(Object.keys(launch.agentProfile.helpers ?? {}), ["helper"]);
     assert.deepEqual(launch.toolOverrides, {
@@ -132,6 +163,40 @@ describe("factory run rules", () => {
     });
     assert.deepEqual(skillsOf(definition, definition.agents.builder!), ["shared", "own"]);
     assert.deepEqual(serversOf(definition, definition.agents.builder!), ["docs", "tickets"]);
+  });
+
+  it("gives an agent with no tool list every tool, minus what the setup and the agent remove", () => {
+    const definition = definitionOf({
+      ...files,
+      "factory.yaml": files["factory.yaml"]!.replace(
+        "defaults:\n",
+        "defaults:\n  disallowedTools: [NotebookEdit]\n",
+      ),
+      "agents/builder.md":
+        "---\ndescription: Reviews.\ninteractionMode: plan\ndisallowedTools: [Edit, Write]\n---\n\nReview.\n",
+    });
+    const launch = stageLaunchOf({
+      definition,
+      stage: definition.stages.find((stage) => stage.name === "build")!,
+      pluginDir: null,
+      instance: {
+        cap: "full-access",
+        mcpServers: [],
+        supportsProfiles: () => true,
+        deniedTools: ["mcp__t3-code__x"],
+      },
+    });
+    assert.isUndefined(launch.agentProfile.tools);
+    assert.deepEqual(launch.agentProfile.deniedTools, [
+      "mcp__t3-code__x",
+      "NotebookEdit",
+      "Edit",
+      "Write",
+      "ExitPlanMode",
+    ]);
+    assert.equal(launch.agentProfile.refuseMerges, true);
+    // Still read-only: a plan-mode agent's thread is in plan mode whatever its mode.
+    assert.equal(launch.interactionMode, "plan");
   });
 
   it.each([
@@ -196,7 +261,10 @@ describe("factory run rules", () => {
     });
     assert.isUndefined(launch.agentProfile.helpers);
     assert.deepEqual(launch.toolOverrides, { mcpServers: { docs: false, tickets: false } });
-    assert.equal(launch.interactionMode, "plan");
+    assert.equal(launch.interactionMode, "default");
+    assert.includeMembers([...(launch.agentProfile.deniedTools ?? [])], ["Edit", "Write", "Bash"]);
+    // Only reading tools, whatever the agent file lists: Monitor would run a command.
+    assert.deepEqual(launch.agentProfile.tools, ["Read", "Glob", "Grep", "ToolSearch"]);
   });
 
   const overlay = (input: Partial<RunOverlayInput>) =>

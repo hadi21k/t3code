@@ -23,8 +23,16 @@ it.effect(
         SELECT max(migration_id) AS id FROM effect_sql_migrations
       `;
 
-        assert.deepStrictEqual(yield* ensureFactorySchema(), ["001_Factory", "002_FactoryRuns"]);
+        assert.deepStrictEqual(yield* ensureFactorySchema(), [
+          "001_Factory",
+          "002_FactoryRuns",
+          "003_FactoryTaskAttachments",
+        ]);
         assert.deepStrictEqual(yield* ensureFactorySchema(), []);
+        const columns = yield* sql<{ readonly name: string }>`
+        SELECT name FROM pragma_table_info('factory_tasks') WHERE name = 'attachments_json'
+      `;
+        assert.strictEqual(columns.length, 1);
 
         const tables = yield* sql<{ readonly name: string }>`
         SELECT name FROM sqlite_master WHERE type = 'table' AND name LIKE 'factory_%' ORDER BY name

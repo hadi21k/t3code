@@ -3,6 +3,7 @@ import {
   FactoryRequestError,
   FactoryTaskId,
   type OrchestrationV2DomainEvent,
+  type OrchestrationV2TurnItem,
   ProjectId,
   RuntimeRequestId,
   ThreadId,
@@ -16,6 +17,11 @@ import * as Scope from "effect/Scope";
 import * as Semaphore from "effect/Semaphore";
 import * as Stream from "effect/Stream";
 
+import {
+  COMMAND_TOOLS,
+  isMergeCommand,
+  MERGE_REFUSED,
+} from "../../orchestration-v2/Adapters/ClaudeAgentProfile.ts";
 import * as Orchestrator from "../../orchestration-v2/Orchestrator.ts";
 import * as ProjectionStore from "../../orchestration-v2/ProjectionStore.ts";
 import * as ProjectStore from "../../orchestration-v2/ProjectStore.ts";
@@ -42,6 +48,29 @@ const WRITE_REQUESTS = new Set(["file-change", "command"]);
 
 const READ_ONLY_FEEDBACK =
   "This stage is read-only. Do not change files; report what should change in your result.";
+
+const textOf = (value: unknown): string =>
+  typeof value === "string" ? value : value === undefined ? "" : JSON.stringify(value);
+
+/**
+ * Whether a turn item is the merge guard's own refusal: a merge command whose output opens with
+ * its reason. Bash comes as a command item; Monitor and PowerShell as tool items. The cheap test
+ * comes first: this runs on every update of every thread.
+ */
+export const refusedMergeOf = (item: OrchestrationV2TurnItem): boolean => {
+  const [command, output] =
+    item.type === "command_execution"
+      ? [item.input, textOf(item.output)]
+      : item.type === "dynamic_tool" && item.toolName !== null && COMMAND_TOOLS.has(item.toolName)
+        ? [
+            textOf((item.input as { readonly command?: unknown } | null)?.command),
+            textOf(item.output),
+          ]
+        : [null, ""];
+  return (
+    command !== null && output.slice(0, 400).includes(MERGE_REFUSED) && isMergeCommand(command)
+  );
+};
 
 /** A run holds a slot while an agent, a check or a pull request push of it works (tech-spec 8.1). */
 export const holdsSlot = (run: { readonly status: string; readonly detail: string | null }) =>
@@ -468,10 +497,41 @@ const make = Effect.gen(function* () {
       );
   });
 
+  /** Records a stage's refused merge (D37); the refusal itself is the thread's merge guard. */
+  const recordMergeRefusal = Effect.fn("FactoryRuns.recordMergeRefusal")(function* (
+    threadId: ThreadId,
+    itemId: string,
+  ) {
+    const shell = yield* projections
+      .getThreadShell(threadId)
+      .pipe(Effect.orElseSucceed(() => null));
+    const origin = shell?.workflowRun;
+    if (shell === null || origin === undefined || origin.workflow !== FACTORY_WORKFLOW) return;
+    const task = yield* runs
+      .taskOfRun(origin.runId)
+      .pipe(Effect.orElseSucceed(() => Option.none()));
+    if (Option.isNone(task)) return;
+    yield* runs
+      .appendEvent(task.value.taskId, origin.runId, {
+        kind: "merge.refused",
+        actor: "factory",
+        data: {
+          stage: origin.step.startsWith("coordinator:")
+            ? "Coordinator"
+            : (origin.step.split(":")[1] ?? origin.step),
+          threadId,
+        },
+        dedupeKey: `merge:${threadId}:${itemId}`,
+      })
+      .pipe(Effect.ignore);
+  });
+
   const onDomainEvent = (event: OrchestrationV2DomainEvent) =>
     event.type === "runtime-request.updated"
       ? guard(event.threadId, event.payload.id)
-      : Effect.void;
+      : event.type === "turn-item.updated" && refusedMergeOf(event.payload)
+        ? recordMergeRefusal(event.payload.threadId, event.payload.id)
+        : Effect.void;
 
   /** Pending requests of factory threads at start, which no live event will announce again. */
   const refuseWaiting = Effect.fn("FactoryRuns.refuseWaiting")(function* () {

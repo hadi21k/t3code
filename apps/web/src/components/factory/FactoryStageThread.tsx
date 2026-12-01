@@ -1,6 +1,6 @@
 import type { EnvironmentId, ThreadId } from "@t3tools/contracts";
 import { T, useGT } from "gt-react";
-import { ChevronLeftIcon, EyeIcon } from "lucide-react";
+import { EyeIcon } from "lucide-react";
 import { useState } from "react";
 
 import { ComposerSurface } from "~/components/chat/ComposerSurface";
@@ -11,13 +11,11 @@ import {
 } from "~/components/chat/ReadOnlyComposerBar";
 import { ReadOnlyThreadTimeline } from "~/components/chat/ReadOnlyThreadTimeline";
 import type { TurnItemSource } from "~/components/chat/timelineRowContext";
-import { Button } from "~/components/ui/button";
 import { Spinner } from "~/components/ui/spinner";
+import { useAssetUrls } from "~/assets/assetUrls";
 import { useThreadProjection, useThreadStatus } from "~/state/entities";
 import { orchestrationEnvironment } from "~/state/orchestration";
 
-const NO_ATTACHMENT_URLS: ReadonlyMap<string, string> = new Map();
-const noAttachmentUrls = () => NO_ATTACHMENT_URLS;
 const ignore = () => {};
 
 /**
@@ -29,12 +27,10 @@ export function FactoryStageThread({
   environmentId,
   threadId,
   title,
-  onBack,
 }: {
   readonly environmentId: EnvironmentId;
   readonly threadId: ThreadId;
   readonly title: string | null;
-  readonly onBack: () => void;
 }) {
   const gt = useGT();
   const ref = { environmentId, threadId };
@@ -44,6 +40,28 @@ export function FactoryStageThread({
     detail: (input) => orchestrationEnvironment.turnItem({ environmentId, input }),
   }));
   const projection = thread?.projection ?? null;
+  // The task's images reach a stage on its first message; show them as the chat would.
+  const images = (projection?.turnItems ?? []).flatMap((item) =>
+    item.type === "user_message"
+      ? item.attachments.filter((attachment) => attachment.type === "image")
+      : [],
+  );
+  const urls = useAssetUrls(
+    environmentId,
+    images.map((image) => ({
+      _tag: "attachment" as const,
+      attachmentId: image.id,
+      fileName: image.name,
+      mimeType: image.mimeType,
+      disposition: "inline" as const,
+    })),
+  );
+  const urlById: ReadonlyMap<string, string> = new Map(
+    images.flatMap((image, index) => {
+      const url = urls[index];
+      return url === null || url === undefined ? [] : [[image.id, url] as const];
+    }),
+  );
   const renderHtmlRender = () => (
     <p className="chat-content-lane text-muted-foreground text-xs">
       <T>Open this thread in T3 Code to see this visual.</T>
@@ -52,13 +70,9 @@ export function FactoryStageThread({
   return (
     <section
       aria-label={gt("Stage thread")}
-      className="flex h-[70vh] min-h-96 flex-col overflow-hidden rounded-xl border bg-background"
+      className="flex min-h-0 flex-1 flex-col overflow-hidden bg-background"
     >
-      <header className="flex shrink-0 items-center gap-2 border-b px-2 py-1.5">
-        <Button size="sm" variant="ghost" onClick={onBack}>
-          <ChevronLeftIcon aria-hidden />
-          <T>Activity</T>
-        </Button>
+      <header className="flex shrink-0 items-center gap-2 border-b px-3 py-1.5">
         <h2 className="min-w-0 flex-1 truncate font-medium text-sm">
           {title ?? projection?.thread.title ?? gt("Agent thread")}
         </h2>
@@ -86,7 +100,7 @@ export function FactoryStageThread({
             projection={projection}
             historyControls={undefined}
             turnItemSource={turnItemSource}
-            attachmentUrls={noAttachmentUrls}
+            attachmentUrls={() => urlById}
             onImageExpand={ignore}
             onFileOpen={ignore}
             renderHtmlRender={renderHtmlRender}

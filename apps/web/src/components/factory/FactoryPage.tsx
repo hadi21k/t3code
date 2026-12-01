@@ -2,7 +2,7 @@ import { type EnvironmentId, type ProjectId } from "@t3tools/contracts";
 import { Link, Navigate, useParams, useSearch } from "@tanstack/react-router";
 import { FactoryIcon, WifiOffIcon } from "lucide-react";
 import { T, useGT, Var } from "gt-react";
-import { type ReactNode, useState } from "react";
+import { createContext, type ReactNode, useState } from "react";
 
 import { FileSurfaceNotice } from "~/components/files/fileSurfaceChrome";
 import { ProjectFavicon } from "~/components/ProjectFavicon";
@@ -176,6 +176,9 @@ function FactoryProjectSwitcher({
 }
 
 /** The frame every factory page shares: header, reconnecting banner, and the page's states. */
+/** The row a factory page's side panel sits in, which the panel measures its width against. */
+export const FactoryPageLayout = createContext<HTMLElement | null>(null);
+
 export function FactoryPage({
   target,
   page,
@@ -183,6 +186,7 @@ export function FactoryPage({
   toolbar,
   onPickProject,
   children,
+  panel,
 }: {
   readonly target: FactoryPageTarget;
   /** A page under the board (a task, Setup): its crumb, after a link back to the board. */
@@ -192,7 +196,10 @@ export function FactoryPage({
   readonly toolbar?: ReactNode;
   readonly onPickProject?: (project: FactoryProjectChoice) => void;
   readonly children?: ReactNode;
+  /** T3 Code's right panel beside the page, as the issues page places its own. */
+  readonly panel?: ReactNode;
 }) {
+  const [layout, setLayout] = useState<HTMLDivElement | null>(null);
   const gt = useGT();
   if (target.kind === "off") {
     return (
@@ -228,70 +235,73 @@ export function FactoryPage({
       {...workspaceAreaProps("factory", 1)}
       className="h-dvh min-h-0 overflow-hidden overscroll-y-none"
     >
-      <div className="flex min-h-0 min-w-0 flex-1 flex-col bg-background">
-        <WorkspacePageHeader electron={isElectron} className="relative bg-background">
-          <WorkspaceBreadcrumb ariaLabel={gt("Factory breadcrumb")}>
-            {target.kind === "ready" ? (
-              <>
-                <WorkspaceBreadcrumbItem>
-                  {onPickProject === undefined ? (
-                    <WorkspaceBreadcrumbText>{target.title}</WorkspaceBreadcrumbText>
-                  ) : (
-                    <FactoryProjectSwitcher current={target} onPick={onPickProject} />
-                  )}
-                </WorkspaceBreadcrumbItem>
-                <WorkspaceBreadcrumbSeparator>
-                  <WorkspaceBreadcrumbText>/</WorkspaceBreadcrumbText>
-                </WorkspaceBreadcrumbSeparator>
-              </>
-            ) : null}
-            <WorkspaceBreadcrumbItem current={page === undefined}>
-              {page !== undefined && target.kind === "ready" ? (
-                <Link
-                  to="/projects/$projectKey/factory"
-                  params={{ projectKey: target.projectKey }}
-                  search={{ env: target.environmentId }}
-                  className="inline-flex min-w-0 max-w-full items-center rounded-sm text-muted-foreground transition-colors hover:text-foreground focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
-                >
-                  <WorkspaceBreadcrumbText>{factoryTitle}</WorkspaceBreadcrumbText>
-                </Link>
-              ) : (
-                <h1 className="truncate">{factoryTitle}</h1>
+      <div ref={setLayout} className="relative flex min-h-0 flex-1">
+        <div className="flex min-h-0 min-w-0 flex-1 flex-col bg-background">
+          <WorkspacePageHeader electron={isElectron} className="relative bg-background">
+            <WorkspaceBreadcrumb ariaLabel={gt("Factory breadcrumb")}>
+              {target.kind === "ready" ? (
+                <>
+                  <WorkspaceBreadcrumbItem>
+                    {onPickProject === undefined ? (
+                      <WorkspaceBreadcrumbText>{target.title}</WorkspaceBreadcrumbText>
+                    ) : (
+                      <FactoryProjectSwitcher current={target} onPick={onPickProject} />
+                    )}
+                  </WorkspaceBreadcrumbItem>
+                  <WorkspaceBreadcrumbSeparator>
+                    <WorkspaceBreadcrumbText>/</WorkspaceBreadcrumbText>
+                  </WorkspaceBreadcrumbSeparator>
+                </>
+              ) : null}
+              <WorkspaceBreadcrumbItem current={page === undefined}>
+                {page !== undefined && target.kind === "ready" ? (
+                  <Link
+                    to="/projects/$projectKey/factory"
+                    params={{ projectKey: target.projectKey }}
+                    search={{ env: target.environmentId }}
+                    className="inline-flex min-w-0 max-w-full items-center rounded-sm text-muted-foreground transition-colors hover:text-foreground focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
+                  >
+                    <WorkspaceBreadcrumbText>{factoryTitle}</WorkspaceBreadcrumbText>
+                  </Link>
+                ) : (
+                  <h1 className="truncate">{factoryTitle}</h1>
+                )}
+              </WorkspaceBreadcrumbItem>
+              {page === undefined ? null : (
+                <>
+                  <WorkspaceBreadcrumbSeparator>
+                    <WorkspaceBreadcrumbText>/</WorkspaceBreadcrumbText>
+                  </WorkspaceBreadcrumbSeparator>
+                  <WorkspaceBreadcrumbItem current className="min-w-10">
+                    {page}
+                  </WorkspaceBreadcrumbItem>
+                </>
               )}
-            </WorkspaceBreadcrumbItem>
-            {page === undefined ? null : (
-              <>
-                <WorkspaceBreadcrumbSeparator>
-                  <WorkspaceBreadcrumbText>/</WorkspaceBreadcrumbText>
-                </WorkspaceBreadcrumbSeparator>
-                <WorkspaceBreadcrumbItem current className="min-w-10">
-                  {page}
-                </WorkspaceBreadcrumbItem>
-              </>
+            </WorkspaceBreadcrumb>
+          </WorkspacePageHeader>
+          {target.kind === "ready" && target.offline ? (
+            <FileSurfaceNotice>
+              <span className="flex items-center gap-2">
+                <WifiOffIcon aria-hidden className="size-3.5 shrink-0" />
+                <T>
+                  Reconnecting to <Var>{target.instanceLabel}</Var>. Tasks keep running there; the
+                  board catches up when the connection is back.
+                </T>
+              </span>
+            </FileSurfaceNotice>
+          ) : null}
+          <div className="topbar-scroll-fade scrollbar-gutter-both min-h-0 flex-1 overflow-y-auto">
+            {width === undefined ? (
+              // Six fixed columns are wider than a reading page, so the board takes the full width.
+              <div className="flex min-h-full flex-col gap-4 px-5 pt-4 pb-6">{body}</div>
+            ) : (
+              <WorkspacePageContainer width={width} className="min-h-full gap-4">
+                {body}
+              </WorkspacePageContainer>
             )}
-          </WorkspaceBreadcrumb>
-        </WorkspacePageHeader>
-        {target.kind === "ready" && target.offline ? (
-          <FileSurfaceNotice>
-            <span className="flex items-center gap-2">
-              <WifiOffIcon aria-hidden className="size-3.5 shrink-0" />
-              <T>
-                Reconnecting to <Var>{target.instanceLabel}</Var>. Tasks keep running there; the
-                board catches up when the connection is back.
-              </T>
-            </span>
-          </FileSurfaceNotice>
-        ) : null}
-        <div className="topbar-scroll-fade scrollbar-gutter-both min-h-0 flex-1 overflow-y-auto">
-          {width === undefined ? (
-            // Six fixed columns are wider than a reading page, so the board takes the full width.
-            <div className="flex min-h-full flex-col gap-4 px-5 pt-4 pb-6">{body}</div>
-          ) : (
-            <WorkspacePageContainer width={width} className="min-h-full gap-4">
-              {body}
-            </WorkspacePageContainer>
-          )}
+          </div>
         </div>
+        <FactoryPageLayout value={layout}>{panel}</FactoryPageLayout>
       </div>
     </SidebarInset>
   );

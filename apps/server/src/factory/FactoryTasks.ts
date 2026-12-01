@@ -28,6 +28,7 @@ import {
 import * as FactoryDefinitions from "./FactoryDefinitions.ts";
 import { decideFactoryOverrides } from "./FactoryOverrides.ts";
 import * as FactoryStore from "./FactoryStore.ts";
+import { FactoryTaskFiles } from "./FactoryTaskFiles.ts";
 
 /** Who sent a command: the authenticated client session the WebSocket handler holds. */
 export interface FactorySession {
@@ -93,6 +94,7 @@ const stale = () =>
 const make = Effect.gen(function* () {
   const store = yield* FactoryStore.FactoryStore;
   const definitions = yield* FactoryDefinitions.FactoryDefinitions;
+  const files = yield* FactoryTaskFiles;
 
   const enabledProject = Effect.fn("FactoryTasks.enabledProject")(function* (
     projectId: FactoryProjectContext["projectId"],
@@ -157,40 +159,46 @@ const make = Effect.gen(function* () {
       );
       const baseBranch =
         input.baseBranch ?? (yield* definitions.currentBranch(project.workspaceRoot));
-      const { task, sequence } = yield* store.createTask(
-        {
-          projectId: project.projectId,
-          title: input.title,
-          description: input.description ?? "",
-          criteria,
-          priority: input.priority ?? "normal",
-          labels: input.labels ?? [],
-          repository: project.title,
-          baseBranch,
-          state,
-        },
-        () => ({
-          kind: "task.created",
-          actor: "owner",
-          // The highest criterion number issued, so a removed id is never given out again.
-          data: { title: input.title, criteriaIssued: criteria.length },
-          dedupeKey: `cmd:${input.requestId}`,
-        }),
-        {
-          requestId: input.requestId,
-          method: "factory.task.create",
-          sessionId: session.sessionId,
-          payload: input,
-        },
-        (created, eventSequence) => ({
-          sequence: eventSequence,
-          replayed: false,
-          taskId: created.taskId,
-          number: created.number,
-          key: factoryTaskKey(row.taskPrefix, created.number),
-          column: state,
-        }),
-      );
+      // A new task has no files of its own yet: only uploads.
+      const kept = yield* files.keep(input.attachments ?? [], []);
+      const attachments = kept.attachments;
+      const { task, sequence } = yield* store
+        .createTask(
+          {
+            projectId: project.projectId,
+            title: input.title,
+            description: input.description ?? "",
+            criteria,
+            priority: input.priority ?? "normal",
+            labels: input.labels ?? [],
+            attachments,
+            repository: project.title,
+            baseBranch,
+            state,
+          },
+          () => ({
+            kind: "task.created",
+            actor: "owner",
+            // The highest criterion number issued, so a removed id is never given out again.
+            data: { title: input.title, criteriaIssued: criteria.length },
+            dedupeKey: `cmd:${input.requestId}`,
+          }),
+          {
+            requestId: input.requestId,
+            method: "factory.task.create",
+            sessionId: session.sessionId,
+            payload: input,
+          },
+          (created, eventSequence) => ({
+            sequence: eventSequence,
+            replayed: false,
+            taskId: created.taskId,
+            number: created.number,
+            key: factoryTaskKey(row.taskPrefix, created.number),
+            column: state,
+          }),
+        )
+        .pipe(Effect.tapError(() => kept.release));
       return {
         sequence,
         replayed: false,
@@ -205,14 +213,19 @@ const make = Effect.gen(function* () {
       yield* enabledProject(task.projectId);
       if (task.revision !== input.expectedRevision) return yield* stale();
       const patch = input.patch;
-      const basisFields = ["description", "acceptanceCriteria", "baseBranch"] as const;
+      const basisFields = [
+        "description",
+        "acceptanceCriteria",
+        "attachments",
+        "baseBranch",
+      ] as const;
       // A running task's brief was frozen at start; only its title, priority and labels change.
       if (task.state === "started" && basisFields.some((field) => patch[field] !== undefined))
         return yield* new FactoryRequestError({
           reason: "move-refused",
           refusal: "locked-while-running",
           message:
-            "The description, acceptance criteria and base branch are fixed while the task runs.",
+            "The description, acceptance criteria, files and base branch are fixed while the task runs.",
         });
       let criteria: ReadonlyArray<FactoryCriterion> | undefined;
       let criteriaIssued: number | undefined;
@@ -249,32 +262,48 @@ const make = Effect.gen(function* () {
       const fields = Object.keys(patch).filter(
         (field) => patch[field as keyof typeof patch] !== undefined,
       );
-      const changed = yield* store.changeTask(
-        task.taskId,
-        input.expectedRevision,
-        {
-          ...(patch.title === undefined ? {} : { title: patch.title }),
-          ...(patch.description === undefined ? {} : { description: patch.description }),
-          ...(criteria === undefined ? {} : { criteria }),
-          ...(patch.priority === undefined ? {} : { priority: patch.priority }),
-          ...(patch.labels === undefined ? {} : { labels: patch.labels }),
-          ...(patch.baseBranch === undefined ? {} : { baseBranch: patch.baseBranch }),
-        },
-        {
-          kind: "task.updated",
-          actor: "owner",
-          data: criteriaIssued === undefined ? { fields } : { fields, criteriaIssued },
-          dedupeKey: `cmd:${input.requestId}`,
-        },
-        {
-          requestId: input.requestId,
-          method: "factory.task.update",
-          sessionId: session.sessionId,
-          payload: input,
-        },
-        (updated, sequence) => ({ sequence, replayed: false, revision: updated.revision }),
-      );
-      if (Option.isNone(changed)) return yield* stale();
+      // Last before the write, so a refused patch copies nothing.
+      const kept =
+        patch.attachments === undefined
+          ? undefined
+          : yield* files.keep(patch.attachments, task.attachments);
+      const attachments = kept?.attachments;
+      const changed = yield* store
+        .changeTask(
+          task.taskId,
+          input.expectedRevision,
+          {
+            ...(patch.title === undefined ? {} : { title: patch.title }),
+            ...(patch.description === undefined ? {} : { description: patch.description }),
+            ...(criteria === undefined ? {} : { criteria }),
+            ...(patch.priority === undefined ? {} : { priority: patch.priority }),
+            ...(patch.labels === undefined ? {} : { labels: patch.labels }),
+            ...(attachments === undefined ? {} : { attachments }),
+            ...(patch.baseBranch === undefined ? {} : { baseBranch: patch.baseBranch }),
+          },
+          {
+            kind: "task.updated",
+            actor: "owner",
+            data: criteriaIssued === undefined ? { fields } : { fields, criteriaIssued },
+            dedupeKey: `cmd:${input.requestId}`,
+          },
+          {
+            requestId: input.requestId,
+            method: "factory.task.update",
+            sessionId: session.sessionId,
+            payload: input,
+          },
+          (updated, sequence) => ({ sequence, replayed: false, revision: updated.revision }),
+        )
+        .pipe(Effect.tapError(() => kept?.release ?? Effect.void));
+      if (Option.isNone(changed)) {
+        if (kept !== undefined) yield* kept.release;
+        return yield* stale();
+      }
+      if (attachments !== undefined) {
+        const listed = new Set(attachments.map((attachment) => attachment.id));
+        yield* files.drop(task.attachments.filter((attachment) => !listed.has(attachment.id)));
+      }
       return {
         sequence: changed.value.sequence,
         replayed: false,

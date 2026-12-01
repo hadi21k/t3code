@@ -7,7 +7,7 @@ import {
 } from "@t3tools/shared/factoryAgentFile";
 import { msg } from "gt-react";
 
-/** Claude Code's built-in tools an agent may list; with none listed it gets Claude Code's set. */
+/** Claude Code's built-in tools an agent file may take away (or, in the older form, list). */
 export const FACTORY_BUILT_IN_TOOLS = [
   "Read",
   "Glob",

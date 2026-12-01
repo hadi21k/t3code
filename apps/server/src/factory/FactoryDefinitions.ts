@@ -1,3 +1,6 @@
+// @effect-diagnostics nodeBuiltinImport:off - the project key's hash is computed in one plain call.
+import * as NodeCrypto from "node:crypto";
+
 import {
   type FactoryDefinitionProblem,
   type FactoryDefinitionReadResult,
@@ -27,7 +30,12 @@ import {
   type FactoryFile,
 } from "./FactoryDefinition.ts";
 import { layerFactoryOverrides, storedFactoryOverrides } from "./FactoryOverrides.ts";
-import { factoryStarterFiles, STARTER_PROBED_FILES } from "./factoryStarter.ts";
+import { factoryStarterFiles, STARTER_PROBED_FILES, STARTER_READ_FILES } from "./factoryStarter.ts";
+
+export interface StarterOptions {
+  /** The instance can start services in its own Docker: a sealed instance (D37). */
+  readonly services?: boolean;
+}
 import * as FactoryStore from "./FactoryStore.ts";
 
 /** Bounds what one read takes in, so a stray large folder cannot stall the server. */
@@ -97,6 +105,7 @@ export class FactoryDefinitions extends Context.Service<
     readonly createStarter: (
       location: FactoryProjectLocation,
       afterWrite?: FactorySaveHook,
+      options?: StarterOptions,
     ) => Effect.Effect<
       Omit<FactoryDefinitionSaveResult, "sequence" | "replayed">,
       FactoryStore.FactoryStoreError | FactoryRequestError
@@ -457,6 +466,7 @@ const make = Effect.gen(function* () {
   const createStarter = Effect.fn("FactoryDefinitions.createStarter")(function* (
     location: FactoryProjectLocation,
     afterWrite?: FactorySaveHook,
+    options?: StarterOptions,
   ) {
     // Listed rather than stat'ed, so a file or a dangling link by that name also counts as there.
     const names = yield* rootNames(location);
@@ -480,9 +490,28 @@ const make = Effect.gen(function* () {
           .readFileString(path.join(location.workspaceRoot, "package.json"))
           .pipe(Effect.orElseSucceed(() => null))
       : null;
+    const texts = new Map<string, string>();
+    for (const file of STARTER_READ_FILES) {
+      if (!names.has(file)) continue;
+      const text = yield* fileSystem
+        .readFileString(path.join(location.workspaceRoot, file))
+        .pipe(Effect.orElseSucceed(() => null));
+      if (text !== null) texts.set(file, text);
+    }
     const project = {
       packageJson,
       rootFiles: new Set(STARTER_PROBED_FILES.filter((file) => names.has(file))),
+      texts,
+      services: options?.services === true,
+      // The folder's name for people, a hash of its path so two folders named alike differ.
+      key: `${
+        path
+          .basename(location.workspaceRoot)
+          .toLowerCase()
+          .replace(/[^a-z0-9]+/g, "-")
+          .replace(/^-+|-+$/g, "")
+          .slice(0, 32) || "project"
+      }-${NodeCrypto.createHash("sha256").update(location.workspaceRoot).digest("hex").slice(0, 6)}`,
     };
     return yield* save(
       location,
@@ -520,8 +549,9 @@ const make = Effect.gen(function* () {
     save: Effect.fn("FactoryDefinitions.saveOneAtATime")((location, input, afterWrite) =>
       saveLock.withPermits(1)(save(location, input, afterWrite)),
     ),
-    createStarter: Effect.fn("FactoryDefinitions.createStarterOneAtATime")((location, afterWrite) =>
-      saveLock.withPermits(1)(createStarter(location, afterWrite)),
+    createStarter: Effect.fn("FactoryDefinitions.createStarterOneAtATime")(
+      (location, afterWrite, options) =>
+        saveLock.withPermits(1)(createStarter(location, afterWrite, options)),
     ),
     currentBranch: Effect.fn("FactoryDefinitions.currentBranch")(function* (workspaceRoot) {
       const branch = yield* git("factory.branch", workspaceRoot, [

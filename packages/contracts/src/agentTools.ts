@@ -132,6 +132,8 @@ export const AgentProfileHelper = Schema.Struct({
   description: TrimmedNonEmptyString,
   prompt: Schema.String,
   tools: Schema.optional(Schema.Array(TrimmedNonEmptyString)),
+  /** Built-in tools taken away from the helper. */
+  deniedTools: Schema.optional(Schema.Array(TrimmedNonEmptyString)),
   /** A model slug on the thread's own provider instance; absent inherits the thread's. */
   model: Schema.optional(TrimmedNonEmptyString),
   effort: Schema.optional(TrimmedNonEmptyString),
@@ -156,6 +158,8 @@ export const AgentProfile = Schema.Struct({
   /** Helpers the agent may launch. Absent or empty: it launches none. */
   helpers: Schema.optional(Schema.Record(TrimmedNonEmptyString, AgentProfileHelper)),
   maxHelpers: Schema.optional(Schema.Int.check(Schema.isBetween({ minimum: 1, maximum: 8 }))),
+  /** Shell commands that merge a pull request or push to a main branch are refused. */
+  refuseMerges: Schema.optional(Schema.Boolean),
 });
 export type AgentProfile = typeof AgentProfile.Type;
 

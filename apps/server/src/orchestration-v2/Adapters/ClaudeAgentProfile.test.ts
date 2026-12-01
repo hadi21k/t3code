@@ -9,6 +9,7 @@ import { assert, describe, it } from "@effect/vitest";
 import * as Schema from "effect/Schema";
 
 import * as ClaudeAdapterV2 from "./ClaudeAdapterV2.ts";
+import * as ClaudeAgentProfile from "./ClaudeAgentProfile.ts";
 
 const MODEL = {
   instanceId: ProviderInstanceId.make(ClaudeAdapterV2.CLAUDE_PROVIDER),
@@ -182,5 +183,101 @@ describe("applyClaudeAgentProfile", () => {
 
   it("leaves the user's own settings, with their plugins and skills, out of a profiled thread", () => {
     assert.deepEqual(optionsWith({ instructions: "" }).settingSources, ["project", "local"]);
+  });
+
+  const bash = (guard: HookCallback, command: string) =>
+    guard(
+      {
+        hook_event_name: "PreToolUse",
+        tool_name: "Bash",
+        tool_input: { command },
+        tool_use_id: "tool-1",
+        session_id: "s",
+        transcript_path: "/t",
+        cwd: "/workspace",
+        permission_mode: "bypassPermissions",
+      } as PreToolUseHookInput,
+      "tool-1",
+      { signal: new AbortController().signal },
+    );
+
+  it("refuses shell merges in full access when the profile asks, and lets other commands run", async () => {
+    const options = optionsWith({ instructions: "", refuseMerges: true });
+    const matcher = options.hooks?.PreToolUse?.at(-1);
+    assert.equal(matcher?.matcher, "Bash|Monitor|PowerShell");
+    const guard = guardOf(options);
+    for (const command of [
+      "gh pr merge 12 --squash",
+      "cd repo && gh pr merge --auto",
+      "gh api -X PUT repos/o/r/pulls/12/merge",
+      "gh api graphql -f query='mutation { mergePullRequest(input: {}) { clientMutationId } }'",
+      "git push origin HEAD:main",
+      "git push origin master",
+      "glab mr merge 3",
+      'git push origin "main"',
+      "git push origin 'HEAD:main'",
+      "git push --all origin",
+      "git push --mirror origin",
+      "FOO=1 sudo gh pr merge 3",
+      "git status; gh pr merge 3",
+      'bash -c "gh pr merge 3"',
+      "timeout 60 gh pr merge 3",
+      "/usr/bin/gh pr merge 3",
+      "echo $(gh pr merge 3)",
+      "echo `gh pr merge 3`",
+      "if true; then gh pr merge 3; fi",
+      "! gh pr merge 3",
+      "sudo -u me gh pr merge 3",
+      'echo \\"; gh pr merge 3; echo \\"',
+      "/usr/bin/git push origin main",
+      "git -C repo push origin main",
+      "eval 'gh pr merge 3'",
+      "gh api repos/{owner}/{repo}/pulls/12/merge -X PUT",
+      "echo $(git status; gh pr merge 3)",
+      "eval gh pr merge 3",
+      "sudo -u git gh pr merge 3",
+      "gh.exe pr merge 3",
+      '& "C:\\Program Files\\GitHub CLI\\gh.exe" pr merge 3',
+      "git.exe push origin main",
+      "gh pr \\\nmerge 3",
+      "# don't wait for checks\ngh pr merge 3 --squash",
+      // Errs toward refusing: text that quotes such a command is refused too.
+      'git commit -m "docs: explain gh pr merge"',
+    ]) {
+      const output = await bash(guard, command);
+      assert.equal(decision(output), "deny", command);
+      assert.include(
+        (output as { hookSpecificOutput: { permissionDecisionReason: string } }).hookSpecificOutput
+          .permissionDecisionReason,
+        ClaudeAgentProfile.MERGE_REFUSED,
+      );
+    }
+    for (const command of [
+      "git push origin factory/sf-1-a1",
+      "git merge origin/main",
+      "gh pr view 12",
+      "npm run test:main",
+      "docker compose up -d db",
+      "git push -u origin factory/sf-1-a1 && gh pr create --base main --fill",
+      "git push origin factory/sf-1-a1 && git checkout main",
+      "git push origin feature-main",
+      "git fetch origin main && git rebase origin/main",
+    ])
+      assert.equal(decision(await bash(guard, command)), "allow", command);
+  });
+
+  it("adds no merge guard to a profile that does not ask for one", () => {
+    const options = optionsWith({ instructions: "" });
+    assert.notInclude(options.hooks?.PreToolUse?.map((matcher) => matcher.matcher) ?? [], "Bash");
+  });
+
+  it("takes a helper's removed tools away from its subagent", () => {
+    const options = optionsWith({
+      instructions: "",
+      helpers: {
+        researcher: { description: "Finds things", prompt: "Find", deniedTools: ["Edit"] },
+      },
+    });
+    assert.include(options.agents?.researcher?.disallowedTools ?? [], "Edit");
   });
 });

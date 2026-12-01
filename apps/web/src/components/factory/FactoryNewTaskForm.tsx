@@ -28,6 +28,7 @@ import { toastManager } from "~/components/ui/toast";
 import { factory } from "~/state/factory";
 import { useAtomCommand } from "~/state/use-atom-command";
 
+import { FactoryTaskFilesField, pastedFiles, useFactoryTaskFiles } from "./FactoryTaskFiles";
 import { factoryFailureToast } from "./factoryToast";
 import {
   FACTORY_PRIORITIES,
@@ -120,6 +121,8 @@ function FactoryNewTaskForm({
   const [criteria, setCriteria] = useState("");
   const [priority, setPriority] = useState<FactoryPriority>("normal");
   const [titleError, setTitleError] = useState(false);
+  const files = useFactoryTaskFiles(environmentId);
+  const [filesError, setFilesError] = useState<string | null>(null);
   // One id per press of Create: a retry of the same press reuses it, so it never adds twice.
   const [requestId, setRequestId] = useState(newFactoryRequestId);
 
@@ -132,6 +135,12 @@ function FactoryNewTaskForm({
     }
     onBusyChange(true);
     const lines = factoryCriteriaLines(criteria);
+    const attachments = files.files.length === 0 ? [] : await files.uploaded();
+    if (attachments === null) {
+      onBusyChange(false);
+      setFilesError(gt("A file did not upload. Remove it or add it again."));
+      return;
+    }
     const result = await createTask({
       environmentId,
       input: {
@@ -140,6 +149,7 @@ function FactoryNewTaskForm({
         title: title.trim(),
         ...(description.trim() === "" ? {} : { description: description.trim() }),
         ...(lines.length === 0 ? {} : { acceptanceCriteria: lines }),
+        ...(attachments.length === 0 ? {} : { attachments: [...attachments] }),
         priority,
       },
     });
@@ -151,6 +161,7 @@ function FactoryNewTaskForm({
       return;
     }
     setRequestId(newFactoryRequestId());
+    files.clear();
     toastManager.add({
       type: "success",
       title:
@@ -188,7 +199,12 @@ function FactoryNewTaskForm({
         </DialogDescription>
       </DialogHeader>
 
-      <DialogPanel>
+      <DialogPanel
+        onPaste={(event) => {
+          const pasted = pastedFiles(event);
+          if (pasted.length > 0 && !busy) void files.add(pasted);
+        }}
+      >
         {/* Fieldsets default to min-width: min-content, which lets one wide control widen the form past the dialog. */}
         <fieldset disabled={busy} className="min-w-0 space-y-5">
           <Field label={gt("Title")} htmlFor="factory-task-title">
@@ -235,6 +251,26 @@ function FactoryNewTaskForm({
               placeholder={gt("The orders table has an Export button")}
               onChange={(event) => setCriteria(event.target.value)}
               onKeyDown={submitOnModEnter}
+            />
+          </Field>
+          <Field
+            label={gt("Files")}
+            hint={gt("Screenshots, mockups, recordings: every stage gets them")}
+            htmlFor="factory-task-files"
+          >
+            <FactoryTaskFilesField
+              id="factory-task-files"
+              files={files.files}
+              error={filesError ?? files.error}
+              disabled={busy}
+              onAdd={(picked) => {
+                setFilesError(null);
+                void files.add(picked);
+              }}
+              onRemove={(id) => {
+                setFilesError(null);
+                files.remove(id);
+              }}
             />
           </Field>
           <Field label={gt("Priority")} htmlFor="factory-task-priority">

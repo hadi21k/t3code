@@ -1,5 +1,6 @@
 import { useAtomValue } from "@effect/atom-react";
 import {
+  type ChatAttachment,
   type EnvironmentId,
   type FactoryCriterionState,
   type FactoryPipelineStep,
@@ -51,8 +52,9 @@ import {
   useFactoryRunControls,
 } from "./FactoryNeedsYou";
 import { FactoryPage, useFactoryPageTarget } from "./FactoryPage";
-import { FactoryStageThread } from "./FactoryStageThread";
+import { FactoryTaskThreadPanel, openFactoryStageThread } from "./FactoryTaskThreadPanel";
 import { FactoryTaskChanges, FactoryTaskPullRequest } from "./FactoryTaskChanges";
+import { FactoryTaskAttachments } from "./FactoryTaskFiles";
 import { factoryFailureToast } from "./factoryToast";
 
 export const FACTORY_TASK_TABS = ["overview", "activity", "changes", "pr"] as const;
@@ -174,7 +176,6 @@ function FactoryTask({
   const navigate = useNavigate();
   const search = useSearch({ strict: false }) as {
     readonly tab?: string;
-    readonly thread?: string;
   };
   const tab: FactoryTaskTab = FACTORY_TASK_TABS.includes(search.tab as FactoryTaskTab)
     ? (search.tab as FactoryTaskTab)
@@ -187,6 +188,10 @@ function FactoryTask({
   const canOperate = useAtomValue(factory.moveTask.permissionAtom(environmentId));
   const moveTask = useAtomCommand(factory.moveTask, {
     label: "factory start",
+    reportFailure: false,
+  });
+  const updateTask = useAtomCommand(factory.updateTask, {
+    label: "factory task files",
     reportFailure: false,
   });
   const controls = useFactoryRunControls(environmentId, page.data?.task ?? null, offline);
@@ -294,6 +299,22 @@ function FactoryTask({
   const permissionThread = factoryPermissionThread(timeline, task.pipeline);
   const column = FACTORY_COLUMNS.find((entry) => entry.id === card.column)!;
   const priority = FACTORY_PRIORITIES.find((entry) => entry.id === card.priority)!;
+  const saveAttachments = async (attachments: ReadonlyArray<ChatAttachment>) => {
+    const result = await updateTask({
+      environmentId,
+      input: {
+        requestId: newFactoryRequestId(),
+        taskId: card.taskId,
+        expectedRevision: card.revision,
+        patch: { attachments: [...attachments] },
+      },
+    });
+    if (result._tag === "Failure") {
+      factoryFailureToast(gt("Could not save the files"), factoryFailureMessage(result));
+      return false;
+    }
+    return true;
+  };
 
   const moveTo = async (to: "ready" | "backlog") => {
     if (offline) {
@@ -339,26 +360,23 @@ function FactoryTask({
     changes: gt("Changes", { $context: "task page tab, code changes" }),
     pr: gt("Pull request", { $context: "task page tab" }),
   };
-  const pickTab = (next: FactoryTaskTab, thread?: ThreadId) =>
+  const pickTab = (next: FactoryTaskTab) =>
     void navigate({
       to: "/projects/$projectKey/factory/$number",
       params: { projectKey, number: String(number) },
-      search: {
-        env: environmentId,
-        ...(next === "overview" ? {} : { tab: next }),
-        ...(thread === undefined ? {} : { thread }),
-      },
-      replace: thread === undefined,
+      search: { env: environmentId, ...(next === "overview" ? {} : { tab: next }) },
+      replace: true,
     });
-  const openThread = (threadId: ThreadId) => pickTab("activity", threadId);
+  const openThread = (threadId: ThreadId) =>
+    openFactoryStageThread(environmentId, projectKey, number, threadId);
   const stages = task.stages ?? [];
   const question = task.question ?? null;
-  const openStageThread =
-    tab === "activity" && search.thread !== undefined ? ThreadId.make(search.thread) : null;
-  const openStage =
-    openStageThread === null
+  const stageThreadTitle = (threadId: ThreadId) => {
+    const stage = stages.findLast((entry) => entry.threadId === threadId);
+    return stage === undefined
       ? null
-      : (stages.findLast((stage) => stage.threadId === openStageThread) ?? null);
+      : gt("{stage} · try {iteration}", { stage: stage.title, iteration: stage.iteration });
+  };
   const modeLabel = (mode: FactoryStageResult["runtimeMode"]) =>
     mode === null ? null : resolve(runtimeModeConfig[mode].label);
   const details: ReadonlyArray<readonly [string, string]> = [
@@ -380,7 +398,19 @@ function FactoryTask({
   ];
 
   return (
-    <FactoryPage target={target} page={crumb} width="expanded">
+    <FactoryPage
+      target={target}
+      page={crumb}
+      width="expanded"
+      panel={
+        <FactoryTaskThreadPanel
+          environmentId={environmentId}
+          projectKey={projectKey}
+          number={number}
+          titleOf={stageThreadTitle}
+        />
+      }
+    >
       <div className="flex flex-col gap-3">
         <div className="flex flex-wrap items-center gap-2.5">
           <h1 className="text-balance font-semibold text-lg leading-snug">{card.title}</h1>
@@ -503,6 +533,17 @@ function FactoryTask({
                   {task.description === "" ? gt("No description yet.") : task.description}
                 </p>
               </section>
+              <FactoryTaskAttachments
+                environmentId={environmentId}
+                attachments={task.attachments ?? []}
+                // The brief is fixed while a run holds the task, files with it.
+                editable={
+                  !task.archived &&
+                  !offline &&
+                  (card.column === "backlog" || card.column === "ready")
+                }
+                onSave={saveAttachments}
+              />
               {task.criteria.length > 0 ? (
                 <section className="flex flex-col gap-2">
                   <h2 className="font-semibold">
@@ -542,20 +583,6 @@ function FactoryTask({
                 </section>
               ) : null}
             </>
-          ) : tab === "activity" && openStageThread !== null ? (
-            <FactoryStageThread
-              environmentId={environmentId}
-              threadId={openStageThread}
-              title={
-                openStage === null
-                  ? null
-                  : gt("{stage} · try {iteration}", {
-                      stage: openStage.title,
-                      iteration: openStage.iteration,
-                    })
-              }
-              onBack={() => pickTab("activity")}
-            />
           ) : tab === "activity" ? (
             <>
               {stages.length > 0 ? (

@@ -1,9 +1,12 @@
 import { assert, describe, it } from "@effect/vitest";
 
+import { fixerBrief } from "../src/factory/run/brief.ts";
 import { coordinatorBrief } from "../src/factory/run/coordinator.ts";
 import { freezeDefinition } from "../src/factory/run/frozen.ts";
 import {
   isCoordinatorBrief,
+  isFixerBrief,
+  scriptedFix,
   scriptedMove,
   scriptedResult,
   stageTitleOf,
@@ -128,5 +131,32 @@ describe("factory replay agent", () => {
       ]),
       { url: "http://t3/mcp", headers: { authorization: "Bearer a" } },
     );
+  });
+
+  it("answers a fixer brief from the task's tags, running the fix command", () => {
+    const brief = fixerBrief({
+      setup: {
+        key: "SF-1",
+        title: "Orders",
+        description: "[replay:fix:docker start db]",
+      } as Parameters<typeof fixerBrief>[0]["setup"],
+      stage: { title: "Checks", kind: "check" },
+      failures: [],
+      instanceNote: null,
+    });
+    assert.isTrue(isFixerBrief(brief));
+    const ran: Array<string> = [];
+    const fixed = scriptedFix(brief, (command) => {
+      ran.push(command);
+      return true;
+    });
+    assert.deepEqual(ran, ["docker start db"]);
+    assert.equal(fixed.outcome, "fixed");
+    assert.equal(scriptedFix(brief, () => false).outcome, "failed");
+    assert.equal(
+      scriptedFix("You are the fixer. [replay:owner]", () => true).ownerReason,
+      "sign-in",
+    );
+    assert.isFalse(isFixerBrief("You are the Build stage of this task."));
   });
 });

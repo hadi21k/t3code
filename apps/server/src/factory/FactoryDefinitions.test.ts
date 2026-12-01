@@ -401,7 +401,7 @@ it.live("a starter goes into a project with no folder, uncommitted, and never ov
           current: 1,
           readCurrent: 1,
           statusOnlyNewFactoryFiles: true,
-          uncommitted: 10,
+          uncommitted: 11,
           sameHead: true,
           fitted: true,
           again: "save-conflict",

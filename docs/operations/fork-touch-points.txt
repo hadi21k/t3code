@@ -98,3 +98,8 @@ docs/internals/03_providers.md
 # Software Factory coordinator eval: its script and its row in the evals table
 evals/package.json
 evals/README.md
+
+# A factory task's stage threads open in the right panel: the task page's panel ref, kept out
+# of saved state, and the reopen-closed-view shortcut's way back to the task page
+apps/web/src/rightPanelStore.ts
+apps/web/src/components/ReopenClosedViewShortcut.tsx

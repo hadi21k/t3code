@@ -295,6 +295,7 @@ const factoryShape: Shape = {
           model: modelShape,
           timeout: plain(duration),
           tools: list(toolName, { max: 40 }),
+          disallowedTools: list(toolName, { max: 40 }),
           skills: list(name, { max: 32 }),
           mcpServers: list(mcpServerName, { max: 20 }),
         },
@@ -470,6 +471,7 @@ const agentShape: Shape = {
     interactionMode: plain(oneOf(["default", "plan"])),
     timeout: plain(duration),
     tools: list(toolName, { max: 40 }),
+    disallowedTools: list(toolName, { max: 40 }),
     skills: list(name, { max: 32 }),
     mcpServers: list(mcpServerName, { max: 20 }),
     canLaunch: list(name, { max: 10 }),
@@ -713,7 +715,7 @@ export function checkFactoryDefinition(
     typeof permissions.maxRuntimeMode === "string" &&
     RUNTIME_MODES.includes(permissions.maxRuntimeMode as RuntimeMode)
       ? (permissions.maxRuntimeMode as RuntimeMode)
-      : "auto";
+      : "full-access";
   for (const [agentName, agent] of agents) {
     const file = `agents/${agentName}.md`;
     const mode = agent.runtimeMode;
@@ -979,7 +981,8 @@ export function checkFactoryDefinition(
           "context",
         );
   for (const agentName of agents.keys()) {
-    if (!usedAgents.has(agentName) && !helpers.has(agentName))
+    // An agent named fixer runs when a stage's retries are spent (D37).
+    if (!usedAgents.has(agentName) && !helpers.has(agentName) && agentName !== "fixer")
       problems.warn(
         "unused-agent",
         `agents/${agentName}.md`,

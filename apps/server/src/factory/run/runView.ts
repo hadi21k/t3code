@@ -1,10 +1,11 @@
-import type {
-  FactoryAttention,
-  FactoryCard,
-  FactoryCriterionState,
-  FactoryOpenQuestion,
-  FactoryPipelineStep,
-  FactoryStageResult,
+import {
+  type FactoryAttention,
+  type FactoryCard,
+  type FactoryCriterionState,
+  FACTORY_OWNER_REASONS,
+  type FactoryOpenQuestion,
+  type FactoryPipelineStep,
+  type FactoryStageResult,
 } from "@t3tools/contracts";
 
 /** What the board reads of the engine's run (T3's `WorkflowRun`). */
@@ -428,12 +429,14 @@ export function openQuestionOf(question: RunQuestion | null): FactoryOpenQuestio
         }),
       )
     : undefined;
+  const ownerReason = FACTORY_OWNER_REASONS.find((reason) => reason === data.ownerReason);
   return {
     name: question.name,
     kind: (question.kind ?? "question") as FactoryOpenQuestion["kind"],
     title: typeof request.title === "string" ? request.title : question.name,
     choices,
     ...(commands === undefined ? {} : { commands }),
+    ...(ownerReason === undefined ? {} : { ownerReason }),
     askedAt: question.askedAt,
   };
 }

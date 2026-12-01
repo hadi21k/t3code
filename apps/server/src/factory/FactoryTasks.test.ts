@@ -143,6 +143,7 @@ it.live("creates the task and its first event together, and a failed write leave
             title: "Never stored",
             description: "",
             criteria: [],
+            attachments: [],
             priority: "normal",
             labels: [],
             repository: "shop",

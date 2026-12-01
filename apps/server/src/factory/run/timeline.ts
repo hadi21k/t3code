@@ -122,6 +122,40 @@ export function factoryRunEntryOf(
       return { ...base, tone: "warn", text: `Needs an answer: ${str(data.text)}` };
     case "commands.pending":
       return { ...base, tone: "warn", text: "New check commands wait for your approval" };
+    case "commands.unapproved":
+      return {
+        ...base,
+        tone: "info",
+        text: "New check commands ran without approval, because this instance is sealed",
+      };
+    case "merge.refused":
+      return {
+        ...base,
+        tone: "warn",
+        text: `${str(data.stage, "A stage")} tried to merge a pull request and was refused: the factory never merges`,
+        link: linkThread,
+      };
+    case "fixer.started":
+      return {
+        ...base,
+        tone: "info",
+        text: `${titleOf(data)} kept failing; the fixer is looking for the cause`,
+      };
+    case "fixer.finished": {
+      const cause = str(data.cause);
+      const outcome = str(data.outcome);
+      return {
+        ...base,
+        tone: outcome === "fixed" ? "ok" : "warn",
+        text:
+          outcome === "fixed"
+            ? `Fixer fixed it${cause.length === 0 ? "" : `: ${cause}`}`
+            : outcome === "owner"
+              ? `Fixer found something only you can do${cause.length === 0 ? "" : `: ${cause}`}`
+              : `Fixer could not fix it${cause.length === 0 ? "" : `: ${cause}`}`,
+        link: linkThread,
+      };
+    }
     case "approval.decided": {
       const decision = str(data.decision);
       const comment = str(data.comment);

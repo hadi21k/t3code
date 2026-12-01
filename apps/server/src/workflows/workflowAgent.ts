@@ -84,6 +84,7 @@ const AGENT_OPTIONS = [
   "interactionMode",
   "toolOverrides",
   "agentProfile",
+  "attachments",
 ];
 
 // What only shapes a new thread: a continued one keeps its project, machine, model and modes.
@@ -97,9 +98,10 @@ const NEW_THREAD_OPTIONS = [
   "interactionMode",
   "toolOverrides",
   "agentProfile",
+  "attachments",
 ] as const;
 
-const LOCAL_THREAD_OPTIONS = ["toolOverrides", "agentProfile"] as const;
+const LOCAL_THREAD_OPTIONS = ["toolOverrides", "agentProfile", "attachments"] as const;
 
 /** What the engine needs to see one turn of an agent step through to its end. */
 export const TurnWatch = Schema.Struct({
@@ -245,7 +247,8 @@ const attempt = Effect.fn("workflow.agent")(function* <A, I>(
     options.runtimeMode === undefined &&
     options.interactionMode === undefined &&
     options.toolOverrides === undefined &&
-    options.agentProfile === undefined
+    options.agentProfile === undefined &&
+    options.attachments === undefined
       ? undefined
       : {
           workspace: options.workspace,
@@ -253,6 +256,7 @@ const attempt = Effect.fn("workflow.agent")(function* <A, I>(
           interactionMode: options.interactionMode,
           toolOverrides: options.toolOverrides,
           agentProfile: options.agentProfile,
+          attachments: options.attachments,
         };
   // What the agent's thread touches, its issue and the pull requests it links, is this step's.
   const touches = stepReferences(run.store, run.runId, name);

@@ -163,7 +163,9 @@ const labelsOfUses = (uses: ReadonlyArray<FactoryAgentUse>, gt: ReturnType<typeo
       ? gt("Runs {stage}", { stage: use.by })
       : use.kind === "coordinator"
         ? gt("Coordinator")
-        : gt("Helper of {agent}", { agent: use.by }),
+        : use.kind === "fixer"
+          ? gt("Fixes what keeps failing")
+          : gt("Helper of {agent}", { agent: use.by }),
   );
 
 function UseLine({ uses }: { readonly uses: ReadonlyArray<FactoryAgentUse> }) {
@@ -222,6 +224,8 @@ function AgentEditor({
     on ? [...list, item] : list.filter((entry) => entry !== item);
   const isNew = agent === null;
   const renamed = !isNew && name !== agent.name;
+  // The fixer's role comes from its own name, so nothing else holds it.
+  const heldBy = uses.filter((use) => use.kind !== "fixer");
   const [loaded] = useState(draft);
   useUnsavedChangesGuard(
     !busy && (name !== (agent?.name ?? "") || JSON.stringify(draft) !== JSON.stringify(loaded)),
@@ -235,7 +239,7 @@ function AgentEditor({
           ? gt("{agent} is still in use, so it can't be removed.", { agent: agent?.name ?? "" })
           : gt("{agent} is still in use, so it can't be renamed.", { agent: agent?.name ?? "" }),
       description: gt("Used by: {uses}. Point them at another agent first.", {
-        uses: labelsOfUses(uses, gt).join(", "),
+        uses: labelsOfUses(heldBy, gt).join(", "),
       }),
     });
   };
@@ -253,7 +257,7 @@ function AgentEditor({
       setNameProblem(gt("Another agent is already called {name}.", { name }));
       return;
     }
-    if (renamed && uses.length > 0) return refuseInUse("rename");
+    if (renamed && heldBy.length > 0) return refuseInUse("rename");
     setNameProblem(null);
     setBusy(true);
     const content = writeFactoryAgent(draft, agent?.content ?? "");
@@ -268,7 +272,7 @@ function AgentEditor({
 
   const remove = async () => {
     if (agent === null) return;
-    if (uses.length > 0) return refuseInUse("remove");
+    if (heldBy.length > 0) return refuseInUse("remove");
     const message = gt("Remove {agent}? Its file is deleted from {folder}/.", {
       agent: agent.name,
       folder,
@@ -289,6 +293,9 @@ function AgentEditor({
   const helperOptions = [...new Set([...others.map((entry) => entry.name), ...draft.canLaunch])];
   const servers = [...new Set([...instanceServers, ...draft.mcpServers])].toSorted();
   const extraTools = draft.tools.filter(
+    (tool) => !(FACTORY_BUILT_IN_TOOLS as ReadonlyArray<string>).includes(tool),
+  );
+  const extraRemoved = draft.disallowedTools.filter(
     (tool) => !(FACTORY_BUILT_IN_TOOLS as ReadonlyArray<string>).includes(tool),
   );
 
@@ -462,15 +469,33 @@ function AgentEditor({
 
       <div className="grid gap-4 lg:grid-cols-2">
         <CheckList
-          id="agent-tools"
-          label={gt("Tools")}
-          hint={draft.tools.length === 0 ? gt("None picked: Claude Code's default set") : undefined}
-          options={[...FACTORY_BUILT_IN_TOOLS, ...extraTools]}
-          picked={draft.tools}
+          id="agent-disallowed-tools"
+          label={gt("Tools it may not use")}
+          hint={
+            draft.disallowedTools.length === 0
+              ? gt("None picked: every tool this instance has")
+              : undefined
+          }
+          options={[...FACTORY_BUILT_IN_TOOLS, ...extraRemoved]}
+          picked={draft.disallowedTools}
           readOnly={readOnly}
-          problems={byField.get("tools")}
-          onToggle={(item, on) => edit({ tools: toggle(draft.tools, item, on) })}
+          problems={byField.get("disallowedTools")}
+          onToggle={(item, on) =>
+            edit({ disallowedTools: toggle(draft.disallowedTools, item, on) })
+          }
         />
+        {draft.tools.length === 0 ? null : (
+          <CheckList
+            id="agent-tools"
+            label={gt("Only these tools")}
+            hint={gt("Untick them all to give it every tool this instance has")}
+            options={[...FACTORY_BUILT_IN_TOOLS, ...extraTools]}
+            picked={draft.tools}
+            readOnly={readOnly}
+            problems={byField.get("tools")}
+            onToggle={(item, on) => edit({ tools: toggle(draft.tools, item, on) })}
+          />
+        )}
         <CheckList
           id="agent-skills"
           label={gt("Skills")}
@@ -546,9 +571,10 @@ function AgentEditor({
 
       <p className="rounded-lg bg-muted/60 px-3 py-2 text-muted-foreground text-xs">
         {gt(
-          "Its thread gets {tools, plural, =0 {Claude Code''s default tools} one {{tools} tool} other {{tools} tools}}, {skills, plural, =0 {no skills of its own} one {{skills} skill} other {{skills} skills}}, {servers, plural, =0 {no MCP servers of its own} one {{servers} MCP server} other {{servers} MCP servers}} and may launch {helpers, plural, =0 {no helpers} one {{helpers} helper} other {{helpers} helpers}}.",
+          "Its thread gets {tools, plural, =0 {{removed, plural, =0 {every tool this instance has} one {every tool but one} other {every tool but {removed}}}} one {only {tools} tool} other {only {tools} tools}}, {skills, plural, =0 {no skills of its own} one {{skills} skill} other {{skills} skills}}, {servers, plural, =0 {no MCP servers of its own} one {{servers} MCP server} other {{servers} MCP servers}} and may launch {helpers, plural, =0 {no helpers} one {{helpers} helper} other {{helpers} helpers}}.",
           {
             tools: draft.tools.length,
+            removed: draft.disallowedTools.length,
             skills: draft.skills.length,
             servers: draft.mcpServers.length,
             helpers: draft.canLaunch.length,

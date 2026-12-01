@@ -1,5 +1,6 @@
 import type {
   AgentProfile,
+  ChatAttachment,
   ModelSelection,
   OrchestrationV2ThreadLaunchWorkspaceStrategy,
   ProviderInteractionMode,
@@ -40,6 +41,8 @@ export interface AgentLaunch {
   readonly toolOverrides?: ThreadToolOverrides | undefined;
   /** The agent's own instructions and tools; refused on a provider that cannot apply them. */
   readonly agentProfile?: AgentProfile | undefined;
+  /** Files sent with the first message, as a chat message carries them. */
+  readonly attachments?: ReadonlyArray<ChatAttachment> | undefined;
 }
 
 export const AgentTurn = Schema.Struct({

@@ -38,6 +38,44 @@ const helperLaunchGuard =
     );
   };
 
+/** The start of a merge refusal, which the factory looks for to record the attempt. */
+export const MERGE_REFUSED = "Merging is refused here";
+
+/** Claude Code's tools that run a shell command from their `command` input. */
+export const COMMAND_TOOLS: ReadonlySet<string> = new Set(["Bash", "Monitor", "PowerShell"]);
+
+/**
+ * Merges and pushes to a main branch, matched in the command's text wherever they stand
+ * (behind wrappers, paths, `sh -c`, `eval`, substitutions, any shell's quoting). The match errs
+ * toward refusing: text that only mentions such a command is refused too, and the agent
+ * rephrases. A separator ends a push's refspecs, so a later `--base main` is not read as one.
+ */
+const MERGE_PATTERNS: ReadonlyArray<RegExp> = [
+  /\b(?:gh|glab)(?:\.exe)?["']?\s+(?:pr|mr)\s+merge\b/i,
+  /\bgh(?:\.exe)?["']?\s+api\b[^\n]*\/(?:pulls\/[^\s/]+\/merge|merges)\b/i,
+  /\b(?:mergePullRequest|enablePullRequestAutoMerge)\b/,
+  /\bgit(?:\.exe)?["']?\s[^\n;&|]*\bpush\b[^\n;&|]*(?:\s|:|\+|["'])(?:refs\/heads\/)?(?:main|master)(?=["'\s;&|)]|$)/i,
+  /\bgit(?:\.exe)?["']?\s[^\n;&|]*\bpush\b[^\n;&|]*\s--(?:all|mirror)\b/i,
+];
+
+/** Whether a shell command would merge a pull request or push to a main branch. */
+export const isMergeCommand = (command: string): boolean => {
+  // A backslash or PowerShell backtick before a newline continues the line.
+  const text = command.replace(/[\\`]\r?\n/g, " ");
+  return MERGE_PATTERNS.some((pattern) => pattern.test(text));
+};
+
+/** Refuses shell merges in every permission mode; pull requests are merged by a person. */
+const mergeGuard: HookCallback = async (input) => {
+  if (input.hook_event_name !== "PreToolUse" || !COMMAND_TOOLS.has(input.tool_name)) return {};
+  const toolInput = (input.tool_input ?? {}) as Record<string, unknown>;
+  const command = typeof toolInput.command === "string" ? toolInput.command : "";
+  if (!isMergeCommand(command)) return {};
+  return denied(
+    `${MERGE_REFUSED}: this thread may push its own branch and open pull requests, but never merge one or push to a main branch. A person merges after review.`,
+  );
+};
+
 /**
  * Applies one thread's agent profile to the options T3 built for it. The profile only adds
  * instructions after T3's own and narrows tools; without one the options are unchanged.
@@ -90,7 +128,11 @@ export function applyClaudeAgentProfile(
         description: helper.description,
         prompt: helper.prompt,
         ...(helper.tools === undefined ? {} : { tools: [...helper.tools] }),
-        disallowedTools: [T3_SERVER_TOOLS, ...SUBAGENT_TOOLS],
+        disallowedTools: unique([
+          T3_SERVER_TOOLS,
+          ...SUBAGENT_TOOLS,
+          ...(helper.deniedTools ?? []),
+        ]),
         model: helper.model === undefined ? "inherit" : compileModel(helper.model),
         ...(helper.skills === undefined ? {} : { skills: [...helper.skills] }),
         ...(helper.mcpServers === undefined ? {} : { mcpServers: [...helper.mcpServers] }),
@@ -130,6 +172,10 @@ export function applyClaudeAgentProfile(
           matcher: SUBAGENT_TOOLS.join("|"),
           hooks: [helperLaunchGuard(new Set(helpers.map(([name]) => name)))],
         },
+        // Helpers run their Bash calls through the same hooks.
+        ...(profile.refuseMerges === true
+          ? [{ matcher: [...COMMAND_TOOLS].join("|"), hooks: [mergeGuard] }]
+          : []),
       ],
     },
   };

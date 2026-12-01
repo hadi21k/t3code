@@ -1,4 +1,9 @@
-import { type AgentProfile, RuntimeMode, type ThreadToolOverrides } from "@t3tools/contracts";
+import {
+  type AgentProfile,
+  type ChatAttachment,
+  RuntimeMode,
+  type ThreadToolOverrides,
+} from "@t3tools/contracts";
 import * as Context from "effect/Context";
 import type * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
@@ -49,6 +54,13 @@ export interface RunSetup {
   /** Gates switched on beyond the workflow's own: the task's extra gates. */
   readonly enabledGates: ReadonlyArray<string>;
   readonly commandsApproved: boolean;
+  /**
+   * The instance is sealed (D12, D37): check commands run without the owner approving their text
+   * and technical failures go to the fixer. Absent in setups journaled before version 3.
+   */
+  readonly sealed?: boolean;
+  /** The task's files as it started. Absent in setups journaled before them. */
+  readonly attachments?: ReadonlyArray<ChatAttachment>;
   readonly context: ReadonlyArray<{ readonly path: string; readonly text: string }>;
   /** How long a pull request is left between looks (D26). */
   readonly lookEvery: string;
@@ -65,6 +77,16 @@ export interface StageLaunch {
   readonly timeout: string;
   readonly agentProfile: AgentProfile;
   readonly toolOverrides: ThreadToolOverrides;
+  /** What the instance offers this stage, read at launch (D37). Absent in older journals. */
+  readonly instanceNote?: string | null;
+  /** The task's images for the stage's first message, as copies its thread claims. */
+  readonly attachments?: ReadonlyArray<ChatAttachment>;
+  /** Every task file by name and where it is stored, for the brief. */
+  readonly files?: ReadonlyArray<{
+    readonly name: string;
+    readonly mimeType: string;
+    readonly path: string;
+  }>;
 }
 
 export interface CriterionVerdict {
@@ -162,13 +184,16 @@ export class FactoryStepPort extends Context.Service<
       step: string,
       event: FactoryEventWrite,
     ) => Op<void>;
-    /** A stage's thread, or with `coordinator` a coordinator turn's, whose `stage` is ignored. */
+    /**
+     * A stage's thread; with `coordinator` a coordinator turn's, whose `stage` is ignored; with
+     * `fixer` the fixer turn for that failed stage.
+     */
     readonly launch: (
       p: FactoryRunPayload,
       definition: FrozenDefinition,
       stage: string,
       setup: RunSetup,
-      role?: "stage" | "coordinator",
+      role?: "stage" | "coordinator" | "fixer",
     ) => Op<StageLaunch>;
     /**
      * The task's worktree on its branch, made from the base branch the first time and found

@@ -195,7 +195,8 @@ describe("FactoryBoard", () => {
     setup([]);
     await using screen = await render(board());
     await screen.getByRole("button", { name: "New task" }).click();
-    const dialog = screen.getByRole("dialog", { name: "New task" });
+    // The dialog is portalled to the page, outside the rendered board.
+    const dialog = browserPage.getByRole("dialog", { name: "New task" });
     await expect.element(dialog).toBeVisible();
 
     await dialog.getByRole("button", { name: "Create task" }).click();
@@ -217,7 +218,38 @@ describe("FactoryBoard", () => {
         }),
       ]),
     );
-    await expect.element(screen.getByRole("dialog", { name: "New task" })).not.toBeInTheDocument();
+    await expect.element(dialog).not.toBeInTheDocument();
+  });
+
+  it("takes files into a new task, removes one, and refuses one over chat's size limit inline", async () => {
+    await browserPage.viewport(2000, 900);
+    setup([]);
+    await using screen = await render(board());
+    await screen.getByRole("button", { name: "New task" }).click();
+    const dialog = browserPage.getByRole("dialog", { name: "New task" });
+    const input = document.getElementById("factory-task-files") as HTMLInputElement;
+    const pick = (files: ReadonlyArray<File>) => {
+      const transfer = new DataTransfer();
+      for (const file of files) transfer.items.add(file);
+      input.files = transfer.files;
+      input.dispatchEvent(new Event("change", { bubbles: true }));
+    };
+    pick([
+      new File(["%PDF-1.4"], "spec.pdf", { type: "application/pdf" }),
+      new File(["a,b"], "orders.csv", { type: "text/csv" }),
+    ]);
+    await expect.element(dialog.getByText("spec.pdf")).toBeVisible();
+    await expect.element(dialog.getByText("orders.csv")).toBeVisible();
+    await dialog.getByRole("button", { name: "Remove orders.csv" }).click();
+    await expect.element(dialog.getByText("orders.csv")).not.toBeInTheDocument();
+
+    pick([
+      new File([new Uint8Array(51 * 1024 * 1024)], "recording.mov", { type: "video/quicktime" }),
+    ]);
+    await expect
+      .element(dialog.getByText("'recording.mov' exceeds the 50 MB attachment limit."))
+      .toBeVisible();
+    await expect.element(dialog.getByText("spec.pdf")).toBeVisible();
   });
 
   it("shows a task held by a usage limit as paused until its reset", async () => {

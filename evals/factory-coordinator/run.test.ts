@@ -28,9 +28,28 @@ describe("factory coordinator grader", () => {
   });
 
   it("matches a question only where the case expects one", () => {
-    const ask = { kind: "ask" as const, stage: null, brief: "Who gets it?", reason: "Looked." };
+    const ask = {
+      kind: "ask" as const,
+      stage: null,
+      brief: "Who gets it?",
+      reason: "Looked.",
+      ownerReason: "business-rule" as const,
+    };
     assert.isTrue(grade(caseOf("review-comment-only-the-owner-can-answer"), ask).matched);
     assert.isFalse(grade(caseOf("clear-task-does-not-ask"), ask).matched);
+  });
+
+  it("refuses a question that names no owner-only reason, as runs do (#46)", () => {
+    const asksToRun = {
+      kind: "ask" as const,
+      stage: null,
+      brief: "Do you approve running the Checks stage next?",
+      reason: "Plan mode is on.",
+    };
+    assert.deepInclude(grade(caseOf("passed-build-runs-checks-without-asking"), asksToRun), {
+      allowed: false,
+      rule: "not-owners-question",
+    });
   });
 
   it("counts no move as refused", () => {
