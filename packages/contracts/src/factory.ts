@@ -93,12 +93,13 @@ export const FactoryOwnerReason = Schema.Literals(FACTORY_OWNER_REASONS);
 export type FactoryOwnerReason = typeof FactoryOwnerReason.Type;
 
 /**
- * Why a task stopped for the owner (D39). The first four are the owner's alone; a spent retry
- * budget and a machine that kept failing are the factory's own failures, counted as such.
+ * Why a task stopped for the owner (D39). The first four and a stage the owner stopped are the
+ * owner's own; a spent retry budget and a machine that kept failing are the factory's failures.
  */
 export const FACTORY_STOP_REASONS = [
   ...FACTORY_OWNER_REASONS,
   "gate",
+  "owner-stopped",
   "retries-spent",
   "machine-failed",
 ] as const;
@@ -107,6 +108,7 @@ export type FactoryStopReason = typeof FactoryStopReason.Type;
 export const FACTORY_OWNER_ONLY_STOP_REASONS: ReadonlyArray<FactoryStopReason> = [
   ...FACTORY_OWNER_REASONS,
   "gate",
+  "owner-stopped",
 ];
 
 /** A judgement call an agent made on its own and recorded instead of asking (D39). */
@@ -383,6 +385,8 @@ export const FactoryOpenQuestion = Schema.Struct({
     Schema.Array(Schema.Struct({ check: Schema.String, name: Schema.String, run: Schema.String })),
   ),
   ownerReason: Schema.optionalKey(FactoryOwnerReason),
+  /** Why it reached the owner (D39). Absent from older servers. */
+  reason: Schema.optionalKey(FactoryStopReason),
   askedAt: IsoDateTime,
 });
 export type FactoryOpenQuestion = typeof FactoryOpenQuestion.Type;

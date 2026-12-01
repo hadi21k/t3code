@@ -1,7 +1,7 @@
 import type { CommitIdentity } from "./FactoryStepPort.ts";
 
 /** Used when neither the settings nor the forge login name anyone, so a commit never stops a task. */
-const FALLBACK_COMMIT_IDENTITY: CommitIdentity = {
+export const FALLBACK_COMMIT_IDENTITY: CommitIdentity = {
   name: "T3 Factory",
   email: "factory@localhost",
 };
@@ -34,8 +34,9 @@ export const identityToSet = (
 ): CommitIdentity | null => configured ?? (gitEmail.length > 0 ? null : FALLBACK_COMMIT_IDENTITY);
 
 /**
- * The git arguments that make one worktree commit as `identity`, leaving the project's own
- * checkout and the machine's identity alone.
+ * The git arguments that make one worktree commit as `identity`. They turn on per-worktree config
+ * for the repository (`extensions.worktreeConfig`), which every checkout of it then reads; the
+ * author itself is set for this worktree only, so the project's checkout keeps its own.
  */
 export const commitIdentityCommands = (
   identity: CommitIdentity,

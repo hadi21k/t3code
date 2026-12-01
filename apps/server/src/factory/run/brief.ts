@@ -41,8 +41,10 @@ const OWNER_REASON_TEXT = [
   `- "sign-in": a sign-in, secret or account only the owner holds.`,
   `- "business-rule": a business rule nobody wrote down in the task, the repository or its docs.`,
   `- "visible-action": an action other people would see (a message, a release, a change to a shared system).`,
-  `A question without one of these never reaches the owner: it comes back to you to decide.`,
 ].join("\n");
+
+/** What run version 4 does with a question that names none (D39). */
+const GATE_TEXT = `A question without one of these never reaches the owner: it comes back to you to decide.`;
 
 /** The run's answer to a stop that names no owner-only reason (D39). */
 const DECIDE_YOURSELF =
@@ -117,6 +119,8 @@ export function buildBrief(input: {
   readonly instanceNote?: string | null;
   /** The stage runs in plan mode, unattended (#46). */
   readonly readOnly?: boolean;
+  /** The run refuses stops with no owner-only reason and records decisions (D39). */
+  readonly ownerGate?: boolean;
   /** The task's files, by where they are stored on the instance. */
   readonly files?: ReadonlyArray<{
     readonly name: string;
@@ -175,7 +179,7 @@ export function buildBrief(input: {
             ]
           : []),
         OWNER_REASON_TEXT,
-        DECISIONS_TEXT,
+        ...(input.ownerGate === true ? [GATE_TEXT, DECISIONS_TEXT] : []),
         stage.criteria === "required"
           ? `Give a verdict with evidence for every acceptance criterion (${setup.criteria.map((c) => c.id).join(", ") || "none"}).`
           : "Give verdicts for the acceptance criteria you checked.",
@@ -196,6 +200,7 @@ export function fixerBrief(input: {
   readonly instanceNote: string | null;
   /** The last fixer turn's question that was not the owner's to answer (D39). */
   readonly refusedQuestion?: string | null;
+  readonly ownerGate?: boolean;
   readonly files?: ReadonlyArray<{
     readonly name: string;
     readonly mimeType: string;
@@ -242,7 +247,7 @@ export function fixerBrief(input: {
         '3. Check that the failing command now passes, then return outcome "fixed" with the cause in one line.',
         `Return outcome "owner" only when the cause is the owner's alone, with the exact question.`,
         OWNER_REASON_TEXT,
-        DECISIONS_TEXT,
+        ...(input.ownerGate === true ? [GATE_TEXT, DECISIONS_TEXT] : []),
         `Return outcome "failed" when you could not find or fix the cause, and say what you tried.`,
         "Never merge a pull request and never push to a main branch.",
       ].join("\n"),

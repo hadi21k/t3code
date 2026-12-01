@@ -331,7 +331,12 @@ export function runOverlayOf(input: RunOverlayInput): CardOverlay {
         ? String(record(asked?.data).text)
         : (ASK_TITLES[kind] ?? "Needs you");
     const reason = asked === null ? null : stopReasonOf(asked.kind, asked.data);
-    const title = reason === "machine-failed" ? "The machine failed" : (ASK_TITLES[kind] ?? text);
+    const title =
+      reason === "machine-failed"
+        ? "The machine failed"
+        : reason === "owner-stopped"
+          ? "Stopped by you"
+          : (ASK_TITLES[kind] ?? text);
     return {
       ...base,
       column: "needs-you",
@@ -519,6 +524,7 @@ export function openQuestionOf(question: RunQuestion | null): FactoryOpenQuestio
       )
     : undefined;
   const ownerReason = FACTORY_OWNER_REASONS.find((reason) => reason === data.ownerReason);
+  const reason = FACTORY_STOP_REASONS.find((entry) => entry === data.reason);
   return {
     name: question.name,
     kind: (question.kind ?? "question") as FactoryOpenQuestion["kind"],
@@ -526,6 +532,7 @@ export function openQuestionOf(question: RunQuestion | null): FactoryOpenQuestio
     choices,
     ...(commands === undefined ? {} : { commands }),
     ...(ownerReason === undefined ? {} : { ownerReason }),
+    ...(reason === undefined ? {} : { reason }),
     askedAt: question.askedAt,
   };
 }

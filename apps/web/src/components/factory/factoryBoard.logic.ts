@@ -143,6 +143,7 @@ export const FACTORY_STOP_REASON_WORDS: Record<FactoryStopReason, string> = {
   "business-rule": msg("A business rule nobody wrote down"),
   "visible-action": msg("An action other people will see"),
   gate: msg("A gate this project or task added"),
+  "owner-stopped": msg("You stopped it"),
   "retries-spent": msg("Retries spent"),
   "machine-failed": msg("The machine kept failing"),
 };

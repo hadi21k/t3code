@@ -12,7 +12,7 @@ import {
 import { Link, useNavigate, useParams, useSearch } from "@tanstack/react-router";
 import { ExternalLinkIcon, FactoryIcon, MessageSquareTextIcon } from "lucide-react";
 import { msg, T, useGT, useMessages, Var } from "gt-react";
-import { useEffect, useEffectEvent } from "react";
+import { useEffect, useEffectEvent, useRef } from "react";
 
 import { WorkspaceBreadcrumbText } from "~/components/WorkspaceBreadcrumb";
 import { Badge } from "~/components/ui/badge";
@@ -208,12 +208,20 @@ function FactoryTask({
     number,
     (page.data?.task.attempt ?? 0) > 0,
   );
-  const cardUpdatedAt = page.data?.task.card.updatedAt ?? null;
+  // What moves the branch or the pull request: a stage finishing, the pull request's state.
+  const workKey =
+    page.data === null
+      ? null
+      : `${page.data.task.stages?.length ?? 0}:${page.data.task.card.pullRequest?.number ?? ""}:${page.data.task.card.pullRequest?.state ?? ""}`;
+  const readWorkKey = useRef(workKey);
   const rereadChanges = useEffectEvent(() => changes.refresh());
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- the run moves the task's branch and pull request, which git and the forge hold, not the board
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- git and the forge hold the branch and pull request, not the board; re-read them only when a stage or the pull request moved
   useEffect(() => {
-    if (cardUpdatedAt !== null) rereadChanges();
-  }, [cardUpdatedAt]);
+    if (workKey === null || readWorkKey.current === workKey) return;
+    const first = readWorkKey.current === null;
+    readWorkKey.current = workKey;
+    if (!first) rereadChanges();
+  }, [workKey]);
   const crumb = (
     <WorkspaceBreadcrumbText className="font-mono">
       {page.data?.task.card.key ?? `#${number}`}

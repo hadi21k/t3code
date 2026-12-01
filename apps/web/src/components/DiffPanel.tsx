@@ -948,8 +948,12 @@ export default function DiffPanel({
   const openDiffFile = (filePath: string) => {
     const repositoryFile = repositoryFileTarget(filePath);
     openDiffFilePrimaryAction({
-      // The file viewer reads below the thread's folder; a repository outside it opens in the editor.
-      threadRef: repositoryFile?.insideThreadFolder === false ? null : panelThreadRef,
+      // The file viewer reads below the thread's folder; a repository outside it, or a checkout
+      // with no thread to hold a file tab, opens in the editor.
+      threadRef:
+        checkout !== undefined || repositoryFile?.insideThreadFolder === false
+          ? null
+          : panelThreadRef,
       filePath: repositoryFile?.insideThreadFolder === false ? repositoryFile.path : filePath,
       activeCwd: repositoryFile?.insideThreadFolder === false ? repositoryFile.cwd : activeCwd,
       repositoryRoot: repositoryFile ? undefined : diffPathRepositoryRoot,

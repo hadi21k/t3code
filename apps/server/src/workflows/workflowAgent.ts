@@ -66,9 +66,15 @@ export interface AgentOptions<A, I> extends AgentLaunch {
 
 /**
  * Why an agent step failed: its turn died under it twice, it never started, the server cancelled
- * it (as a restart does), someone or its timeout stopped it, or it ended without a fitting result.
+ * it (as a restart does), its time ran out, someone stopped it, or it gave no fitting result.
  */
-export type AgentFailure = "died" | "not-started" | "cancelled" | "stopped" | "no-result";
+export type AgentFailure =
+  | "died"
+  | "not-started"
+  | "cancelled"
+  | "timeout"
+  | "stopped"
+  | "no-result";
 
 type Attempt<A> =
   | {
@@ -418,12 +424,14 @@ const attempt = Effect.fn("workflow.agent")(function* <A, I>(
     let stopped = false;
     let died = false;
     let cancelled = false;
+    let late = false;
     for (let correction = 0; turn.failed === undefined; correction++) {
       const result = yield* ended(turn, startedAt, round, correction);
       if (result.ending !== "completed") {
         stopped = result.ending === "stopped";
         died = result.ending === "failed";
         cancelled = stopped && result.detail === "cancelled";
+        late = stopped && result.detail.startsWith("it was not done after");
         problem = `the agent's turn was ${stopped ? "stopped" : "cut short"}: ${result.detail}`;
         break;
       }
@@ -515,9 +523,11 @@ const attempt = Effect.fn("workflow.agent")(function* <A, I>(
               ? "died"
               : cancelled
                 ? "cancelled"
-                : stopped
-                  ? "stopped"
-                  : "no-result",
+                : late
+                  ? "timeout"
+                  : stopped
+                    ? "stopped"
+                    : "no-result",
         ...(turn.failed === undefined ? { thread: threadOf(turn) } : {}),
         ...retried(),
       };

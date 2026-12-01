@@ -61,7 +61,7 @@ const settled = (run: { readonly status: string; readonly detail: string | null 
   run.status === "stopped" ||
   run.status === "completed" ||
   (run.status === "waiting" &&
-    /^(sleep pr:wait|gate:|budget:|question:|commands:|machine:)/.test(run.detail ?? ""));
+    /^(sleep pr:wait|gate:|budget:|question:|commands:|machine:|stopped:)/.test(run.detail ?? ""));
 
 type Harness = Effect.Success<ReturnType<typeof setup>>;
 
@@ -513,5 +513,113 @@ it.effect("a stage killed once is started again at once, and its history says so
     assert.lengthOf(retried, 1);
     assert.isNull(retried[0]!.data.wait);
     assert.include(String(retried[0]!.data.cause), "cut short");
+  }),
+);
+
+it.effect("a stage someone stopped is not started again until the owner resumes it", () =>
+  run(
+    Effect.gen(function* () {
+      const harness = yield* setup(DEFAULT_SETUP, {
+        sealed: true,
+        agents: { build: [{ stopped: "interrupted" }, "pass"] },
+        checks: [],
+      });
+      yield* harness.boot(
+        Effect.gen(function* () {
+          const runId = yield* harness.startTask;
+          const workflows = yield* Workflows.Workflows;
+          const stopped = yield* workflows.waitFor(runId, settled);
+          assert.equal(stopped.detail, "stopped:build:1:1");
+          const events = yield* eventsOf;
+          assert.deepStrictEqual(
+            ownerStopsOf(events).map((stop) => stop.reason),
+            ["owner-stopped"],
+          );
+          assert.isFalse(events.some((event) => event.kind === "stage.retried"));
+          yield* harness.ownerAnswers(runId, "stopped:build:1:1", "retry");
+          yield* harness.waiting(runId, "sleep pr:wait:1:1");
+        }),
+      );
+    }),
+  ),
+);
+
+it.effect("a stage out of time fails like any failed result, with no owner stop", () =>
+  Effect.gen(function* () {
+    const end = yield* replay({
+      sealed: true,
+      agents: { build: [{ stopped: "it was not done after 20 minutes" }, "pass"] },
+      checks: [],
+      // Build has no onFail: a failed Build goes to the fixer, which here finds the cause.
+      fixer: [
+        {
+          outcome: "fixed",
+          cause: "Split the slow step",
+          summary: "",
+          ownerReason: null,
+          question: null,
+        },
+      ],
+    });
+    assert.match(end.detail ?? "", /^sleep pr:wait/);
+    assert.deepStrictEqual(ownerStopsOf(end.events), []);
+    const build = end.events.filter(
+      (event) => event.kind === "stage.finished" && event.data.stage === "build",
+    );
+    assert.deepStrictEqual(
+      build.map((event) => event.data.outcome),
+      ["fail", "pass"],
+    );
+  }),
+);
+
+it.effect("a refused question past the stage's retries reaches the fixer, not the owner", () =>
+  run(
+    Effect.gen(function* () {
+      const question = "Should the export include archived orders?";
+      const harness = yield* setup(DEFAULT_SETUP, {
+        sealed: true,
+        agents: {
+          build: Array.from({ length: 5 }, () => ({ outcome: "blocked" as const, question })),
+        },
+        checks: [],
+        fixer: [
+          {
+            outcome: "fixed",
+            cause: "Decided to leave archived orders out",
+            summary: "",
+            ownerReason: null,
+            question: null,
+          },
+        ],
+      });
+      yield* harness.boot(
+        Effect.gen(function* () {
+          const runId = yield* harness.startTask;
+          yield* harness.waiting(runId, "sleep pr:wait:1:1");
+          const fixer = harness.agents.started.find((start) => start.key.includes("/fixer:"));
+          assert.include(fixer?.prompt ?? "", `You asked: ${question}`);
+          assert.deepStrictEqual(ownerStopsOf(yield* eventsOf), []);
+        }),
+      );
+    }),
+  ),
+);
+
+it.effect("a base that cannot be checked excuses nothing and does not stop the run", () =>
+  Effect.gen(function* () {
+    const end = yield* replay({
+      sealed: true,
+      agents: {},
+      checks: [[{ name: "tests", exitCode: 1 }]],
+      baselineFails: "no common commit with main",
+    });
+    assert.match(end.detail ?? "", /^sleep pr:wait/);
+    assert.deepStrictEqual(
+      end.events
+        .filter((event) => event.kind === "stage.finished" && event.data.stage === "checks")
+        .map((event) => event.data.outcome),
+      ["fail", "pass"],
+    );
   }),
 );

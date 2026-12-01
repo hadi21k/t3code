@@ -34,6 +34,7 @@ import * as FactoryRunStore from "./FactoryRunStore.ts";
 import {
   type CheckCommandResult,
   type CommitIdentity,
+  FactoryStepError,
   FactoryStepPort,
   type PullRequestOpened,
   type ReviewComment,
@@ -94,6 +95,8 @@ export interface Turn {
   readonly dies?: string;
   /** The server cancels the turn, as a restart does. */
   readonly cancelled?: true;
+  /** The turn was stopped with this detail: a person's interrupt, or its timeout. */
+  readonly stopped?: string;
 }
 
 /** A turn worked out when it runs, from the task's worktree and the brief it was given. */
@@ -113,6 +116,8 @@ export interface Script {
   readonly checks: Array<"pass" | "fail" | ReadonlyArray<CommandScript>>;
   /** The check's commands on the base commit (D39); every command passes when absent. */
   readonly baseline?: ReadonlyArray<CommandScript>;
+  /** The base cannot be checked, with this error. */
+  readonly baselineFails?: string;
   /** Stage turns in a real git worktree, for scenarios whose agents commit. */
   readonly git?: boolean;
   /** The instance's commit author (D39); none when absent. */
@@ -203,6 +208,13 @@ const scriptedAgents = (script: Script) => {
             : typeof entry === "function"
               ? entry({ worktree: worktreeOf.get(turn.threadId) ?? "", prompt })
               : entry;
+        if (scripted.stopped !== undefined) {
+          return Effect.succeed<AgentResult>({
+            ending: "stopped",
+            detail: scripted.stopped,
+            reply: "",
+          });
+        }
         if (scripted.cancelled === true) {
           return Effect.succeed<AgentResult>({ ending: "stopped", detail: "cancelled", reply: "" });
         }
@@ -432,13 +444,22 @@ export const setup = Effect.fn("setup")(function* (files: Record<string, string>
             };
           }),
         baselineChecks: () =>
-          Effect.sync(() => {
-            baselineRuns.count += 1;
-            return {
-              commit: "b45e0000c0ffee",
-              commands: (script.baseline ?? [{ name: "tests", exitCode: 0 }]).map(commandResult),
-            };
-          }),
+          script.baselineFails !== undefined
+            ? Effect.fail(
+                new FactoryStepError({
+                  operation: "find the base commit",
+                  detail: script.baselineFails,
+                }),
+              )
+            : Effect.sync(() => {
+                baselineRuns.count += 1;
+                return {
+                  commit: "b45e0000c0ffee",
+                  commands: (script.baseline ?? [{ name: "tests", exitCode: 0 }]).map(
+                    commandResult,
+                  ),
+                };
+              }),
         followUp: (_p, input) =>
           Effect.sync(() => {
             followUps.push(input);
