@@ -57,8 +57,8 @@ export type SendBack =
   | { readonly kind: "result"; readonly record: StageRecord }
   | { readonly kind: "gate"; readonly stage: string; readonly comment: string }
   | { readonly kind: "answer"; readonly question: string; readonly answer: string }
-  /** A stop for the owner that named no owner-only reason (D39). */
-  | { readonly kind: "decide"; readonly question: string }
+  /** A stop for the owner that named no owner-only reason (D39), and what the fixer found. */
+  | { readonly kind: "decide"; readonly question: string; readonly found?: string }
   | {
       readonly kind: "review";
       readonly round: number;
@@ -90,7 +90,13 @@ const sendBackText = (sendBack: SendBack) => {
     case "answer":
       return `You asked: ${sendBack.question}\n\nThe owner answered: ${sendBack.answer}`;
     case "decide":
-      return `You asked: ${sendBack.question}\n\nThis is not the owner's to answer. ${DECIDE_YOURSELF}`;
+      return [
+        `You asked: ${sendBack.question}`,
+        `This is not the owner's to answer. ${DECIDE_YOURSELF}`,
+        ...(sendBack.found === undefined
+          ? []
+          : [`The fixer looked into it and found: ${sendBack.found}`]),
+      ].join("\n\n");
     case "review":
       return [
         `New review comments on the pull request (round ${sendBack.round}). Fix what they ask; the fix is pushed to the same pull request.`,
@@ -198,8 +204,8 @@ export function fixerBrief(input: {
   readonly stage: { readonly title: string; readonly kind: string };
   readonly failures: ReadonlyArray<StageRecord>;
   readonly instanceNote: string | null;
-  /** The last fixer turn's question that was not the owner's to answer (D39). */
-  readonly refusedQuestion?: string | null;
+  /** A question that was not the owner's to answer (D39), and who asked it. */
+  readonly refusedQuestion?: { readonly text: string; readonly from: string } | null;
   readonly ownerGate?: boolean;
   readonly files?: ReadonlyArray<{
     readonly name: string;
@@ -234,8 +240,8 @@ export function fixerBrief(input: {
       ? []
       : [
           section(
-            "Your last question",
-            `You asked: ${input.refusedQuestion}\n\nThis is not the owner's to answer. ${DECIDE_YOURSELF}`,
+            "A question that is not the owner's",
+            `${input.refusedQuestion.from} asked: ${input.refusedQuestion.text}\n\nThis is not the owner's to answer. ${DECIDE_YOURSELF}`,
           ),
         ]),
     section(

@@ -212,7 +212,13 @@ function FactoryTask({
   const workKey =
     page.data === null
       ? null
-      : `${page.data.task.stages?.length ?? 0}:${page.data.task.card.pullRequest?.number ?? ""}:${page.data.task.card.pullRequest?.state ?? ""}`;
+      : [
+          page.data.task.attempt,
+          // An older server sends no stage list: any card change may then move the work.
+          page.data.task.stages?.length ?? page.data.task.card.updatedAt,
+          page.data.task.card.pullRequest?.number ?? "",
+          page.data.task.card.pullRequest?.state ?? "",
+        ].join(":");
   const readWorkKey = useRef(workKey);
   const rereadChanges = useEffectEvent(() => changes.refresh());
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- git and the forge hold the branch and pull request, not the board; re-read them only when a stage or the pull request moved

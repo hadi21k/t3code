@@ -413,8 +413,10 @@ export const setup = Effect.fn("setup")(function* (files: Record<string, string>
         identify: (worktree, identity) =>
           Effect.sync(() => {
             if (script.git !== true) return;
-            const own = bareGit(["config", "user.email"], worktree).stdout.trim();
-            const chosen = identityToSet(identity, own);
+            const chosen = identityToSet(identity, {
+              name: bareGit(["config", "user.name"], worktree).stdout.trim(),
+              email: bareGit(["config", "user.email"], worktree).stdout.trim(),
+            });
             if (chosen === null) return;
             for (const args of commitIdentityCommands(chosen)) bareGit(args, worktree);
           }),

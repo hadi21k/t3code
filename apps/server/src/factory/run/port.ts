@@ -16,12 +16,7 @@ import { ProcessRunner } from "../../processRunner.ts";
 import * as ServerSettings from "../../serverSettings.ts";
 import { FactoryStore } from "../FactoryStore.ts";
 import { FactoryTaskFiles } from "../FactoryTaskFiles.ts";
-import {
-  commitIdentityCommands,
-  FALLBACK_COMMIT_IDENTITY,
-  identityFromForgeUser,
-  identityToSet,
-} from "./commitIdentity.ts";
+import { commitIdentityCommands, identityFromForgeUser, identityToSet } from "./commitIdentity.ts";
 import { coordinatorStageOf, fixerStageOf, pluginSkillsOf, stageLaunchOf } from "./agentProfile.ts";
 import { diffRangeOf, worktreePathOf } from "./FactoryChanges.ts";
 import { FactoryForge } from "./FactoryForge.ts";
@@ -206,14 +201,8 @@ export const layer = Layer.effect(
       );
       const typed = { name: current.factoryCommitName, email: current.factoryCommitEmail };
       if (typed.name.length > 0 && typed.email.length > 0) return typed;
-      // What the owner typed stays; the forge login only fills what is empty.
-      const partial =
-        typed.name.length > 0 || typed.email.length > 0
-          ? {
-              name: typed.name.length > 0 ? typed.name : FALLBACK_COMMIT_IDENTITY.name,
-              email: typed.email.length > 0 ? typed.email : FALLBACK_COMMIT_IDENTITY.email,
-            }
-          : null;
+      // What the owner typed stays; the forge login, then git in the worktree, fill the rest.
+      const partial = typed.name.length > 0 || typed.email.length > 0 ? typed : null;
       if (FAKE_FORGE) return partial;
       const login = yield* runner
         .run({ command: "gh", args: ["api", "user"], timeout: "20 seconds" })
@@ -444,11 +433,14 @@ export const layer = Layer.effect(
           runner
             .run({ command: "git", args, cwd: worktree })
             .pipe(Effect.mapError(failed(`run git ${args[0]}`)));
-        const own = yield* git(["config", "user.email"]);
-        const chosen = identityToSet(
-          identity,
-          Number(own.code ?? 1) === 0 ? own.stdout.trim() : "",
-        );
+        const value = (key: string) =>
+          git(["config", key]).pipe(
+            Effect.map((out) => (Number(out.code ?? 1) === 0 ? out.stdout.trim() : "")),
+          );
+        const chosen = identityToSet(identity, {
+          name: yield* value("user.name"),
+          email: yield* value("user.email"),
+        });
         if (chosen === null) return;
         for (const args of commitIdentityCommands(chosen)) {
           const set = yield* git(args);
@@ -496,50 +488,33 @@ export const layer = Layer.effect(
             factoryHome,
             "baselines",
             p.projectId,
-            `${commit}-${definition.commandsHash.slice(0, 16)}-${check}.json`,
+            // `v2`: results kept before a base failure could count as unknown are not reused.
+            `v2-${commit}-${definition.commandsHash.slice(0, 16)}-${check}.json`,
           );
           const kept = yield* fileSystem.readFileString(cached).pipe(Effect.option);
           const parsed = Option.flatMap(kept, decodeJson);
           if (Option.isSome(parsed)) return parsed.value as BaselineRun;
-          // Run in the task's own worktree, set back to the base commit for the run, so the base
-          // gets the same installed dependencies and build output the task's checks had. The
-          // task's uncommitted work is put aside and restored after; ignored files stay.
-          const branch = (yield* git(["rev-parse", "--abbrev-ref", "HEAD"])).stdout.trim();
-          const dirty = (yield* git(["status", "--porcelain"])).stdout.trim().length > 0;
-          if (dirty) {
-            const stashed = yield* git([
-              "stash",
-              "push",
-              "--include-untracked",
-              "-m",
-              "factory: base check",
-            ]);
-            if (Number(stashed.code ?? 1) !== 0) {
-              return yield* new FactoryStepError({
-                operation: "put the task's work aside",
-                detail: stashed.stderr.trim(),
-              });
-            }
-          }
-          const restore = Effect.gen(function* () {
-            yield* git(["checkout", "-f", branch]);
-            yield* git(["clean", "-fd"]);
-            if (dirty) yield* git(["stash", "pop"]);
-          }).pipe(Effect.ignore);
-          const moved = yield* git(["checkout", "--detach", commit]);
-          if (Number(moved.code ?? 1) !== 0) {
-            yield* restore;
+          // A checkout of its own: the task's worktree is never moved off its branch.
+          const folder = path.join(factoryHome, "baselines", "worktrees", `${runId}-${check}`);
+          yield* fileSystem
+            .remove(folder, { recursive: true })
+            .pipe(Effect.orElseSucceed(() => undefined));
+          yield* git(["worktree", "prune"]);
+          const added = yield* git(["worktree", "add", "--detach", folder, commit]);
+          if (Number(added.code ?? 1) !== 0) {
             return yield* new FactoryStepError({
               operation: "check out the base commit",
-              detail: moved.stderr.trim(),
+              detail: added.stderr.trim(),
             });
           }
           const commands = yield* runCommands(
             definition.checks[check] ?? [],
-            worktree,
+            folder,
             path.join(factoryHome, "logs", p.taskId, runId),
             `baseline-${commit.slice(0, 12)}`,
-          ).pipe(Effect.ensuring(restore));
+          ).pipe(
+            Effect.ensuring(git(["worktree", "remove", "--force", folder]).pipe(Effect.ignore)),
+          );
           const run: BaselineRun = { commit, commands };
           yield* fileSystem.makeDirectory(path.dirname(cached), { recursive: true }).pipe(
             Effect.andThen(encodeJson(run)),

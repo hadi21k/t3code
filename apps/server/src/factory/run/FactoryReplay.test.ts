@@ -598,7 +598,15 @@ it.effect("a refused question past the stage's retries reaches the fixer, not th
           const runId = yield* harness.startTask;
           yield* harness.waiting(runId, "sleep pr:wait:1:1");
           const fixer = harness.agents.started.find((start) => start.key.includes("/fixer:"));
-          assert.include(fixer?.prompt ?? "", `You asked: ${question}`);
+          assert.include(fixer?.prompt ?? "", `The Build stage asked: ${question}`);
+          // The stage learns what the fixer found, and decides instead of asking again.
+          const fixerAt = harness.agents.started.findIndex((start) =>
+            start.key.includes("/fixer:"),
+          );
+          const rerun = harness.agents.started
+            .slice(fixerAt + 1)
+            .find((start) => start.key.includes("/stage:build:"));
+          assert.include(rerun?.prompt ?? "", "The fixer looked into it and found");
           assert.deepStrictEqual(ownerStopsOf(yield* eventsOf), []);
         }),
       );
@@ -615,6 +623,25 @@ it.effect("a base that cannot be checked excuses nothing and does not stop the r
       baselineFails: "no common commit with main",
     });
     assert.match(end.detail ?? "", /^sleep pr:wait/);
+    assert.deepStrictEqual(
+      end.events
+        .filter((event) => event.kind === "stage.finished" && event.data.stage === "checks")
+        .map((event) => event.data.outcome),
+      ["fail", "pass"],
+    );
+  }),
+);
+
+it.effect("a check missing on the bare base excuses nothing", () =>
+  Effect.gen(function* () {
+    const end = yield* replay({
+      sealed: true,
+      agents: {},
+      checks: [[{ name: "tests", exitCode: 1, tail: "1 failed" }]],
+      baseline: [{ name: "tests", exitCode: 127, tail: "sh: 1: vitest: not found" }],
+    });
+    assert.match(end.detail ?? "", /^sleep pr:wait/);
+    assert.isFalse(end.events.some((event) => event.kind === "check.pre-existing"));
     assert.deepStrictEqual(
       end.events
         .filter((event) => event.kind === "stage.finished" && event.data.stage === "checks")

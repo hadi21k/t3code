@@ -104,6 +104,8 @@ interface Position {
   readonly decisions: Array<{ readonly stage: string; readonly text: string }>;
   /** Checks that already fail on the base commit (D39). */
   readonly preExisting: Array<PreExistingCheck>;
+  /** The cause the last fixer turn found and fixed. */
+  fixerFound: string | null;
 }
 
 /** The owner-only reason a stop names, or null when it names none (D39). */
@@ -492,19 +494,23 @@ export const factoryTask = (port: FactoryStepPort["Service"], version: 1 | 2 | 3
       });
     }
     const worktree = yield* worktreeOf(p, setup, pos);
-    const brief = buildBrief({
-      definition,
-      setup,
-      stage,
-      latest: pos.latest,
-      sendBack: pos.sendBack,
-      continuing: continuing !== undefined,
-      note: pos.note,
-      instanceNote: launch.instanceNote ?? null,
-      ...(launch.files === undefined ? {} : { files: launch.files }),
-      readOnly: launch.interactionMode === "plan",
-      ownerGate: gated,
-    });
+    const briefFor = (onThread: boolean) =>
+      buildBrief({
+        definition,
+        setup,
+        stage,
+        latest: pos.latest,
+        sendBack: pos.sendBack,
+        continuing: onThread,
+        note: pos.note,
+        instanceNote: launch.instanceNote ?? null,
+        ...(launch.files === undefined ? {} : { files: launch.files }),
+        readOnly: launch.interactionMode === "plan",
+        ownerGate: gated,
+      });
+    const brief = briefFor(continuing !== undefined);
+    // A new thread, when the stage's own one is dropped, needs the whole task again.
+    const newThreadBrief = continuing === undefined ? brief : briefFor(false);
     pos.note = null;
     const options = (thread: string | undefined, text: string) => ({
       brief: text,
@@ -556,6 +562,8 @@ export const factoryTask = (port: FactoryStepPort["Service"], version: 1 | 2 | 3
     } else {
       // D39: a turn the machine cut short (a crash, a kill, a restart) is retried on its own,
       // on the same thread when one was made, before the owner hears of it.
+      // The thread a retry goes back to; dropped for good once it cannot be continued.
+      let home = continuing;
       let thread = continuing;
       let text = brief;
       let retries = 0;
@@ -598,8 +606,9 @@ export const factoryTask = (port: FactoryStepPort["Service"], version: 1 | 2 | 3
             reason: "owner-stopped",
           });
           retries = 0;
+          home = undefined;
           thread = undefined;
-          text = brief;
+          text = newThreadBrief;
           continue;
         }
         if (
@@ -648,12 +657,17 @@ export const factoryTask = (port: FactoryStepPort["Service"], version: 1 | 2 | 3
           retries = 0;
         }
         // A thread that cannot be continued (deleted, say) gives way to a new one.
-        const lost = tried.cause === "not-started" && thread !== undefined;
-        thread = lost ? undefined : (tried.thread?.threadId ?? continuing);
+        if (tried.cause === "not-started" && thread !== undefined) home = undefined;
+        thread =
+          tried.cause === "not-started" && thread !== undefined
+            ? undefined
+            : (tried.thread?.threadId ?? home);
         text =
-          thread === undefined || tried.thread === undefined
-            ? brief
-            : machineResumeBrief(tried.reason);
+          thread === undefined
+            ? newThreadBrief
+            : tried.thread === undefined
+              ? brief
+              : machineResumeBrief(tried.reason);
       }
     }
     yield* step(
@@ -676,8 +690,8 @@ export const factoryTask = (port: FactoryStepPort["Service"], version: 1 | 2 | 3
     setup: RunSetup,
     stage: FrozenStage,
     pos: Position,
-    /** A question of the last fixer turn that was not the owner's (D39). */
-    refusedQuestion: string | null,
+    /** A question that was not the owner's (D39), and who asked it. */
+    refusedQuestion: { readonly text: string; readonly from: string } | null,
   ) {
     const k = bump(pos.fixes, stage.name);
     const name = `fixer:${stage.name}:${k}`;
@@ -750,6 +764,7 @@ export const factoryTask = (port: FactoryStepPort["Service"], version: 1 | 2 | 3
     }
     if (value === null || outcome === "failed") return false;
     if (outcome === "fixed") {
+      pos.fixerFound = value.cause;
       if (gated) {
         yield* recordDecisions(
           p,
@@ -833,6 +848,7 @@ export const factoryTask = (port: FactoryStepPort["Service"], version: 1 | 2 | 3
     let failed = run.commands.filter((command) => command.required && command.exitCode !== 0);
     let outcome = run.outcome;
     const excused: Array<string> = [];
+    let baseUnknown: string | null = null;
     if (gated && worktree !== null && failed.length > 0) {
       // D39: a check that already fails on the commit the task started from is not the task's.
       const checked = yield* within(
@@ -852,9 +868,19 @@ export const factoryTask = (port: FactoryStepPort["Service"], version: 1 | 2 | 3
         ),
       );
       const base: BaselineRun = "unknown" in checked ? { commit: "", commands: [] } : checked;
+      if ("unknown" in checked) baseUnknown = checked.unknown;
+      // A command missing on the bare base (126, 127) or out of time there says nothing about
+      // the base's code, so it excuses nothing.
       const failing = new Set(
         base.commands
-          .filter((command) => command.required && command.exitCode !== 0)
+          .filter(
+            (command) =>
+              command.required &&
+              command.exitCode !== 0 &&
+              command.exitCode !== null &&
+              command.exitCode !== 126 &&
+              command.exitCode !== 127,
+          )
           .map((command) => command.name),
       );
       for (const command of failed.filter((entry) => failing.has(entry.name))) {
@@ -902,9 +928,12 @@ export const factoryTask = (port: FactoryStepPort["Service"], version: 1 | 2 | 3
                 ? []
                 : [`Already failing on the base, so not counted: ${excused.join(", ")}.`]),
             ].join(" "),
-      findings: failed.map(
-        (command) => `${command.name} exited ${command.exitCode}:\n${command.tail}`,
-      ),
+      findings: [
+        ...failed.map((command) => `${command.name} exited ${command.exitCode}:\n${command.tail}`),
+        ...(baseUnknown === null
+          ? []
+          : [`The base could not be checked, so no failure was excused: ${baseUnknown}`]),
+      ],
       criteria: [],
       question: null,
       threadId: null,
@@ -961,6 +990,7 @@ export const factoryTask = (port: FactoryStepPort["Service"], version: 1 | 2 | 3
       note: null,
       decisions: [],
       preExisting: [],
+      fixerFound: null,
     };
     const next = (situation: Situation, happened: CoordinatorEvent) =>
       decide(p, run.id, definition, setup, pos, situation, happened);
@@ -1222,7 +1252,9 @@ export const factoryTask = (port: FactoryStepPort["Service"], version: 1 | 2 | 3
             setup,
             stage,
             pos,
-            refused ? (record.question ?? null) : null,
+            refused && record.question !== null
+              ? { text: record.question, from: `The ${stage.title} stage` }
+              : null,
           );
           // D39: a fixer question with no owner-only reason goes back to the fixer to decide.
           while (
@@ -1230,13 +1262,25 @@ export const factoryTask = (port: FactoryStepPort["Service"], version: 1 | 2 | 3
             fixed.kind === "decide" &&
             (pos.fixes.get(stage.name) ?? 0) < FIXER_ROUNDS
           ) {
-            fixed = yield* runFixer(p, run.id, definition, setup, stage, pos, fixed.question);
+            fixed = yield* runFixer(p, run.id, definition, setup, stage, pos, {
+              text: fixed.question,
+              from: "You",
+            });
           }
           if (typeof fixed === "object" && fixed.kind === "decide") fixed = false;
           if (fixed !== false) {
             // The cause is gone or answered: the same stage runs again with a fresh budget.
             bump(pos.grants, stage.name);
-            pos.sendBack = fixed === true ? null : fixed;
+            pos.sendBack =
+              fixed !== true
+                ? fixed
+                : refused
+                  ? {
+                      kind: "decide",
+                      question: record.question ?? `${stage.title} needs an answer`,
+                      ...(pos.fixerFound === null ? {} : { found: pos.fixerFound }),
+                    }
+                  : null;
             pos.stage = stage.name;
             continue;
           }
