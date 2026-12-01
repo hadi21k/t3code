@@ -1,10 +1,8 @@
+import { FactoryOwnerReason } from "@t3tools/contracts";
 import * as Schema from "effect/Schema";
 
 import type { FrozenDefinition, FrozenStage } from "./frozen.ts";
 import type { ReviewComment, RunSetup, StageRecord } from "./FactoryStepPort.ts";
-
-/** Why a task needs its owner (D37); gates and spent budgets carry their own kind. */
-const OWNER_REASONS = ["sign-in", "business-rule", "visible-action"] as const;
 
 /** What every agent stage returns (factory-format 4.2). */
 export const AgentStageResult = Schema.Struct({
@@ -20,7 +18,7 @@ export const AgentStageResult = Schema.Struct({
   findings: Schema.Array(Schema.String),
   question: Schema.NullOr(Schema.String),
   /** Why only the owner can answer a blocked result (D37). */
-  ownerReason: Schema.optional(Schema.NullOr(Schema.Literals(OWNER_REASONS))),
+  ownerReason: Schema.optional(Schema.NullOr(FactoryOwnerReason)),
 });
 export type AgentStageResult = typeof AgentStageResult.Type;
 
@@ -30,7 +28,7 @@ export const FixerResult = Schema.Struct({
   /** The cause in one line, as the task's history shows it. */
   cause: Schema.String,
   summary: Schema.String,
-  ownerReason: Schema.NullOr(Schema.Literals(OWNER_REASONS)),
+  ownerReason: Schema.NullOr(FactoryOwnerReason),
   question: Schema.NullOr(Schema.String),
 });
 export type FixerResult = typeof FixerResult.Type;
@@ -101,6 +99,12 @@ export function buildBrief(input: {
   readonly note?: string | null;
   /** What the instance offers this stage (D37), read at its launch. */
   readonly instanceNote?: string | null;
+  /** The task's files, by where they are stored on the instance. */
+  readonly files?: ReadonlyArray<{
+    readonly name: string;
+    readonly mimeType: string;
+    readonly path: string;
+  }>;
 }): string {
   const { setup, stage } = input;
   const parts: Array<string> = [];
@@ -120,6 +124,17 @@ export function buildBrief(input: {
         ].join("\n"),
       ),
     );
+    if (input.files !== undefined && input.files.length > 0) {
+      parts.push(
+        section(
+          "Files attached to the task",
+          [
+            "Open them from these paths; images also came with this message.",
+            ...input.files.map((file) => `- ${file.name} (${file.mimeType}): ${file.path}`),
+          ].join("\n"),
+        ),
+      );
+    }
     for (const name of stage.inputs) {
       const record = input.latest[name];
       if (record !== undefined) parts.push(section(`Latest result of ${name}`, recordText(record)));

@@ -14,6 +14,7 @@ import * as ProviderAdapterRegistry from "../../orchestration-v2/ProviderAdapter
 import { ProcessRunner } from "../../processRunner.ts";
 import * as ServerSettings from "../../serverSettings.ts";
 import { FactoryStore } from "../FactoryStore.ts";
+import { FactoryTaskFiles } from "../FactoryTaskFiles.ts";
 import { coordinatorStageOf, fixerStageOf, pluginSkillsOf, stageLaunchOf } from "./agentProfile.ts";
 import { diffRangeOf, worktreePathOf } from "./FactoryChanges.ts";
 import { FactoryForge } from "./FactoryForge.ts";
@@ -60,6 +61,7 @@ export const layer = Layer.effect(
     const runs = yield* FactoryRunStore;
     const forge = yield* FactoryForge;
     const runner = yield* ProcessRunner;
+    const taskFiles = yield* FactoryTaskFiles;
     const settings = yield* ServerSettings.ServerSettingsService;
     const config = yield* ServerConfig.ServerConfig;
     const projects = yield* ProjectStore.ProjectStoreV2;
@@ -185,6 +187,7 @@ export const layer = Layer.effect(
           enabledGates: task.value.extraGates,
           commandsApproved: approved === definition.commandsHash,
           sealed: current.factorySealedInstance,
+          attachments: task.value.attachments,
           context,
           lookEvery: LOOK_EVERY,
         };
@@ -262,12 +265,15 @@ export const layer = Layer.effect(
         });
         // The coordinator only reads the record; a stage that does the work gets the note.
         if (role === "coordinator" || launch.blocked !== null) return launch;
+        const stageFiles = yield* taskFiles.forStage(setup.attachments ?? []);
         return {
           ...launch,
           instanceNote: yield* probeInstance(runner, {
             runtimeMode: launch.runtimeMode,
             fakeForge: FAKE_FORGE,
           }),
+          ...(stageFiles.images.length === 0 ? {} : { attachments: stageFiles.images }),
+          ...(stageFiles.files.length === 0 ? {} : { files: stageFiles.files }),
         };
       }),
       prepareWorktree: Effect.fn("FactoryStepPort.prepareWorktree")(function* (p, setup) {

@@ -1,7 +1,7 @@
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { assert, it } from "@effect/vitest";
-import { FactoryTaskId, ProjectId } from "@t3tools/contracts";
+import { ChatAttachmentId, FactoryTaskId, ProjectId } from "@t3tools/contracts";
 import * as NodeSqliteClient from "@t3tools/shared/nodeSqliteClient";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
@@ -28,7 +28,12 @@ import { coordinatorStageOf, fixerStageOf, stageLaunchOf } from "./agentProfile.
 import type { FixerResult } from "./brief.ts";
 import type { CoordinatorMove } from "./coordinator.ts";
 import * as FactoryRunStore from "./FactoryRunStore.ts";
-import { FactoryStepPort, type PullRequestOpened, type ReviewComment } from "./FactoryStepPort.ts";
+import {
+  FactoryStepPort,
+  type PullRequestOpened,
+  type ReviewComment,
+  type StageLaunch,
+} from "./FactoryStepPort.ts";
 import { factoryTask } from "./factoryTask.ts";
 import { applyRunOverrides, filesOf, freezeDefinition, storeFiles } from "./frozen.ts";
 import type { RunOverrides } from "./FactoryStepPort.ts";
@@ -87,6 +92,8 @@ interface Script {
   readonly sealed?: boolean;
   /** The fixer's results in order; past the end, it could not fix it. */
   readonly fixer?: Array<FixerResult>;
+  /** The task's files as each stage launch gets them. */
+  readonly files?: Pick<StageLaunch, "attachments" | "files">;
 }
 
 /** A provider instance that does not apply agent profiles, for a launch that must be refused. */
@@ -244,8 +251,9 @@ const setup = Effect.fn("setup")(function* (files: Record<string, string>, scrip
             })
             .pipe(Effect.asVoid, Effect.orDie),
         launch: (_p, frozen, stage, _setup, role = "stage") =>
-          Effect.succeed(
-            stageLaunchOf({
+          Effect.succeed({
+            ...(role === "coordinator" ? {} : (script.files ?? {})),
+            ...stageLaunchOf({
               definition: frozen,
               stage:
                 role === "coordinator"
@@ -265,7 +273,7 @@ const setup = Effect.fn("setup")(function* (files: Record<string, string>, scrip
                 deniedTools: factoryDeniedToolNames(),
               },
             }),
-          ),
+          }),
         prepareWorktree: (_p, setup) => Effect.succeed(`/worktrees/${setup.branch}`),
         recordStage: (p, runId, step, record) =>
           runs
@@ -1559,6 +1567,49 @@ it.effect("on an unsealed instance a spent budget stops for the owner with no fi
       );
     }),
   ),
+);
+
+it.effect(
+  "each stage's first message carries the task's images, and its brief lists every file",
+  () =>
+    run(
+      Effect.gen(function* () {
+        const image = {
+          type: "image" as const,
+          id: ChatAttachmentId.make("pending-11111111-1111-4111-8111-111111111111-png"),
+          name: "mockup.png",
+          mimeType: "image/png",
+          sizeBytes: 11,
+        };
+        const harness = yield* setup(DEFAULT_SETUP, {
+          agents: {},
+          checks: [],
+          files: {
+            attachments: [image],
+            files: [
+              { name: "mockup.png", mimeType: "image/png", path: "/state/attachments/a.png" },
+              { name: "spec.pdf", mimeType: "application/pdf", path: "/state/attachments/b.pdf" },
+            ],
+          },
+        });
+        harness.approvedCommands.hash = harness.definition.commandsHash;
+        yield* harness.boot(
+          Effect.gen(function* () {
+            const runId = yield* harness.startTask;
+            yield* harness.waiting(runId, "sleep pr:wait:1:1");
+            const stages = harness.agents.started.filter((start) => start.key.includes("/stage:"));
+            for (const start of stages) {
+              assert.deepEqual(start.launch?.attachments, [image]);
+              assert.include(start.prompt, "spec.pdf (application/pdf): /state/attachments/b.pdf");
+            }
+            const coordinator = harness.agents.started.find((start) =>
+              start.key.includes("/coordinator:"),
+            );
+            assert.isUndefined(coordinator?.launch?.attachments);
+          }),
+        );
+      }),
+    ),
 );
 
 it.effect("version 1 runs started before the coordinator keep the fixed path", () =>

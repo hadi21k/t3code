@@ -413,6 +413,7 @@ export const factoryTask = (port: FactoryStepPort["Service"], version: 1 | 2 | 3
       continuing: continuing !== undefined,
       note: pos.note,
       instanceNote: launch.instanceNote ?? null,
+      ...(launch.files === undefined ? {} : { files: launch.files }),
     });
     pos.note = null;
     const result = yield* within(
@@ -432,6 +433,7 @@ export const factoryTask = (port: FactoryStepPort["Service"], version: 1 | 2 | 3
               interactionMode: launch.interactionMode,
               agentProfile: launch.agentProfile,
               toolOverrides: launch.toolOverrides,
+              ...(launch.attachments === undefined ? {} : { attachments: launch.attachments }),
               workspace: {
                 type: "existing_worktree" as const,
                 worktreePath: worktree,

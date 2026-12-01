@@ -242,6 +242,18 @@ export function FactoryNeedsYou({
     toastManager.add({ type: "success", title: doneText[choice.value] });
   };
 
+  const why =
+    question.kind === "gate"
+      ? gt("A gate this project or task added")
+      : question.kind === "commands"
+        ? gt("New check commands to approve")
+        : question.kind === "budget"
+          ? gt("Retries spent")
+          : question.ownerReason === "sign-in"
+            ? gt("A sign-in, secret or setting only you hold")
+            : question.ownerReason === "visible-action"
+              ? gt("An action other people will see")
+              : gt("A business rule nobody wrote down");
   const error = missing === null ? undefined : missingText[missing];
   return (
     <section
@@ -253,6 +265,9 @@ export function FactoryNeedsYou({
         {question.title}
       </h2>
       <div className="flex flex-col gap-2.5 p-3.5">
+        <p className="font-medium text-xs" data-testid="factory-needs-you-why">
+          {why}
+        </p>
         <p className="text-muted-foreground text-xs">
           {source === null ? (
             <T>

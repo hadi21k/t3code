@@ -1,4 +1,9 @@
-import { type AgentProfile, RuntimeMode, type ThreadToolOverrides } from "@t3tools/contracts";
+import {
+  type AgentProfile,
+  type ChatAttachment,
+  RuntimeMode,
+  type ThreadToolOverrides,
+} from "@t3tools/contracts";
 import * as Context from "effect/Context";
 import type * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
@@ -54,6 +59,8 @@ export interface RunSetup {
    * and technical failures go to the fixer. Absent in setups journaled before version 3.
    */
   readonly sealed?: boolean;
+  /** The task's files as it started. Absent in setups journaled before them. */
+  readonly attachments?: ReadonlyArray<ChatAttachment>;
   readonly context: ReadonlyArray<{ readonly path: string; readonly text: string }>;
   /** How long a pull request is left between looks (D26). */
   readonly lookEvery: string;
@@ -72,6 +79,14 @@ export interface StageLaunch {
   readonly toolOverrides: ThreadToolOverrides;
   /** What the instance offers this stage, read at launch (D37). Absent in older journals. */
   readonly instanceNote?: string | null;
+  /** The task's images for the stage's first message, as copies its thread claims. */
+  readonly attachments?: ReadonlyArray<ChatAttachment>;
+  /** Every task file by name and where it is stored, for the brief. */
+  readonly files?: ReadonlyArray<{
+    readonly name: string;
+    readonly mimeType: string;
+    readonly path: string;
+  }>;
 }
 
 export interface CriterionVerdict {

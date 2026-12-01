@@ -223,7 +223,12 @@ const make = Effect.gen(function* () {
           ...(input.launch?.agentProfile === undefined
             ? {}
             : { agentProfile: input.launch.agentProfile }),
-          initialMessage: { messageId, text: input.prompt, attachments: [], ...outputSchema },
+          initialMessage: {
+            messageId,
+            text: input.prompt,
+            attachments: input.launch?.attachments ?? [],
+            ...outputSchema,
+          },
           createdBy: "system",
           creationSource: "server",
           workflowRun: { environmentId: here, ...input.origin },

@@ -28,6 +28,7 @@ import {
 import * as FactoryDefinitions from "./FactoryDefinitions.ts";
 import { decideFactoryOverrides } from "./FactoryOverrides.ts";
 import * as FactoryStore from "./FactoryStore.ts";
+import { FactoryTaskFiles } from "./FactoryTaskFiles.ts";
 
 /** Who sent a command: the authenticated client session the WebSocket handler holds. */
 export interface FactorySession {
@@ -93,6 +94,7 @@ const stale = () =>
 const make = Effect.gen(function* () {
   const store = yield* FactoryStore.FactoryStore;
   const definitions = yield* FactoryDefinitions.FactoryDefinitions;
+  const files = yield* FactoryTaskFiles;
 
   const enabledProject = Effect.fn("FactoryTasks.enabledProject")(function* (
     projectId: FactoryProjectContext["projectId"],
@@ -157,6 +159,7 @@ const make = Effect.gen(function* () {
       );
       const baseBranch =
         input.baseBranch ?? (yield* definitions.currentBranch(project.workspaceRoot));
+      const attachments = yield* files.keep(input.attachments ?? []);
       const { task, sequence } = yield* store.createTask(
         {
           projectId: project.projectId,
@@ -165,6 +168,7 @@ const make = Effect.gen(function* () {
           criteria,
           priority: input.priority ?? "normal",
           labels: input.labels ?? [],
+          attachments,
           repository: project.title,
           baseBranch,
           state,
@@ -205,15 +209,22 @@ const make = Effect.gen(function* () {
       yield* enabledProject(task.projectId);
       if (task.revision !== input.expectedRevision) return yield* stale();
       const patch = input.patch;
-      const basisFields = ["description", "acceptanceCriteria", "baseBranch"] as const;
+      const basisFields = [
+        "description",
+        "acceptanceCriteria",
+        "attachments",
+        "baseBranch",
+      ] as const;
       // A running task's brief was frozen at start; only its title, priority and labels change.
       if (task.state === "started" && basisFields.some((field) => patch[field] !== undefined))
         return yield* new FactoryRequestError({
           reason: "move-refused",
           refusal: "locked-while-running",
           message:
-            "The description, acceptance criteria and base branch are fixed while the task runs.",
+            "The description, acceptance criteria, files and base branch are fixed while the task runs.",
         });
+      const attachments =
+        patch.attachments === undefined ? undefined : yield* files.keep(patch.attachments);
       let criteria: ReadonlyArray<FactoryCriterion> | undefined;
       let criteriaIssued: number | undefined;
       if (patch.acceptanceCriteria !== undefined) {
@@ -258,6 +269,7 @@ const make = Effect.gen(function* () {
           ...(criteria === undefined ? {} : { criteria }),
           ...(patch.priority === undefined ? {} : { priority: patch.priority }),
           ...(patch.labels === undefined ? {} : { labels: patch.labels }),
+          ...(attachments === undefined ? {} : { attachments }),
           ...(patch.baseBranch === undefined ? {} : { baseBranch: patch.baseBranch }),
         },
         {
@@ -275,6 +287,10 @@ const make = Effect.gen(function* () {
         (updated, sequence) => ({ sequence, replayed: false, revision: updated.revision }),
       );
       if (Option.isNone(changed)) return yield* stale();
+      if (attachments !== undefined) {
+        const kept = new Set(attachments.map((attachment) => attachment.id));
+        yield* files.drop(task.attachments.filter((attachment) => !kept.has(attachment.id)));
+      }
       return {
         sequence: changed.value.sequence,
         replayed: false,

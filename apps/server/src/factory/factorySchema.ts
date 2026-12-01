@@ -216,10 +216,20 @@ const step002FactoryRuns = Effect.gen(function* () {
   `;
 });
 
+const step003FactoryTaskAttachments = Effect.gen(function* () {
+  const sql = yield* SqlClient.SqlClient;
+  // The task's files as chat attachments (`ChatAttachment`), stored where chat keeps its own.
+  yield* sql`
+    ALTER TABLE factory_tasks ADD COLUMN attachments_json TEXT NOT NULL DEFAULT '[]'
+      CHECK (json_valid(attachments_json))
+  `;
+});
+
 /** Applied in order, each in its own transaction; a name is never reused or renamed. */
 const factorySchemaSteps = [
   ["001_Factory", step001Factory],
   ["002_FactoryRuns", step002FactoryRuns],
+  ["003_FactoryTaskAttachments", step003FactoryTaskAttachments],
 ] as const;
 
 /** Creates and fills the factory's ledger, applying the steps a database has not recorded. */

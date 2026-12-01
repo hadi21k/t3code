@@ -43,6 +43,7 @@ import {
 } from "./factoryCards.ts";
 import * as FactoryDefinitions from "./FactoryDefinitions.ts";
 import * as FactoryStore from "./FactoryStore.ts";
+import * as FactoryTaskFiles from "./FactoryTaskFiles.ts";
 import * as FactoryTasks from "./FactoryTasks.ts";
 import * as FactoryChanges from "./run/FactoryChanges.ts";
 import * as FactoryRuns from "./run/FactoryRuns.ts";
@@ -472,7 +473,7 @@ export const layerForTest = Layer.effect(FactoryRpc, make);
 
 /** The factory module with its own services; the rest comes from the server. */
 export const layer = Layer.merge(Layer.effect(FactoryRpc, make), layerRunsStarted).pipe(
-  Layer.provide(FactoryTasks.layer),
+  Layer.provide(FactoryTasks.layer.pipe(Layer.provide(FactoryTaskFiles.layer))),
   Layer.provide(FactoryBoard.layer.pipe(Layer.provide(FactoryRunView.layer))),
   Layer.provide(FactoryChanges.layer),
   Layer.provideMerge(FactoryRuns.layer),

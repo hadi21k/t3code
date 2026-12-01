@@ -2,6 +2,7 @@ import * as Rpc from "effect/rpc/Rpc";
 import * as Schema from "effect/Schema";
 
 import { EnvironmentAuthorizationError } from "./auth.ts";
+import { ChatAttachment, PROVIDER_SEND_TURN_MAX_ATTACHMENTS } from "./chatAttachment.ts";
 import {
   IsoDateTime,
   NonNegativeInt,
@@ -318,6 +319,11 @@ export const FactoryAnswerDecision = Schema.Literals([
 export type FactoryAnswerDecision = typeof FactoryAnswerDecision.Type;
 
 /** What the owner is asked in Needs you, and the answers it takes. */
+/** Why only the owner can answer: a sign-in or secret, an unwritten business rule, an action others see. */
+export const FACTORY_OWNER_REASONS = ["sign-in", "business-rule", "visible-action"] as const;
+export const FactoryOwnerReason = Schema.Literals(FACTORY_OWNER_REASONS);
+export type FactoryOwnerReason = typeof FactoryOwnerReason.Type;
+
 export const FactoryOpenQuestion = Schema.Struct({
   name: Schema.String,
   kind: Schema.Literals(["gate", "budget", "question", "commands"]),
@@ -329,6 +335,7 @@ export const FactoryOpenQuestion = Schema.Struct({
   commands: Schema.optionalKey(
     Schema.Array(Schema.Struct({ check: Schema.String, name: Schema.String, run: Schema.String })),
   ),
+  ownerReason: Schema.optionalKey(FactoryOwnerReason),
   askedAt: IsoDateTime,
 });
 export type FactoryOpenQuestion = typeof FactoryOpenQuestion.Type;
@@ -336,6 +343,8 @@ export type FactoryOpenQuestion = typeof FactoryOpenQuestion.Type;
 export const FactoryTaskDetail = Schema.Struct({
   card: FactoryCard,
   description: Schema.String,
+  /** The task's files. Absent from older servers. */
+  attachments: Schema.optionalKey(Schema.Array(ChatAttachment)),
   criteria: Schema.Array(FactoryCriterionState),
   pipeline: Schema.Array(FactoryPipelineStep),
   repository: Schema.String,
@@ -421,6 +430,10 @@ const TaskDescription = TrimmedString.check(Schema.isMaxLength(20_000));
 const TaskLabels = Schema.Array(TrimmedNonEmptyString.check(Schema.isMaxLength(40))).check(
   Schema.isMaxLength(10),
 );
+/** Uploaded as chat attachments are, under chat's own limits (`getProviderAttachmentLimitError`). */
+const TaskAttachments = Schema.Array(ChatAttachment).check(
+  Schema.isMaxLength(PROVIDER_SEND_TURN_MAX_ATTACHMENTS),
+);
 
 export const FactoryTaskCreateInput = Command({
   projectId: ProjectId,
@@ -434,6 +447,8 @@ export const FactoryTaskCreateInput = Command({
   ),
   priority: Schema.optionalKey(FactoryPriority),
   labels: Schema.optionalKey(TaskLabels),
+  /** Uploaded files; the server keeps them for the task. */
+  attachments: Schema.optionalKey(TaskAttachments),
   /** Defaults from the project's checkout. */
   baseBranch: Schema.optionalKey(TrimmedNonEmptyString),
 });
@@ -465,6 +480,8 @@ export const FactoryTaskUpdateInput = Command({
     ),
     priority: Schema.optionalKey(FactoryPriority),
     labels: Schema.optionalKey(TaskLabels),
+    /** The whole list: kept files by their id, new uploads by theirs. */
+    attachments: Schema.optionalKey(TaskAttachments),
     baseBranch: Schema.optionalKey(TrimmedNonEmptyString),
   }),
 });

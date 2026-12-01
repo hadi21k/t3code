@@ -124,6 +124,7 @@ export function factoryTaskDetailOf(input: {
   return {
     card: factoryCardOf(task, input.prefix),
     description: task.description,
+    attachments: task.attachments,
     criteria: task.criteria.map((criterion) => ({
       ...criterion,
       verdict: "todo",

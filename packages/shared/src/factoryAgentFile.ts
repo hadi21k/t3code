@@ -8,7 +8,10 @@ export interface FactoryAgentDraft {
   readonly runtimeMode: string;
   readonly interactionMode: string;
   readonly timeout: string;
+  /** Only these built-in tools: the form written before `disallowedTools`. */
   readonly tools: ReadonlyArray<string>;
+  /** Built-in tools taken away; every other tool of the instance stays. */
+  readonly disallowedTools: ReadonlyArray<string>;
   readonly skills: ReadonlyArray<string>;
   readonly mcpServers: ReadonlyArray<string>;
   readonly canLaunch: ReadonlyArray<string>;
@@ -53,6 +56,7 @@ export const EMPTY_FACTORY_AGENT: FactoryAgentDraft = {
   interactionMode: "",
   timeout: "",
   tools: [],
+  disallowedTools: [],
   skills: [],
   mcpServers: [],
   canLaunch: [],
@@ -70,6 +74,7 @@ export function readFactoryAgent(content: string): FactoryAgentDraft {
     interactionMode: text(fields.interactionMode),
     timeout: text(fields.timeout),
     tools: names(fields.tools),
+    disallowedTools: names(fields.disallowedTools),
     skills: names(fields.skills),
     mcpServers: names(fields.mcpServers),
     canLaunch: names(fields.canLaunch),
@@ -118,6 +123,7 @@ export function writeFactoryAgent(draft: FactoryAgentDraft, previous = ""): stri
   set("interactionMode", draft.interactionMode, draft.interactionMode === "");
   set("timeout", draft.timeout, draft.timeout.trim() === "");
   set("tools", [...draft.tools], draft.tools.length === 0);
+  set("disallowedTools", [...draft.disallowedTools], draft.disallowedTools.length === 0);
   set("skills", [...draft.skills], draft.skills.length === 0);
   set("mcpServers", [...draft.mcpServers], draft.mcpServers.length === 0);
   set("canLaunch", [...draft.canLaunch], draft.canLaunch.length === 0);
@@ -192,6 +198,7 @@ export type FactoryAgentField =
   | "interactionMode"
   | "timeout"
   | "tools"
+  | "disallowedTools"
   | "skills"
   | "mcpServers"
   | "canLaunch"
@@ -210,6 +217,7 @@ export function factoryAgentFieldOf(problem: {
     case "interactionMode":
     case "timeout":
     case "tools":
+    case "disallowedTools":
     case "skills":
     case "mcpServers":
     case "canLaunch":

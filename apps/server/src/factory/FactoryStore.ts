@@ -2,6 +2,7 @@
 import * as NodeCrypto from "node:crypto";
 
 import {
+  type ChatAttachment,
   type FactoryCriterion,
   type FactoryDefinitionProblem,
   type FactoryPriority,
@@ -67,6 +68,7 @@ export interface FactoryTaskRow {
   readonly criteria: ReadonlyArray<FactoryCriterion>;
   readonly priority: FactoryPriority;
   readonly labels: ReadonlyArray<string>;
+  readonly attachments: ReadonlyArray<ChatAttachment>;
   readonly repository: string;
   readonly baseBranch: string;
   readonly extraGates: ReadonlyArray<string>;
@@ -129,6 +131,7 @@ export interface FactoryTaskInsert {
   readonly criteria: ReadonlyArray<FactoryCriterion>;
   readonly priority: FactoryPriority;
   readonly labels: ReadonlyArray<string>;
+  readonly attachments: ReadonlyArray<ChatAttachment>;
   readonly repository: string;
   readonly baseBranch: string;
   readonly state: "backlog" | "ready";
@@ -137,7 +140,14 @@ export interface FactoryTaskInsert {
 export type FactoryTaskChange = Partial<
   Pick<
     FactoryTaskRow,
-    "title" | "description" | "criteria" | "priority" | "labels" | "baseBranch" | "state"
+    | "title"
+    | "description"
+    | "criteria"
+    | "priority"
+    | "labels"
+    | "attachments"
+    | "baseBranch"
+    | "state"
   >
 >;
 
@@ -287,6 +297,7 @@ interface TaskDbRow {
   readonly acceptance_criteria_json: string;
   readonly priority: FactoryPriority;
   readonly labels_json: string;
+  readonly attachments_json: string;
   readonly repository: string;
   readonly base_branch: string;
   readonly extra_gates_json: string;
@@ -311,6 +322,7 @@ const toTask = (row: TaskDbRow): FactoryTaskRow => ({
   criteria: parseJson(row.acceptance_criteria_json, []),
   priority: row.priority,
   labels: parseJson(row.labels_json, []),
+  attachments: parseJson(row.attachments_json, []),
   repository: row.repository,
   baseBranch: row.base_branch,
   extraGates: parseJson(row.extra_gates_json, []),
@@ -645,11 +657,12 @@ const make = Effect.gen(function* () {
           const taskId = NodeCrypto.randomUUID();
           yield* sql`
             INSERT INTO factory_tasks (task_id, project_id, number, title, description,
-              acceptance_criteria_json, priority, labels_json, repository, base_branch, state,
-              ready_at, created_at, updated_at)
+              acceptance_criteria_json, priority, labels_json, attachments_json, repository,
+              base_branch, state, ready_at, created_at, updated_at)
             VALUES (${taskId}, ${task.projectId}, ${project.number}, ${task.title},
               ${task.description}, ${jsonText(task.criteria)}, ${task.priority},
-              ${jsonText(task.labels)}, ${task.repository}, ${task.baseBranch}, ${task.state},
+              ${jsonText(task.labels)}, ${jsonText(task.attachments)}, ${task.repository},
+              ${task.baseBranch}, ${task.state},
               ${task.state === "ready" ? at : null}, ${at}, ${at})
           `;
           const sequence = yield* insertEvent(task.projectId, taskId, event(project.number), at);
@@ -680,6 +693,9 @@ const make = Effect.gen(function* () {
                 : set("acceptance_criteria_json", jsonText(change.criteria)),
               change.priority === undefined ? null : set("priority", change.priority),
               change.labels === undefined ? null : set("labels_json", jsonText(change.labels)),
+              change.attachments === undefined
+                ? null
+                : set("attachments_json", jsonText(change.attachments)),
               change.baseBranch === undefined ? null : set("base_branch", change.baseBranch),
               change.state === undefined ? null : set("state", change.state),
               change.state === undefined
