@@ -1,3 +1,4 @@
+import { FactoryOwnerReason } from "@t3tools/contracts";
 import * as Schema from "effect/Schema";
 
 import { type FrozenDefinition, type FrozenStage, stageOf } from "./frozen.ts";
@@ -9,6 +10,8 @@ export const CoordinatorMove = Schema.Struct({
   stage: Schema.NullOr(Schema.String),
   brief: Schema.String.check(Schema.isMaxLength(4_000)),
   reason: Schema.String.check(Schema.isMaxLength(2_000)),
+  /** For an ask: why only the owner can answer (D37). Absent from moves made before it. */
+  ownerReason: Schema.optional(Schema.NullOr(FactoryOwnerReason)),
 });
 export type CoordinatorMove = typeof CoordinatorMove.Type;
 
@@ -30,11 +33,12 @@ export type RefusalRule =
   | "gate-skipped"
   | "budget-spent"
   | "empty-question"
+  | "not-owners-question"
   | "coordinator-failed";
 
 export type CheckedMove =
   | { readonly _tag: "Run"; readonly stage: string; readonly skipped: ReadonlyArray<string> }
-  | { readonly _tag: "Ask"; readonly question: string }
+  | { readonly _tag: "Ask"; readonly question: string; readonly ownerReason: FactoryOwnerReason }
   | { readonly _tag: "Refused"; readonly rule: RefusalRule; readonly detail: string };
 
 /** Refused moves in a row before the run takes the default (factory-format 3.7, rule 4). */
@@ -139,6 +143,8 @@ export function checkMove(input: {
   readonly move: CoordinatorMove | null;
   readonly failure?: string;
   readonly budgetSpent: (stage: string) => boolean;
+  /** Questions must name why only the owner can answer (run version 3). */
+  readonly ownersOnly?: boolean;
 }): CheckedMove {
   const { definition, move } = input;
   if (move === null) {
@@ -157,7 +163,16 @@ export function checkMove(input: {
         detail: "a question needs the question and what was looked at",
       };
     }
-    return { _tag: "Ask", question };
+    // D37: the owner is asked only what is theirs alone, never whether to run a stage.
+    if (input.ownersOnly === true && (move.ownerReason ?? null) === null) {
+      return {
+        _tag: "Refused",
+        rule: "not-owners-question",
+        detail:
+          "the owner is asked only for a sign-in, a business rule nobody wrote down or an action other people would see; choose a stage instead",
+      };
+    }
+    return { _tag: "Ask", question, ownerReason: move.ownerReason ?? "business-rule" };
   }
   const name = move.stage ?? "";
   if (stageOf(definition, name) === undefined) {
@@ -335,11 +350,11 @@ export function coordinatorBrief(input: {
         '- `kind: "run"` with `stage` set to one of the names after "You may choose". Any other stage is refused. A gate is never skipped.',
         "- Prefer the default next stage. Skip an optional stage only when its guidance says this task does not need it.",
         "- After a failed check or review, choose the stage that fixes the work, and put in `brief` the failing output or finding its agent needs.",
-        '- `kind: "ask"` with `stage: null` and the question in `brief`, one plain sentence, only when no agent could answer it from the task, the repository or its docs. The task stops until the owner answers.',
+        '- `kind: "ask"` with `stage: null`, the question in `brief` (one plain sentence) and `ownerReason`, only for what is the owner\'s alone: "sign-in" (a sign-in, secret or account), "business-rule" (a rule nobody wrote down in the task, the repository or its docs) or "visible-action" (an action other people would see). The task stops until the owner answers. A question without one of these is refused.',
         "- `brief`: for a run, a short note added to that stage's brief; it may be empty.",
         "- `reason`: one short sentence saying why, shown in the task's history. For a question, also say what you looked at.",
         "",
-        "Do not change any file. Read the repository only when the record leaves the move unclear.",
+        "Your move is the decision itself: it needs nobody's approval, and the run carries it out at once. Never ask whether to run a stage. You have no tools that change files, and need none. Read the repository only when the record leaves the move unclear.",
       ].join("\n"),
     ),
   );

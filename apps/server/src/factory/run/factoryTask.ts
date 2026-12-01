@@ -225,7 +225,7 @@ export const factoryTask = (port: FactoryStepPort["Service"], version: 1 | 2 | 3
                 title: `${setup.key} Coordinator`,
                 ...(launch.model === null ? {} : { model: launch.model }),
                 runtimeMode: launch.runtimeMode,
-                interactionMode: "plan",
+                interactionMode: launch.interactionMode,
                 agentProfile: launch.agentProfile,
                 toolOverrides: launch.toolOverrides,
                 workspace: { type: "root" as const },
@@ -238,6 +238,7 @@ export const factoryTask = (port: FactoryStepPort["Service"], version: 1 | 2 | 3
         situation,
         allowed,
         enabledGates: setup.enabledGates,
+        ownersOnly: sealedRuns,
         move,
         ...(proposed.outcome === "failed" ? { failure: proposed.reason } : {}),
         budgetSpent: (name) => {
@@ -290,7 +291,7 @@ export const factoryTask = (port: FactoryStepPort["Service"], version: 1 | 2 | 3
           title: checked.question,
           kind: "question",
           choices: [{ value: "answer", requireReason: true }],
-          data: { stage: null, reason: move?.reason ?? "", ownerReason: "business-rule" },
+          data: { stage: null, reason: move?.reason ?? "", ownerReason: checked.ownerReason },
           actor: "coordinator",
         });
         pos.answers.push({ question: checked.question, answer: answer.comment ?? "" });
@@ -414,6 +415,7 @@ export const factoryTask = (port: FactoryStepPort["Service"], version: 1 | 2 | 3
       note: pos.note,
       instanceNote: launch.instanceNote ?? null,
       ...(launch.files === undefined ? {} : { files: launch.files }),
+      readOnly: launch.interactionMode === "plan",
     });
     pos.note = null;
     const result = yield* within(

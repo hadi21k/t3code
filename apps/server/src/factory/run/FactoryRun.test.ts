@@ -146,7 +146,7 @@ const scriptedAgents = (script: Script) => {
             ending: "completed",
             detail: "",
             reply: "",
-            output,
+            output: output as never,
           });
         }
         const stage = step.split(":")[1] ?? "";
@@ -1219,6 +1219,7 @@ it.effect(
               stage: null,
               brief: "Which currency should the export use?",
               reason: "The task, the README and the export code name no currency.",
+              ownerReason: "business-rule",
             },
           ],
         });
@@ -1280,7 +1281,13 @@ it.effect(
             );
             assert.equal(turns.length, 5);
             for (const turn of turns) {
-              assert.equal(turn.launch?.interactionMode, "plan");
+              // Read-only through its tools, not plan mode, whose rules wait for approval (#46).
+              assert.equal(turn.launch?.interactionMode, "default");
+              assert.includeMembers(
+                [...(turn.launch?.agentProfile?.deniedTools ?? [])],
+                ["Edit", "Write", "Bash", "ExitPlanMode"],
+              );
+              assert.include(turn.prompt, "it needs nobody's approval");
               assert.deepEqual(turn.launch?.workspace, { type: "root" });
               assert.deepEqual(turn.launch?.toolOverrides, { mcpServers: { docs: false } });
               assert.isUndefined(turn.launch?.agentProfile?.helpers);
@@ -1606,6 +1613,45 @@ it.effect(
               start.key.includes("/coordinator:"),
             );
             assert.isUndefined(coordinator?.launch?.attachments);
+          }),
+        );
+      }),
+    ),
+);
+
+it.effect(
+  "a coordinator asking to run the next stage is refused, and the run goes on with no question to the owner",
+  () =>
+    run(
+      Effect.gen(function* () {
+        const harness = yield* setup(DEFAULT_SETUP, {
+          agents: {},
+          checks: [],
+          coordinator: [
+            { kind: "run", stage: "specification", brief: "", reason: "Start." },
+            { kind: "run", stage: "build", brief: "", reason: "Build next." },
+            {
+              kind: "ask",
+              stage: null,
+              brief:
+                "Plan mode is on for this turn, so do you approve running the Checks stage next?",
+              reason: "Build passed.",
+            },
+          ],
+        });
+        harness.approvedCommands.hash = harness.definition.commandsHash;
+        yield* harness.boot(
+          Effect.gen(function* () {
+            const runId = yield* harness.startTask;
+            yield* harness.waiting(runId, "sleep pr:wait:1:1");
+            const kinds = yield* harness.eventKinds;
+            assert.include(kinds, "coordinator.refused");
+            assert.notInclude(kinds, "question.asked");
+            const workflows = yield* Workflows.Workflows;
+            assert.deepStrictEqual(
+              (yield* workflows.questions).filter((q) => q.runId === runId),
+              [],
+            );
           }),
         );
       }),

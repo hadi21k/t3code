@@ -124,7 +124,10 @@ describe("factory run rules", () => {
     assert.deepEqual([launch.requestedRuntimeMode, launch.runtimeMode], ["full-access", "auto"]);
     assert.equal(launch.agentProfile.instructions, "Build it.");
     assert.deepEqual(launch.agentProfile.tools, ["Read", "Edit"]);
-    assert.deepEqual(launch.agentProfile.deniedTools, ["mcp__t3-code__delegate_task"]);
+    assert.deepEqual(launch.agentProfile.deniedTools, [
+      "mcp__t3-code__delegate_task",
+      "ExitPlanMode",
+    ]);
     assert.deepEqual(launch.agentProfile.pluginDirs, ["/home/factory/plugins/abc/builder"]);
     assert.deepEqual(Object.keys(launch.agentProfile.helpers ?? {}), ["helper"]);
     assert.deepEqual(launch.toolOverrides, {
@@ -161,6 +164,7 @@ describe("factory run rules", () => {
       "NotebookEdit",
       "Edit",
       "Write",
+      "ExitPlanMode",
     ]);
     assert.equal(launch.agentProfile.refuseMerges, true);
     // Still read-only: a plan-mode agent's thread is in plan mode whatever its mode.
@@ -229,7 +233,8 @@ describe("factory run rules", () => {
     });
     assert.isUndefined(launch.agentProfile.helpers);
     assert.deepEqual(launch.toolOverrides, { mcpServers: { docs: false, tickets: false } });
-    assert.equal(launch.interactionMode, "plan");
+    assert.equal(launch.interactionMode, "default");
+    assert.includeMembers([...(launch.agentProfile.deniedTools ?? [])], ["Edit", "Write", "Bash"]);
   });
 
   const overlay = (input: Partial<RunOverlayInput>) =>

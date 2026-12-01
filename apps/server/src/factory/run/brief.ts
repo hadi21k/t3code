@@ -99,6 +99,8 @@ export function buildBrief(input: {
   readonly note?: string | null;
   /** What the instance offers this stage (D37), read at its launch. */
   readonly instanceNote?: string | null;
+  /** The stage runs in plan mode, unattended (#46). */
+  readonly readOnly?: boolean;
   /** The task's files, by where they are stored on the instance. */
   readonly files?: ReadonlyArray<{
     readonly name: string;
@@ -151,6 +153,11 @@ export function buildBrief(input: {
         `You are the ${stage.title} stage of this task. Work in the current folder.`,
         `Return outcome "pass" when done, "fail" when the work should go back, or "blocked" with an exact question only the owner can answer.`,
         `A technical problem (a missing dependency, a service the tests need, a port in use) is yours to solve, never a question.`,
+        ...(input.readOnly === true
+          ? [
+              "This stage is read-only and runs unattended: nobody approves a plan or leaving plan mode. Do the review or specification, then return your result; never ask to start or to leave plan mode.",
+            ]
+          : []),
         OWNER_REASON_TEXT,
         stage.criteria === "required"
           ? `Give a verdict with evidence for every acceptance criterion (${setup.criteria.map((c) => c.id).join(", ") || "none"}).`

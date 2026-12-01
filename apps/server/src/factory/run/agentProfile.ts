@@ -6,6 +6,10 @@ import type { StageLaunch } from "./FactoryStepPort.ts";
 
 /** Helpers at once in one stage, fixed in format 1 (factory-format 5.4). */
 const MAX_HELPERS = 3;
+/** Claude Code's tool that asks the user to approve leaving plan mode. */
+const UNATTENDED_DENIED = ["ExitPlanMode"];
+/** Everything that changes files or runs commands. */
+const COORDINATOR_DENIED = ["Edit", "Write", "MultiEdit", "NotebookEdit", "Bash"];
 
 const unique = (values: ReadonlyArray<string>) => [...new Set(values)];
 
@@ -172,7 +176,15 @@ export function stageLaunchOf(input: {
   const agentProfile: AgentProfile = {
     instructions: agent.instructions,
     ...(tools === null ? {} : { tools: [...tools] }),
-    deniedTools: unique([...instance.deniedTools, ...removedToolsOf(definition, agent)]),
+    deniedTools: unique([
+      ...instance.deniedTools,
+      ...removedToolsOf(definition, agent),
+      // Nobody is there to approve leaving plan mode, so no factory thread may ask (#46).
+      ...UNATTENDED_DENIED,
+      // The coordinator is read-only through its tools, not Claude's plan mode, whose rules
+      // tell it to wait for approval before anything runs.
+      ...(coordinator ? COORDINATOR_DENIED : []),
+    ]),
     // No stage merges, in any mode (D22, D37).
     refuseMerges: true,
     ...(input.pluginDir === null ? {} : { pluginDirs: [input.pluginDir] }),
@@ -191,7 +203,7 @@ export function stageLaunchOf(input: {
     requestedRuntimeMode: asked,
     runtimeMode: lowerMode(asked, instance.cap),
     interactionMode:
-      coordinator || stage.interactionMode === "plan" || agent.interactionMode === "plan"
+      !coordinator && (stage.interactionMode === "plan" || agent.interactionMode === "plan")
         ? "plan"
         : "default",
     timeout: stage.timeout ?? agent.timeout ?? definition.defaults.timeout,
