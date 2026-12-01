@@ -478,3 +478,19 @@ it.effect("a task commits as the instance's commit author when one is set", () =
     assert.deepStrictEqual(ownerStopsOf(end.events), []);
   }),
 );
+
+it.effect("a server restart that cancels a stage's turn retries the stage on its own", () =>
+  Effect.gen(function* () {
+    const end = yield* replay({
+      sealed: true,
+      agents: { build: [{ cancelled: true }, "pass"] },
+      checks: [],
+    });
+    assert.match(end.detail ?? "", /^sleep pr:wait/);
+    assert.deepStrictEqual(ownerStopsOf(end.events), []);
+    const retried = end.events.filter((event) => event.kind === "stage.retried");
+    assert.lengthOf(retried, 1);
+    assert.include(String(retried[0]!.data.cause), "cancelled");
+    assert.isFalse(end.events.some((event) => event.kind === "fixer.started"));
+  }),
+);

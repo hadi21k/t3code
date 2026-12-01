@@ -579,7 +579,11 @@ export const factoryTask = (port: FactoryStepPort["Service"], version: 1 | 2 | 3
           break;
         }
         if (tried.thread !== undefined) pos.threads.set(stage.name, tried.thread.threadId);
-        if (tried.cause !== "died" && tried.cause !== "not-started") {
+        if (
+          tried.cause !== "died" &&
+          tried.cause !== "not-started" &&
+          tried.cause !== "cancelled"
+        ) {
           // Out of time, or no result that fits: the stage failed, and its retries decide.
           record = {
             ...base,
@@ -855,7 +859,7 @@ export const factoryTask = (port: FactoryStepPort["Service"], version: 1 | 2 | 3
           ? "No worktree to run the checks in."
           : [
               failed.length === 0
-                ? `${run.commands.length - excused.length} commands passed.`
+                ? `${run.commands.length - excused.length} ${run.commands.length - excused.length === 1 ? "command" : "commands"} passed.`
                 : `${failed.length} of ${run.commands.length} commands failed: ${failed.map((c) => c.name).join(", ")}.`,
               ...(excused.length === 0
                 ? []

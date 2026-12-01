@@ -92,6 +92,8 @@ export interface Turn {
   readonly decisions?: ReadonlyArray<string>;
   /** The turn dies under the agent with this detail, as a killed provider process does. */
   readonly dies?: string;
+  /** The server cancels the turn, as a restart does. */
+  readonly cancelled?: true;
 }
 
 /** A turn worked out when it runs, from the task's worktree and the brief it was given. */
@@ -201,6 +203,9 @@ const scriptedAgents = (script: Script) => {
             : typeof entry === "function"
               ? entry({ worktree: worktreeOf.get(turn.threadId) ?? "", prompt })
               : entry;
+        if (scripted.cancelled === true) {
+          return Effect.succeed<AgentResult>({ ending: "stopped", detail: "cancelled", reply: "" });
+        }
         if (scripted.dies !== undefined) {
           return Effect.succeed<AgentResult>({
             ending: "failed",
