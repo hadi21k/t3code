@@ -6,6 +6,8 @@
 
 ARG NODE_VERSION=26.13.1
 
+FROM docker:29.8.1-cli AS docker-cli
+
 FROM node:${NODE_VERSION}-bookworm AS build
 RUN apt-get update \
   && apt-get install -y --no-install-recommends build-essential ca-certificates curl git python3 \
@@ -27,9 +29,14 @@ FROM node:${NODE_VERSION}-bookworm-slim
 ARG CLAUDE_CODE_VERSION=2.1.332
 ARG CODEX_VERSION=0.172.0
 # procps and lsof: the server reads process and port tables with them. gh: pull request features.
+# The libraries and fonts T3's browser (chrome-headless-shell) needs, which `t3 browser setup`
+# would otherwise install on the host: the server runs unprivileged, so it cannot install them.
 RUN apt-get update \
   && apt-get install -y --no-install-recommends ca-certificates curl git lsof openssh-client \
     procps ripgrep tini \
+    fontconfig fonts-liberation libasound2 libatk-bridge2.0-0 libatk1.0-0 libatspi2.0-0 \
+    libdbus-1-3 libgbm1 libglib2.0-0 libnspr4 libnss3 libx11-6 libxcb1 libxcomposite1 \
+    libxdamage1 libxext6 libxfixes3 libxkbcommon0 libxrandr2 \
   && curl -fsSL https://cli.github.com/packages/githubcli-archive-keyring.gpg \
     -o /usr/share/keyrings/githubcli-archive-keyring.gpg \
   && echo "deb [arch=$(dpkg --print-architecture) signed-by=/usr/share/keyrings/githubcli-archive-keyring.gpg] https://cli.github.com/packages stable main" \
@@ -40,20 +47,29 @@ RUN apt-get update \
   && npm install -g --omit=dev "@anthropic-ai/claude-code@${CLAUDE_CODE_VERSION}" \
     "@openai/codex@${CODEX_VERSION}" \
   && npm cache clean --force
+# The Docker CLI with its Compose and Buildx plugins (static builds). They talk to the instance's
+# own Docker engine, a sidecar container, through the socket at DOCKER_HOST; without the sidecar
+# Docker commands report that no engine answers. See docs/operations/fork-server.md.
+COPY --from=docker-cli /usr/local/bin/docker /usr/local/bin/docker
+COPY --from=docker-cli /usr/local/libexec/docker/cli-plugins /usr/local/libexec/docker/cli-plugins
 COPY --from=build /out /opt/t3
 COPY packaging/server/entrypoint.sh /usr/local/bin/t3-entrypoint
 RUN chmod +x /opt/t3/dist/bin.mjs /usr/local/bin/t3-entrypoint \
   && ln -s /opt/t3/dist/bin.mjs /usr/local/bin/t3 \
-  && mkdir -p /data/projects \
+  && mkdir -p /data/projects /var/run/t3-docker \
   && chown -R node:node /data
 
 # /data is the only state: HOME holds provider logins, git and ssh config; T3CODE_HOME holds the
 # database, settings, secrets, worktrees and logs; projects holds the clones. The CLIs live in a
 # root-owned folder, so they update with a new image, never by themselves.
+# T3CODE_SERVER_BROWSER_SANDBOX=0: Chrome's own sandbox needs user namespaces that container
+# runtimes and hardened hosts block; the unprivileged container is the browser's sandbox instead.
 ENV HOME=/data/home \
   T3CODE_HOME=/data/t3 \
   T3CODE_PORT=3773 \
-  DISABLE_AUTOUPDATER=1
+  DISABLE_AUTOUPDATER=1 \
+  DOCKER_HOST=unix:///var/run/t3-docker/docker.sock \
+  T3CODE_SERVER_BROWSER_SANDBOX=0
 VOLUME ["/data"]
 USER node
 WORKDIR /data/projects
