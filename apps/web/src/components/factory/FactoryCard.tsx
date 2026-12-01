@@ -32,21 +32,34 @@ function FactoryPriorityBars({ priority }: { readonly priority: FactoryCardData[
         priority === "urgent" ? "text-destructive-foreground" : "text-foreground",
       )}
     >
-      <svg width="14" height="14" viewBox="0 0 16 16" aria-hidden>
-        {[0, 1, 2].map((bar) => (
-          <rect
-            key={bar}
-            x={2 + bar * 4.5}
-            y={9 - bar * 3}
-            width="3"
-            height={5 + bar * 3}
-            rx="1"
-            fill="currentColor"
-            opacity={bar < entry.bars ? 1 : 0.25}
-          />
-        ))}
-      </svg>
+      <FactoryPriorityBarsIcon bars={entry.bars} />
     </span>
+  );
+}
+
+/** The bars alone, for places that name the priority in text beside them (menus). */
+export function FactoryPriorityBarsIcon({
+  bars,
+  className,
+}: {
+  readonly bars: number;
+  readonly className?: string;
+}) {
+  return (
+    <svg width="14" height="14" viewBox="0 0 16 16" aria-hidden className={className}>
+      {[0, 1, 2].map((bar) => (
+        <rect
+          key={bar}
+          x={2 + bar * 4.5}
+          y={9 - bar * 3}
+          width="3"
+          height={5 + bar * 3}
+          rx="1"
+          fill="currentColor"
+          opacity={bar < bars ? 1 : 0.25}
+        />
+      ))}
+    </svg>
   );
 }
 

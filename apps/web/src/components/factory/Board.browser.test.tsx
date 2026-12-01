@@ -190,6 +190,36 @@ describe("FactoryBoard", () => {
     expect(state.moves).toEqual([expect.objectContaining({ projectId: "shop" })]);
   });
 
+  it("creates a task in a dialog, refusing an empty title and sending on Mod+Enter", async () => {
+    await browserPage.viewport(2000, 900);
+    setup([]);
+    await using screen = await render(board());
+    await screen.getByRole("button", { name: "New task" }).click();
+    const dialog = screen.getByRole("dialog", { name: "New task" });
+    await expect.element(dialog).toBeVisible();
+
+    await dialog.getByRole("button", { name: "Create task" }).click();
+    await expect
+      .element(dialog.getByText("Give the task a title so you can find it on the board."))
+      .toBeVisible();
+    expect(state.moves).toEqual([]);
+    await userEvent.fill(dialog.getByRole("textbox", { name: "Title" }), "Export orders as CSV");
+    const criteria = dialog.getByRole("textbox", { name: /^Acceptance criteria/ });
+    await userEvent.fill(criteria, "The orders table has an Export button");
+    await userEvent.keyboard("{Control>}{Enter}{/Control}");
+    await vi.waitFor(() =>
+      expect(state.moves).toEqual([
+        expect.objectContaining({
+          projectId: "shop",
+          title: "Export orders as CSV",
+          acceptanceCriteria: ["The orders table has an Export button"],
+          priority: "normal",
+        }),
+      ]),
+    );
+    await expect.element(screen.getByRole("dialog", { name: "New task" })).not.toBeInTheDocument();
+  });
+
   it("shows a task held by a usage limit as paused until its reset", async () => {
     await browserPage.viewport(2000, 900);
     setup([

@@ -20,6 +20,7 @@ import { Link, useNavigate } from "@tanstack/react-router";
 import {
   EllipsisIcon,
   FactoryIcon,
+  ListFilterIcon,
   PlusIcon,
   SlidersHorizontalIcon,
   TriangleAlertIcon,
@@ -42,7 +43,7 @@ import { Menu, MenuItem, MenuPopup, MenuTrigger } from "~/components/ui/menu";
 import { RefreshIcon } from "~/components/ui/refresh-icon";
 import { Skeleton } from "~/components/ui/skeleton";
 import { toastManager } from "~/components/ui/toast";
-import { ToggleGroup, ToggleGroupItem } from "~/components/ui/toggle-group";
+import { PullRequestCompactFilterMenu } from "~/components/pullRequest/PullRequestCompactFilterMenu";
 import { useClientSettings } from "~/hooks/useSettings";
 import { m } from "~/i18n/messages";
 import { cn } from "~/lib/utils";
@@ -51,7 +52,7 @@ import { useEnvironmentQuery } from "~/state/query";
 import { useAtomCommand } from "~/state/use-atom-command";
 import { formatDayAwareTimestamp } from "~/timestampFormat";
 
-import { FactoryCard, FactoryCardPreview } from "./FactoryCard";
+import { FactoryCard, FactoryCardPreview, FactoryPriorityBarsIcon } from "./FactoryCard";
 import {
   FACTORY_COLUMNS,
   FACTORY_PRIORITIES,
@@ -59,12 +60,21 @@ import {
   filterFactoryCards,
   newFactoryRequestId,
 } from "./factoryBoard.logic";
-import { FactoryNewTaskForm } from "./FactoryNewTaskForm";
+import { FactoryNewTaskDialog } from "./FactoryNewTaskForm";
 import { FactoryPage, useFactoryPageTarget } from "./FactoryPage";
 import { FactoryStarterButton } from "./FactoryStarterButton";
 import { factoryFailureToast } from "./factoryToast";
 
 const newRequestId = newFactoryRequestId;
+
+/** The card's priority bars as menu icons, one component per priority. */
+const priorityIcon = (bars: number) =>
+  function FactoryPriorityIcon({ className }: { readonly className?: string }) {
+    return <FactoryPriorityBarsIcon bars={bars} {...(className ? { className } : {})} />;
+  };
+const PRIORITY_ICONS = Object.fromEntries(
+  FACTORY_PRIORITIES.map((entry) => [entry.id, priorityIcon(entry.bars)]),
+) as Record<FactoryPriority, ReturnType<typeof priorityIcon>>;
 
 function FactoryColumnSection({
   column,
@@ -347,9 +357,10 @@ export function FactoryBoard({
     (failure?._tag === "FactoryRequestError" && failure.reason === "project-not-enabled");
   const state = notEnabled ? null : board.data;
 
+  // Search and filters as the issues list lays them out (issue/IssuesPage.tsx).
   const header = (
     <div className="flex flex-wrap items-center gap-2">
-      <div className="min-w-40 flex-[0_1_15rem]">
+      <div className="min-w-48 flex-1">
         <PullRequestSearchInput
           value={query}
           label={gt("Search tasks")}
@@ -358,25 +369,21 @@ export function FactoryBoard({
           onSubmit={setQuery}
         />
       </div>
-      <ToggleGroup
-        aria-label={gt("Priority")}
-        value={[priority]}
-        onValueChange={(value) => {
-          const next = value[0];
-          if (next !== undefined) setPriority(next as FactoryPriority | "all");
-        }}
-      >
-        <ToggleGroupItem value="all">
-          <T>All priorities</T>
-        </ToggleGroupItem>
-        {FACTORY_PRIORITIES.map((entry) => (
-          <ToggleGroupItem key={entry.id} value={entry.id}>
-            {resolve(entry.label)}
-          </ToggleGroupItem>
-        ))}
-      </ToggleGroup>
+      <PullRequestCompactFilterMenu
+        label={gt("Priority")}
+        outlined
+        value={priority}
+        options={[
+          { value: "all", label: gt("All priorities"), Icon: ListFilterIcon },
+          ...FACTORY_PRIORITIES.map((entry) => ({
+            value: entry.id,
+            label: resolve(entry.label),
+            Icon: PRIORITY_ICONS[entry.id],
+          })),
+        ]}
+        onChange={setPriority}
+      />
       <Button
-        size="sm"
         variant="outline"
         className="ms-auto"
         disabled={state === null}
@@ -392,9 +399,8 @@ export function FactoryBoard({
         <T context="opens the factory setup screens">Setup</T>
       </Button>
       <Button
-        size="sm"
         disabled={offline || !canOperate || state === null}
-        onClick={() => (offline ? sayOffline() : setFormOpen((open) => !open))}
+        onClick={() => (offline ? sayOffline() : setFormOpen(true))}
       >
         <PlusIcon />
         <T>New task</T>
@@ -403,7 +409,7 @@ export function FactoryBoard({
         <MenuTrigger
           render={
             <Button
-              size="icon-sm"
+              size="icon"
               variant="ghost-muted"
               disabled={offline || !canEnable || state === null}
               aria-label={gt("Factory options for this project")}
@@ -542,10 +548,10 @@ export function FactoryBoard({
           </Alert>
         ) : null}
         {formOpen ? (
-          <FactoryNewTaskForm
+          <FactoryNewTaskDialog
             environmentId={environmentId}
             projectId={projectId}
-            onDone={() => setFormOpen(false)}
+            onClose={() => setFormOpen(false)}
           />
         ) : null}
         <DndContext
