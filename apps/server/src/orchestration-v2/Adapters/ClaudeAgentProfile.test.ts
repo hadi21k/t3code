@@ -214,6 +214,12 @@ describe("applyClaudeAgentProfile", () => {
       "git push origin HEAD:main",
       "git push origin master",
       "glab mr merge 3",
+      'git push origin "main"',
+      "git push origin 'HEAD:main'",
+      "git push --all origin",
+      "git push --mirror origin",
+      "FOO=1 sudo gh pr merge 3",
+      "git status; gh pr merge 3",
     ]) {
       const output = await bash(guard, command);
       assert.equal(decision(output), "deny", command);
@@ -229,6 +235,9 @@ describe("applyClaudeAgentProfile", () => {
       "gh pr view 12",
       "npm run test:main",
       "docker compose up -d db",
+      "git push -u origin factory/sf-1-a1 && gh pr create --base main --fill",
+      "git push origin factory/sf-1-a1 && git checkout main",
+      'git commit -m "docs: explain gh pr merge; and git push origin main"',
     ])
       assert.equal(decision(await bash(guard, command)), "allow", command);
   });

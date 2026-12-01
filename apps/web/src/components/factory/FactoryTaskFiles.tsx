@@ -18,6 +18,8 @@ import { useAssetUrls } from "~/assets/assetUrls";
 import { ComposerImageThumbnail } from "~/components/chat/ComposerImageThumbnail";
 import {
   classifyComposerAttachmentFile,
+  clipboardHtmlImageContent,
+  shouldHandleComposerAttachmentPaste,
   composerFileAttachmentMimeType,
   normalizeComposerImageFileMimeType,
 } from "~/components/chat/composerAttachmentFiles";
@@ -45,10 +47,18 @@ export function useFactoryTaskFiles(environmentId: EnvironmentId, kept = 0) {
   const m = useMessages();
   const [files, setFiles] = useState<ReadonlyArray<DraftFile>>([]);
   const [error, setError] = useState<string | null>(null);
+  // Image preparation is awaited, so an add can overlap another add or a remove: handlers read
+  // and write the list through this ref, never a value captured by an earlier render.
+  const latest = useRef<ReadonlyArray<DraftFile>>([]);
+  const commit = (next: ReadonlyArray<DraftFile>) => {
+    latest.current = next;
+    setFiles(next);
+  };
   const add = async (picked: ReadonlyArray<File>) => {
     let problem: string | null = null;
     const accepted: Array<DraftFile> = [];
-    const room = () => PROVIDER_SEND_TURN_MAX_ATTACHMENTS - kept - files.length - accepted.length;
+    const room = () =>
+      PROVIDER_SEND_TURN_MAX_ATTACHMENTS - kept - latest.current.length - accepted.length;
     for (const file of picked) {
       if (room() <= 0) {
         problem = m(
@@ -111,7 +121,7 @@ export function useFactoryTaskFiles(environmentId: EnvironmentId, kept = 0) {
         file: file.type === mimeType ? file : new File([file], file.name, { type: mimeType }),
       });
     }
-    const next = [...files, ...accepted];
+    const next = [...latest.current, ...accepted];
     // The whole set, as a chat message is checked: images together may not pass their total.
     const total = getProviderAttachmentLimitError(
       next.map((file) => ({
@@ -128,29 +138,30 @@ export function useFactoryTaskFiles(environmentId: EnvironmentId, kept = 0) {
       return;
     }
     for (const file of accepted) startAttachmentUpload({ environmentId, image: file });
-    setFiles(next);
+    commit(next);
     setError(problem);
   };
 
   const remove = (id: string) => {
-    const file = files.find((entry) => entry.id === id);
+    const file = latest.current.find((entry) => entry.id === id);
     if (file?.type === "image") URL.revokeObjectURL(file.previewUrl);
     releaseAttachmentUpload(id);
-    setFiles(files.filter((entry) => entry.id !== id));
+    commit(latest.current.filter((entry) => entry.id !== id));
     setError(null);
   };
 
   /** The uploads as the task keeps them, once every one has finished; null if one failed. */
   const uploaded = async (): Promise<ReadonlyArray<ChatAttachment> | null> => {
-    await awaitAttachmentUploads(files.map((file) => file.id));
-    return getUploadedAttachments({ environmentId, images: files });
+    const current = latest.current;
+    await awaitAttachmentUploads(current.map((file) => file.id));
+    return getUploadedAttachments({ environmentId, images: current });
   };
 
   const clear = () => {
-    for (const file of files) {
+    for (const file of latest.current) {
       if (file.type === "image") URL.revokeObjectURL(file.previewUrl);
     }
-    setFiles([]);
+    commit([]);
     setError(null);
   };
 
@@ -462,6 +473,15 @@ export function FactoryTaskAttachments({
 /** Takes pasted files, leaving pasted text to the field it lands in. */
 export const pastedFiles = (event: ClipboardEvent): ReadonlyArray<File> => {
   const files = filesOfTransfer(event.clipboardData);
-  if (files.length > 0) event.preventDefault();
+  if (files.length === 0) return [];
+  // The composer's rule: a picture Word or Pages puts beside copied text leaves the text to paste.
+  const takes = shouldHandleComposerAttachmentPaste({
+    files,
+    plainText: event.clipboardData.getData("text/plain"),
+    htmlIsOnlyImage:
+      clipboardHtmlImageContent(event.clipboardData.getData("text/html")) === "only-image",
+  });
+  if (!takes) return [];
+  event.preventDefault();
   return files;
 };

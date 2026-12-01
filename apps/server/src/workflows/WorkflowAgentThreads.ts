@@ -20,6 +20,11 @@ import * as Hex from "effect/encoding/Hex";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 
+import * as FileSystem from "effect/FileSystem";
+
+import * as ServerConfig from "../config.ts";
+import * as AttachmentClaims from "../orchestration-v2/AttachmentClaims.ts";
+import * as DocumentText from "../provider/DocumentText.ts";
 import * as ThreadIssueService from "../orchestration-v2/ThreadIssueService.ts";
 import * as ThreadLaunch from "../orchestration-v2/ThreadLaunchService.ts";
 import * as ThreadManagement from "../orchestration-v2/ThreadManagementService.ts";
@@ -54,6 +59,9 @@ const make = Effect.gen(function* () {
   const settings = yield* ServerSettings.ServerSettingsService;
   const digest = yield* Digest.Digest;
   const linked = yield* WorkflowAgentLinks.make;
+  const serverConfig = yield* ServerConfig.ServerConfig;
+  const fileSystem = yield* FileSystem.FileSystem;
+  const documents = yield* DocumentText.DocumentText;
   const forge = yield* WorkflowForge;
   const threadIssues = yield* ThreadIssueService.ThreadIssueService;
   // A tracker that is down must not cost the step its agent.
@@ -206,6 +214,16 @@ const make = Effect.gen(function* () {
           reason: `Project ${input.project} has no default model. Give the agent step a \`model\`.`,
         });
       }
+      // A launch does not claim uploads as a sent message does; unclaimed ones are swept in a day.
+      const claimed = yield* AttachmentClaims.claimPendingAttachments({
+        threadId: id,
+        attachments: input.launch?.attachments ?? [],
+      }).pipe(
+        Effect.provideService(ServerConfig.ServerConfig, serverConfig),
+        Effect.provideService(FileSystem.FileSystem, fileSystem),
+        Effect.provideService(DocumentText.DocumentText, documents),
+        Effect.mapError(failed("Could not attach the files")),
+      );
       const launched = yield* launches
         .launch({
           commandId,
@@ -226,7 +244,7 @@ const make = Effect.gen(function* () {
           initialMessage: {
             messageId,
             text: input.prompt,
-            attachments: input.launch?.attachments ?? [],
+            attachments: claimed.attachments,
             ...outputSchema,
           },
           createdBy: "system",

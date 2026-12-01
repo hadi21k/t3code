@@ -500,6 +500,13 @@ const make = Effect.gen(function* () {
       rootFiles: new Set(STARTER_PROBED_FILES.filter((file) => names.has(file))),
       texts,
       services: options?.services === true,
+      key:
+        path
+          .basename(location.workspaceRoot)
+          .toLowerCase()
+          .replace(/[^a-z0-9]+/g, "-")
+          .replace(/^-+|-+$/g, "")
+          .slice(0, 40) || "project",
     };
     return yield* save(
       location,

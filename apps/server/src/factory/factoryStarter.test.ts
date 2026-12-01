@@ -85,7 +85,7 @@ describe("factory starter", () => {
       texts: {
         ".env.example": "PORT=3000\nDATABASE_URL=postgresql://app:secret@localhost:5433/shop\n",
       },
-      start: "docker start factory-postgres-5433 ||",
+      start: "docker start factory-shop-postgres-5433 ||",
       env: { DATABASE_URL: "postgresql://app:secret@localhost:5433/shop" },
     },
     {
@@ -102,8 +102,27 @@ describe("factory starter", () => {
           "",
         ].join("\n"),
       },
-      start: "docker compose -f compose.yaml -p factory-services up -d --wait db",
+      start:
+        "docker compose -f compose.yaml -p factory-shop up -d --wait db && until docker compose -f compose.yaml -p factory-shop exec -T db pg_isready -q",
       env: { DATABASE_URL: "postgresql://shop:pw@localhost:5434/shop" },
+    },
+    {
+      name: "a compose service whose environment is a list",
+      texts: {
+        "docker-compose.yml": [
+          "services:",
+          "  postgres:",
+          "    image: docker.io/library/postgres:17",
+          "    ports: ['127.0.0.1:5435:5432']",
+          "    environment:",
+          "      - POSTGRES_USER=app",
+          "      - POSTGRES_PASSWORD=secret",
+          "      - POSTGRES_DB=orders",
+          "",
+        ].join("\n"),
+      },
+      start: "docker compose -f docker-compose.yml -p factory-shop up -d --wait postgres",
+      env: { DATABASE_URL: "postgresql://app:secret@localhost:5435/orders" },
     },
   ])("starts the database integration tests need from $name", ({ texts, start, env }) => {
     const project = {
@@ -111,6 +130,7 @@ describe("factory starter", () => {
       rootFiles: new Set(Object.keys(texts)),
       texts: new Map(Object.entries(texts)),
       services: true,
+      key: "shop",
     };
     const commands = starterCheckCommands(project)!;
     const names = commands.map((command) => command.name);
@@ -131,6 +151,18 @@ describe("factory starter", () => {
       commands.map((command) => command.run),
     );
     expect(frozen.checks.project?.[3]?.env).toEqual(env);
+  });
+
+  it("never writes a compose service name that is not a plain name into a command", () => {
+    const commands = starterCheckCommands({
+      packageJson: integration,
+      rootFiles: new Set(["compose.yaml"]),
+      texts: new Map([
+        ["compose.yaml", "services:\n  'db;touch /tmp/owned':\n    image: postgres:16\n"],
+      ]),
+      services: true,
+    });
+    expect(commands?.map((command) => command.name)).toEqual(["install", "tests"]);
   });
 
   it("leaves integration tests out where the instance cannot start services, or nothing shows a database", () => {

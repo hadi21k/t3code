@@ -67,14 +67,32 @@ describe("FactoryTaskFiles", () => {
           bytes: PDF,
           extension: ".pdf",
         });
-        const kept = yield* files.keep([image, pdf]);
+        const kept = (yield* files.keep([image, pdf], [])).attachments;
         expect(kept.map((file) => file.id.startsWith("factory-task-"))).toEqual([true, true]);
         const stored = NodeFS.readdirSync(config.attachmentsDir).filter((name) =>
           name.startsWith("factory-task-"),
         );
         expect(stored.filter((name) => !name.endsWith(".txt"))).toHaveLength(2);
-        // Kept again (an edit that leaves them), they stay as they are.
-        expect(yield* files.keep(kept)).toEqual(kept);
+        // Kept again (an edit that leaves them), they stay as stored, whatever the client says.
+        expect(
+          (yield* files.keep(
+            kept.map((file) => ({ ...file, name: "renamed.exe" })),
+            kept,
+          )).attachments,
+        ).toEqual(kept);
+        // A failed write releases the copies a keep made.
+        const again = yield* upload({
+          type: "file",
+          name: "notes.pdf",
+          mimeType: "application/pdf",
+          bytes: PDF,
+          extension: ".pdf",
+        });
+        const undone = yield* files.keep([again], kept);
+        const copy = (yield* files.forStage(undone.attachments)).files[0]!.path;
+        expect(NodeFS.existsSync(copy)).toBe(true);
+        yield* undone.release;
+        expect(NodeFS.existsSync(copy)).toBe(false);
 
         const stage = yield* files.forStage(kept);
         expect(stage.files.map((file) => file.name)).toEqual(["mockup.png", "spec.pdf"]);
@@ -91,31 +109,42 @@ describe("FactoryTaskFiles", () => {
       }).pipe(Effect.provide(layerTest)),
   );
 
-  it.effect("refuses a file another thread owns, and one over chat's size limit", () =>
+  it.effect("refuses a file another thread or task owns, and one over chat's size limit", () =>
     Effect.gen(function* () {
       const files = yield* FactoryTaskFiles.FactoryTaskFiles;
-      const foreign = yield* files
-        .keep([
-          {
-            type: "image",
-            id: ChatAttachmentId.make("thread-1-00000000-0000-4000-8000-000000000000-png"),
-            name: "theirs.png",
-            mimeType: "image/png",
-            sizeBytes: 10,
-          },
-        ])
-        .pipe(Effect.flip);
-      expect(foreign.message).toContain("not one of this task's files");
+      for (const id of [
+        "thread-1-00000000-0000-4000-8000-000000000000-png",
+        "factory-task-00000000-0000-4000-8000-000000000000-png",
+      ]) {
+        const foreign = yield* files
+          .keep(
+            [
+              {
+                type: "image",
+                id: ChatAttachmentId.make(id),
+                name: "theirs.png",
+                mimeType: "image/png",
+                sizeBytes: 10,
+              },
+            ],
+            [],
+          )
+          .pipe(Effect.flip);
+        expect(foreign.message).toContain("not one of this task's files");
+      }
       const big = yield* files
-        .keep([
-          {
-            type: "image",
-            id: ChatAttachmentId.make(createPendingAttachmentId("png")),
-            name: "huge.png",
-            mimeType: "image/png",
-            sizeBytes: 11 * 1024 * 1024,
-          },
-        ])
+        .keep(
+          [
+            {
+              type: "image",
+              id: ChatAttachmentId.make(createPendingAttachmentId("png")),
+              name: "huge.png",
+              mimeType: "image/png",
+              sizeBytes: 11 * 1024 * 1024,
+            },
+          ],
+          [],
+        )
         .pipe(Effect.flip);
       expect(big.message.length).toBeGreaterThan(0);
     }).pipe(Effect.provide(layerTest)),

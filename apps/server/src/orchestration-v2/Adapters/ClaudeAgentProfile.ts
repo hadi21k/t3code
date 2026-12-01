@@ -41,18 +41,70 @@ const helperLaunchGuard =
 /** The start of a merge refusal, which the factory looks for to record the attempt. */
 export const MERGE_REFUSED = "Merging is refused here";
 
-const MERGE_COMMANDS: ReadonlyArray<RegExp> = [
-  /\bgh\s+pr\s+merge\b/,
-  /\bglab\s+mr\s+merge\b/,
-  /\bgh\s+api\b.*\/pulls\/[^\s/]+\/merge\b/,
-  /\bgh\s+api\b.*\/merges\b/,
-  /\b(mergePullRequest|enablePullRequestAutoMerge)\b/,
-  /\bgit\b.*\bpush\b.*(?:\s|:|\+)(?:refs\/heads\/)?(?:main|master)(?:\s|$|;|&|\|)/,
-];
+const MAIN_BRANCH = /^\+?(?:[^:]*:)?(?:refs\/heads\/)?(?:main|master)$/;
+const WRAPPERS = new Set(["sudo", "command", "env", "exec", "nohup", "time"]);
+
+/** One simple command's words, quotes removed, leading variable assignments and wrappers dropped. */
+const wordsOf = (command: string) => {
+  const words = (command.match(/"[^"]*"|'[^']*'|\S+/g) ?? []).map((word) =>
+    word.replace(/^["']|["']$/g, ""),
+  );
+  while (
+    words.length > 0 &&
+    (/^[A-Za-z_][A-Za-z0-9_]*=/.test(words[0]!) || WRAPPERS.has(words[0]!))
+  )
+    words.shift();
+  return words;
+};
+
+const mergesOrPushesMain = (words: ReadonlyArray<string>) => {
+  const [tool, ...args] = words;
+  if (tool === "gh") {
+    if (args[0] === "pr" && args[1] === "merge") return true;
+    return (
+      args[0] === "api" &&
+      /\/pulls\/[^\s/]+\/merge\b|\/merges\b|mergePullRequest|enablePullRequestAutoMerge/.test(
+        args.join(" "),
+      )
+    );
+  }
+  if (tool === "glab") return args[0] === "mr" && args[1] === "merge";
+  if (tool !== "git") return false;
+  const push = args.indexOf("push");
+  if (push === -1) return false;
+  const pushArgs = args.slice(push + 1);
+  if (pushArgs.some((arg) => arg === "--all" || arg === "--mirror")) return true;
+  // The first plain argument is the remote; the rest are refspecs.
+  return pushArgs
+    .filter((arg) => !arg.startsWith("-"))
+    .slice(1)
+    .some((ref) => MAIN_BRANCH.test(ref));
+};
+
+/** A command line's simple commands, split on separators outside quotes. */
+const commandsOf = (line: string) => {
+  const parts: Array<string> = [];
+  let current = "";
+  let quote: string | null = null;
+  for (const char of line) {
+    if (quote !== null) {
+      if (char === quote) quote = null;
+      current += char;
+    } else if (char === '"' || char === "'") {
+      quote = char;
+      current += char;
+    } else if (char === ";" || char === "&" || char === "|" || char === "\n") {
+      parts.push(current);
+      current = "";
+    } else current += char;
+  }
+  parts.push(current);
+  return parts.map((part) => part.trim().replace(/^[({]\s*/, ""));
+};
 
 /** Whether a shell command would merge a pull request or push to a main branch. */
-const isMergeCommand = (command: string) =>
-  command.split("\n").some((line) => MERGE_COMMANDS.some((pattern) => pattern.test(line)));
+export const isMergeCommand = (command: string) =>
+  commandsOf(command).some((part) => mergesOrPushesMain(wordsOf(part)));
 
 /** Refuses shell merges in every permission mode; pull requests are merged by a person. */
 const mergeGuard: HookCallback = async (input) => {

@@ -253,7 +253,9 @@ export function FactoryNeedsYou({
             ? gt("A sign-in, secret or setting only you hold")
             : question.ownerReason === "visible-action"
               ? gt("An action other people will see")
-              : gt("A business rule nobody wrote down");
+              : question.ownerReason === "business-rule"
+                ? gt("A business rule nobody wrote down")
+                : null;
   const error = missing === null ? undefined : missingText[missing];
   return (
     <section
@@ -265,9 +267,11 @@ export function FactoryNeedsYou({
         {question.title}
       </h2>
       <div className="flex flex-col gap-2.5 p-3.5">
-        <p className="font-medium text-xs" data-testid="factory-needs-you-why">
-          {why}
-        </p>
+        {why === null ? null : (
+          <p className="font-medium text-xs" data-testid="factory-needs-you-why">
+            {why}
+          </p>
+        )}
         <p className="text-muted-foreground text-xs">
           {source === null ? (
             <T>

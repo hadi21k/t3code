@@ -165,12 +165,26 @@ describe("FactoryNeedsYou", () => {
         kind: "question" as const,
         title: "Which currency?",
         choices: [{ value: "answer" as const, requireReason: true }],
+        ownerReason: "business-rule" as const,
       },
       "A business rule nobody wrote down",
     ],
   ])("says why the owner is needed: %#", async (question, why) => {
     await using screen = await render(panel(question));
     await expect.element(screen.getByTestId("factory-needs-you-why")).toHaveTextContent(why);
+  });
+
+  it("names no reason for a question that carries none", async () => {
+    await using screen = await render(
+      panel({
+        ...gate,
+        kind: "question",
+        title: "New review comments, and no stage is set to answer them",
+        choices: [{ value: "answer", requireReason: true }],
+      }),
+    );
+    await expect.element(screen.getByText(/New review comments/)).toBeVisible();
+    await expect.element(screen.getByTestId("factory-needs-you-why")).not.toBeInTheDocument();
   });
 
   it("approves without a comment", async () => {

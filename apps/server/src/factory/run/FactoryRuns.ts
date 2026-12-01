@@ -16,7 +16,10 @@ import * as Scope from "effect/Scope";
 import * as Semaphore from "effect/Semaphore";
 import * as Stream from "effect/Stream";
 
-import { MERGE_REFUSED } from "../../orchestration-v2/Adapters/ClaudeAgentProfile.ts";
+import {
+  isMergeCommand,
+  MERGE_REFUSED,
+} from "../../orchestration-v2/Adapters/ClaudeAgentProfile.ts";
 import * as Orchestrator from "../../orchestration-v2/Orchestrator.ts";
 import * as ProjectionStore from "../../orchestration-v2/ProjectionStore.ts";
 import * as ProjectStore from "../../orchestration-v2/ProjectStore.ts";
@@ -503,7 +506,9 @@ const make = Effect.gen(function* () {
       ? guard(event.threadId, event.payload.id)
       : event.type === "turn-item.updated" &&
           event.payload.type === "command_execution" &&
-          (event.payload.output ?? "").includes(MERGE_REFUSED)
+          // The guard's own refusal: a merge command whose output opens with its reason.
+          isMergeCommand(event.payload.input) &&
+          (event.payload.output ?? "").slice(0, 200).includes(MERGE_REFUSED)
         ? recordMergeRefusal(event.payload.threadId, event.payload.id)
         : Effect.void;
 

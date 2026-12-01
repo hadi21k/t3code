@@ -15,6 +15,7 @@ import * as ServerConfig from "../config.ts";
 import {
   attachmentIsPendingUpload,
   claimPendingAttachments,
+  releaseClaimedAttachments,
 } from "../orchestration-v2/AttachmentClaims.ts";
 import * as DocumentText from "../provider/DocumentText.ts";
 
@@ -43,16 +44,23 @@ export interface StageFiles {
  * thread never takes the task's files with it.
  */
 export class FactoryTaskFiles extends Context.Reference<{
-  /** Keeps new uploads for the task; files it already keeps stay as they are. */
+  /**
+   * Keeps new uploads for the task; of the files it already has (`owned`), those listed stay as
+   * stored. `release` undoes the new copies when the task's write then fails.
+   */
   readonly keep: (
     attachments: ReadonlyArray<ChatAttachment>,
-  ) => Effect.Effect<ReadonlyArray<ChatAttachment>, FactoryRequestError>;
+    owned: ReadonlyArray<ChatAttachment>,
+  ) => Effect.Effect<
+    { readonly attachments: ReadonlyArray<ChatAttachment>; readonly release: Effect.Effect<void> },
+    FactoryRequestError
+  >;
   /** Removes the files a task no longer lists. */
   readonly drop: (attachments: ReadonlyArray<ChatAttachment>) => Effect.Effect<void>;
   readonly forStage: (attachments: ReadonlyArray<ChatAttachment>) => Effect.Effect<StageFiles>;
 }>("t3/factory/FactoryTaskFiles", {
   defaultValue: () => ({
-    keep: (attachments) => Effect.succeed(attachments),
+    keep: (attachments) => Effect.succeed({ attachments, release: Effect.void }),
     drop: () => Effect.void,
     forStage: () => Effect.succeed({ images: [], files: [] }),
   }),
@@ -70,18 +78,29 @@ export const layer = Layer.effect(
       resolveAttachmentPath({ attachmentsDir: config.attachmentsDir, attachment });
 
     return FactoryTaskFiles.of({
-      keep: Effect.fn("FactoryTaskFiles.keep")(function* (attachments) {
-        // A task may name only its own files and new uploads, never another thread's.
-        const foreign = attachments.find((a) => !attachmentIsPendingUpload(a) && !isTaskFile(a));
+      keep: Effect.fn("FactoryTaskFiles.keep")(function* (attachments, owned) {
+        // A task names only new uploads and its own files, as it stored them.
+        const ownedById = new Map(owned.map((attachment) => [attachment.id, attachment]));
+        const foreign = attachments.find(
+          (a) => !attachmentIsPendingUpload(a) && !ownedById.has(a.id),
+        );
         if (foreign !== undefined)
           return yield* refused(`The file ${foreign.name} is not one of this task's files.`);
-        const claimed = yield* claimPendingAttachments({ threadId: TASK_FILES, attachments }).pipe(
+        const claimed = yield* claimPendingAttachments({
+          threadId: TASK_FILES,
+          attachments: attachments.map((a) => ownedById.get(a.id) ?? a),
+        }).pipe(
           Effect.provideService(ServerConfig.ServerConfig, config),
           Effect.provideService(FileSystem.FileSystem, fileSystem),
           Effect.provideService(DocumentText.DocumentText, documents),
           Effect.mapError((error) => refused(error.message)),
         );
-        return claimed.attachments;
+        return {
+          attachments: claimed.attachments,
+          release: releaseClaimedAttachments(claimed.claimedPaths).pipe(
+            Effect.provideService(FileSystem.FileSystem, fileSystem),
+          ),
+        };
       }),
       drop: Effect.fn("FactoryTaskFiles.drop")(function* (attachments) {
         for (const attachment of attachments.filter(isTaskFile)) {

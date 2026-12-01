@@ -18,6 +18,8 @@ export interface FactoryStarterProject {
    * that need a database are included with a step that starts it.
    */
   readonly services?: boolean;
+  /** A short name for the project, so its services are its own: lowercase letters, digits, dashes. */
+  readonly key?: string;
 }
 
 const ENV_EXAMPLES = [
@@ -59,6 +61,7 @@ const INTEGRATION_SCRIPTS = [
 const DATABASE_VARIABLE =
   /^(?:export\s+)?([A-Z][A-Z0-9_]*)\s*=\s*["']?(postgres(?:ql)?:\/\/[^\s"']+)/m;
 const POSTGRES_IMAGE = /^(?:[\w.-]+\/)*postgres(?::|$)/;
+const COMPOSE_SERVICE = /^[A-Za-z0-9][A-Za-z0-9_.-]*$/;
 
 interface Database {
   /** The variable the project reads its database from, and its value for the checks. */
@@ -97,20 +100,41 @@ const composePostgres = (text: string) => {
   }
   const services = isObj(parsed) && isObj(parsed.services) ? parsed.services : {};
   for (const [name, service] of Object.entries(services)) {
+    // The name goes into a shell command that a sealed instance runs unapproved.
+    if (!COMPOSE_SERVICE.test(name)) continue;
     if (!isObj(service) || typeof service.image !== "string") continue;
     if (!POSTGRES_IMAGE.test(service.image)) continue;
-    const environment = isObj(service.environment) ? service.environment : {};
+    // Compose writes `environment` as a map or as `KEY=VALUE` lines.
+    const environment: Record<string, unknown> = Array.isArray(service.environment)
+      ? Object.fromEntries(
+          service.environment
+            .filter((entry): entry is string => typeof entry === "string" && entry.includes("="))
+            .map((entry) => [
+              entry.slice(0, entry.indexOf("=")),
+              entry.slice(entry.indexOf("=") + 1),
+            ]),
+        )
+      : isObj(service.environment)
+        ? service.environment
+        : {};
     const value = (key: string) =>
       typeof environment[key] === "string" ? (environment[key] as string) : undefined;
     const published = (Array.isArray(service.ports) ? service.ports : [])
       .map((port) => /^(?:[\d.]+:)?(\d+):5432(?:\/tcp)?$/.exec(String(port))?.[1])
       .find((port) => port !== undefined);
+    // Unpublished, the tests cannot reach it on localhost.
+    if (published === undefined) continue;
+    const user = value("POSTGRES_USER") ?? "postgres";
+    const password = value("POSTGRES_PASSWORD") ?? "postgres";
+    const database = value("POSTGRES_DB") ?? value("POSTGRES_USER") ?? "postgres";
     return {
       name,
-      port: Number(published ?? "5432"),
-      user: value("POSTGRES_USER") ?? "postgres",
-      password: value("POSTGRES_PASSWORD") ?? "postgres",
-      database: value("POSTGRES_DB") ?? value("POSTGRES_USER") ?? "postgres",
+      port: Number(published),
+      user,
+      password,
+      database,
+      // A value the compose file reads from the environment is not one the starter can know.
+      interpolated: [user, password, database].some((text) => text.includes("$")),
     };
   }
   return null;
@@ -123,7 +147,7 @@ const shellQuote = (text: string) => `'${text.replaceAll("'", `'\\''`)}'`;
  * service running Postgres, or a Postgres URL in an example env file. Started in the instance's
  * Docker; the compose file's own service when there is one, else a plain Postgres container.
  */
-function starterDatabase(texts: ReadonlyMap<string, string>): Database | null {
+function starterDatabase(texts: ReadonlyMap<string, string>, key: string): Database | null {
   const example = ENV_EXAMPLES.map((file) => texts.get(file))
     .map((text) => (text === undefined ? null : DATABASE_VARIABLE.exec(text)))
     .find((match) => match !== null && match !== undefined);
@@ -136,19 +160,22 @@ function starterDatabase(texts: ReadonlyMap<string, string>): Database | null {
     const text = texts.get(file);
     const service = text === undefined ? null : composePostgres(text);
     if (service === null) continue;
+    if (service.interpolated && !(exampleUrl !== null && local)) continue;
     const url =
       exampleUrl !== null && local
         ? exampleUrl
         : `postgresql://${encodeURIComponent(service.user)}:${encodeURIComponent(service.password)}@localhost:${service.port}/${encodeURIComponent(service.database)}`;
+    // One copy for every task of this project, whichever worktree starts it first.
+    const compose = `docker compose -f ${file} -p factory-${key}`;
     return {
       variable,
       url,
-      // One shared copy for every task of the project, whichever worktree starts it first.
-      start: `docker compose -f ${file} -p factory-services up -d --wait ${service.name}`,
+      // `--wait` waits for a health check only when the service has one.
+      start: `${compose} up -d --wait ${service.name} && until ${compose} exec -T ${service.name} pg_isready -q; do sleep 1; done`,
     };
   }
   if (exampleUrl === null || exampleParts === null || !local) return null;
-  const container = `factory-postgres-${exampleParts.port}`;
+  const container = `factory-${key}-postgres-${exampleParts.port}`;
   const run = [
     "docker run -d",
     `--name ${container}`,
@@ -223,7 +250,7 @@ export function starterCheckCommands(
   const integration = INTEGRATION_SCRIPTS.find(has);
   const database =
     project.services === true && integration !== undefined
-      ? starterDatabase(project.texts ?? new Map())
+      ? starterDatabase(project.texts ?? new Map(), project.key ?? "project")
       : null;
   if (typecheck === undefined && test === undefined && lint === undefined && database === null)
     return null;

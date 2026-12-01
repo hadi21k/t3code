@@ -5743,6 +5743,7 @@
   "2632f324dc2d9c48": "Agenter",
   "d8b52e4d4d91e8d7": "Kör {stage}",
   "7b4c6014fb1af244": "Koordinator",
+  "4c48d12b67cc8226": "Fixes what keeps failing",
   "980fab72cd30cd6f": "Hjälpare till {agent}",
   "d7564280c265949c": "{agent} används fortfarande och kan därför inte tas bort.",
   "e14a35d77f3318bb": "{agent} används fortfarande och kan därför inte byta namn.",

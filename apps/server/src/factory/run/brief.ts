@@ -170,6 +170,11 @@ export function fixerBrief(input: {
   readonly stage: { readonly title: string; readonly kind: string };
   readonly failures: ReadonlyArray<StageRecord>;
   readonly instanceNote: string | null;
+  readonly files?: ReadonlyArray<{
+    readonly name: string;
+    readonly mimeType: string;
+    readonly path: string;
+  }>;
 }): string {
   const { setup, stage } = input;
   return [
@@ -180,6 +185,14 @@ export function fixerBrief(input: {
       `Task ${setup.key}: ${setup.title}`,
       setup.description.length === 0 ? "(no description)" : setup.description,
     ),
+    ...(input.files === undefined || input.files.length === 0
+      ? []
+      : [
+          section(
+            "Files attached to the task",
+            input.files.map((file) => `- ${file.name} (${file.mimeType}): ${file.path}`).join("\n"),
+          ),
+        ]),
     section(
       `${stage.title} keeps failing`,
       input.failures

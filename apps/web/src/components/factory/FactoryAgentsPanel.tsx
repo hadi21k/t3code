@@ -163,7 +163,9 @@ const labelsOfUses = (uses: ReadonlyArray<FactoryAgentUse>, gt: ReturnType<typeo
       ? gt("Runs {stage}", { stage: use.by })
       : use.kind === "coordinator"
         ? gt("Coordinator")
-        : gt("Helper of {agent}", { agent: use.by }),
+        : use.kind === "fixer"
+          ? gt("Fixes what keeps failing")
+          : gt("Helper of {agent}", { agent: use.by }),
   );
 
 function UseLine({ uses }: { readonly uses: ReadonlyArray<FactoryAgentUse> }) {

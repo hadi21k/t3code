@@ -135,7 +135,8 @@ export function writeFactoryAgent(draft: FactoryAgentDraft, previous = ""): stri
 
 /** Who names an agent: stages, the coordinator, and agents that may launch it as a helper. */
 export interface FactoryAgentUse {
-  readonly kind: "stage" | "coordinator" | "helper";
+  /** `fixer`: the agent named fixer, which runs when a stage's retries are spent. */
+  readonly kind: "stage" | "coordinator" | "helper" | "fixer";
   /** The stage's title, or the launching agent's name. */
   readonly by: string;
 }
@@ -172,6 +173,7 @@ export function factoryAgentUses(
     }
     const launcher = factoryAgentNameOf(file.path);
     if (launcher === null) continue;
+    if (launcher === "fixer") add("fixer", { kind: "fixer", by: "fixer" });
     for (const helper of readFactoryAgent(file.content).canLaunch)
       add(helper, { kind: "helper", by: launcher });
   }

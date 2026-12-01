@@ -21,6 +21,7 @@ import { FactoryForge } from "./FactoryForge.ts";
 import { FactoryRunStore } from "./FactoryRunStore.ts";
 import { applyRunOverrides, filesOf, freezeDefinition, stageOf } from "./frozen.ts";
 import { type CheckCommandResult, FactoryStepError, FactoryStepPort } from "./FactoryStepPort.ts";
+import { lowerMode } from "./factoryTask.ts";
 import { probeInstance } from "./instanceNote.ts";
 import { factoryDeniedToolNames } from "./t3ToolPolicy.ts";
 
@@ -182,7 +183,11 @@ export const layer = Layer.effect(
           })),
           baseBranch: task.value.baseBranch,
           branch: `factory/${key.toLowerCase()}-a${p.attempt}`,
-          cap: current.factorySealedInstance ? "full-access" : "auto",
+          // An organization's managed cap holds over the instance's own; threads above it are refused.
+          cap: lowerMode(
+            current.factorySealedInstance ? "full-access" : "auto",
+            settings.managedPolicy?.limits?.maxRuntimeMode ?? "full-access",
+          ),
           poolSize: current.factoryMaxConcurrentRuns,
           enabledGates: task.value.extraGates,
           commandsApproved: approved === definition.commandsHash,
