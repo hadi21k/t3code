@@ -117,6 +117,8 @@ The image ships the Claude Code, Codex and GitHub CLIs. Their versions are fixed
 
 Settings → Labs → **Factory tasks at once** is how many factory tasks run at the same time on this server, across all its projects (default 1, up to 16). Raise it after watching one run's CPU and memory.
 
+Settings → Labs → **Factory commit author** is the name and email on the factory's commits. Left empty, the first task fills it from the GitHub sign-in; with no sign-in either, commits use git's own identity on the server, or a placeholder author when git has none, so a task never stops over it.
+
 ## Moving to a new image
 
 A database migrated by a newer build may not open in an older one, so copy the volume first, with the container stopped (a copy of a running database can be inconsistent):
