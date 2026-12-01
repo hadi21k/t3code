@@ -303,9 +303,13 @@ export const SCENARIOS: ReadonlyArray<Scenario> = [
     shows: (_harness, events) =>
       Effect.sync(() => {
         const retried = events.filter((event) => event.kind === "stage.retried");
-        assert.equal(retried.length, 1);
-        assert.include(String(retried[0]!.data.cause), "cut short");
-        assert.equal(retried[0]!.data.stage, "build");
+        // The step starts the first killed turn again at once; the second waits its turn.
+        assert.deepStrictEqual(
+          retried.map((event) => event.data.wait),
+          [null, "30 seconds"],
+        );
+        assert.include(String(retried[1]!.data.cause), "cut short");
+        assert.equal(retried[1]!.data.stage, "build");
       }),
   },
 ];
@@ -428,7 +432,7 @@ it.effect(
             const events = yield* eventsOf;
             assert.deepStrictEqual(
               events
-                .filter((event) => event.kind === "stage.retried")
+                .filter((event) => event.kind === "stage.retried" && event.data.wait !== null)
                 .map((event) => [event.data.retry, event.data.wait]),
               [
                 [1, "30 seconds"],
@@ -491,6 +495,23 @@ it.effect("a server restart that cancels a stage's turn retries the stage on its
     const retried = end.events.filter((event) => event.kind === "stage.retried");
     assert.lengthOf(retried, 1);
     assert.include(String(retried[0]!.data.cause), "cancelled");
+    assert.equal(retried[0]!.data.wait, "30 seconds");
     assert.isFalse(end.events.some((event) => event.kind === "fixer.started"));
+  }),
+);
+
+it.effect("a stage killed once is started again at once, and its history says so", () =>
+  Effect.gen(function* () {
+    const end = yield* replay({
+      sealed: true,
+      agents: { build: [{ dies: SIGKILL }, "pass"] },
+      checks: [],
+    });
+    assert.match(end.detail ?? "", /^sleep pr:wait/);
+    assert.deepStrictEqual(ownerStopsOf(end.events), []);
+    const retried = end.events.filter((event) => event.kind === "stage.retried");
+    assert.lengthOf(retried, 1);
+    assert.isNull(retried[0]!.data.wait);
+    assert.include(String(retried[0]!.data.cause), "cut short");
   }),
 );

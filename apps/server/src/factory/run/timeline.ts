@@ -151,7 +151,10 @@ export function factoryRunEntryOf(
       return {
         ...base,
         tone: "warn",
-        text: `The machine cut ${titleOf(data)} short (${str(data.cause)}); retry ${num(data.retry) ?? 1} of ${num(data.of) ?? 3} after ${str(data.wait)}`,
+        text:
+          str(data.wait).length === 0
+            ? `The machine cut ${titleOf(data)} short (${str(data.cause)}); it was started again at once`
+            : `The machine cut ${titleOf(data)} short (${str(data.cause)}); retry ${num(data.retry) ?? 1} of ${num(data.of) ?? 3} after ${str(data.wait)}`,
       };
     case "decision.recorded":
       return { ...base, tone: "info", text: `${titleOf(data)} decided: ${str(data.text)}` };

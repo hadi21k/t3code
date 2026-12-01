@@ -564,6 +564,14 @@ export const factoryTask = (port: FactoryStepPort["Service"], version: 1 | 2 | 3
           { limit: setup.poolSize },
           agent.try(`stage:${stage.name}:${n}${k === 0 ? "" : `:m${k}`}`, options(thread, text)),
         );
+        // The step itself starts a killed turn once more at once; the history shows that too.
+        for (const [i, cause] of (tried.recovered ?? []).entries()) {
+          yield* event(p, runId, `ev:retried-at-once:${stage.name}:${n}:${k}:${i}`, {
+            kind: "stage.retried",
+            actor: "factory",
+            data: { stage: stage.name, title: stage.title, iteration: n, cause, wait: null },
+          });
+        }
         if (tried.outcome === "done") {
           pos.threads.set(stage.name, tried.thread.threadId);
           record = {

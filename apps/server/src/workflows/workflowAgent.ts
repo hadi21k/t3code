@@ -71,12 +71,19 @@ export interface AgentOptions<A, I> extends AgentLaunch {
 export type AgentFailure = "died" | "not-started" | "cancelled" | "stopped" | "no-result";
 
 type Attempt<A> =
-  | { readonly outcome: "done"; readonly value: A; readonly thread: AgentThread }
+  | {
+      readonly outcome: "done";
+      readonly value: A;
+      readonly thread: AgentThread;
+      /** Why each earlier turn died before this step tried once more on its own. */
+      readonly recovered?: ReadonlyArray<string>;
+    }
   | {
       readonly outcome: "failed";
       readonly reason: string;
       readonly cause: AgentFailure;
       readonly thread?: AgentThread;
+      readonly recovered?: ReadonlyArray<string>;
     };
 
 const AGENT_OPTIONS = [
@@ -392,6 +399,8 @@ const attempt = Effect.fn("workflow.agent")(function* <A, I>(
       ),
     );
 
+  const recovered: Array<string> = [];
+  const retried = () => (recovered.length === 0 ? {} : { recovered: [...recovered] });
   for (let round = 0; ; round++) {
     let turn = yield* journaled(
       run,
@@ -420,7 +429,7 @@ const attempt = Effect.fn("workflow.agent")(function* <A, I>(
       }
       if (decodeOutput === undefined) {
         yield* done(round, result.reply);
-        return { outcome: "done", value: result.reply as A, thread: threadOf(turn) };
+        return { outcome: "done", value: result.reply as A, thread: threadOf(turn), ...retried() };
       }
       // What the submitted result got wrong; undefined when nothing was submitted.
       let misfit: string | undefined;
@@ -428,7 +437,7 @@ const attempt = Effect.fn("workflow.agent")(function* <A, I>(
         const decoded = yield* Effect.result(decodeOutput(result.output));
         if (Result.isSuccess(decoded)) {
           yield* done(round, result.output, result.reply);
-          return { outcome: "done", value: decoded.success, thread: threadOf(turn) };
+          return { outcome: "done", value: decoded.success, thread: threadOf(turn), ...retried() };
         }
         misfit = text(decoded.failure);
       }
@@ -481,7 +490,10 @@ const attempt = Effect.fn("workflow.agent")(function* <A, I>(
     // or on the same thread for a step that continues one, since only that thread has its project.
     // Anything else is not tried again behind a person's back: one they stopped, one that never
     // started, or one that did its work and would not give its result, which may have acted.
-    if (round % 2 === 0 && died && !lingers) continue;
+    if (round % 2 === 0 && died && !lingers) {
+      recovered.push(problem);
+      continue;
+    }
     if (onFailure === "return") {
       yield* journaled(
         run,
@@ -507,6 +519,7 @@ const attempt = Effect.fn("workflow.agent")(function* <A, I>(
                   ? "stopped"
                   : "no-result",
         ...(turn.failed === undefined ? { thread: threadOf(turn) } : {}),
+        ...retried(),
       };
     }
     // Fails the first time it is reached, which pauses the run here. Resuming the run reaches it
