@@ -44,7 +44,8 @@ const packageManagerOf = (
 ): PackageManager => {
   const declared =
     typeof manifest.packageManager === "string" ? manifest.packageManager.split("@")[0] : "";
-  if (declared !== undefined && declared in LOCKFILES) return declared as PackageManager;
+  if (declared !== undefined && Object.hasOwn(LOCKFILES, declared))
+    return declared as PackageManager;
   for (const [manager, lockfiles] of Object.entries(LOCKFILES))
     if (lockfiles.some((file) => rootFiles.has(file))) return manager as PackageManager;
   return "npm";

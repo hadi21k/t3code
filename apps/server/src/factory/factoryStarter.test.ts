@@ -57,6 +57,12 @@ describe("factory starter", () => {
       runs: null,
     },
     { name: "no commands for unreadable JSON", packageJson: "{", rootFiles: [], runs: null },
+    {
+      name: "npm when the declared manager is unknown",
+      packageJson: manifest({ packageManager: "constructor@1.0.0", scripts: { test: "x" } }),
+      rootFiles: [],
+      runs: ["npm install", "npm run test"],
+    },
   ])("fits the checks to $name", ({ packageJson, rootFiles, runs }) => {
     const commands = starterCheckCommands({ packageJson, rootFiles: new Set(rootFiles) });
     expect(commands?.map((command) => command.run) ?? null).toEqual(runs);
