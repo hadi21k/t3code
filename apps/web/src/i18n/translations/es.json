@@ -9360,7 +9360,7 @@
   "d52b3d6bf9f2a013": "Mixto",
   "2ad255ce317f4c0f": "Cada servidor define su propio autor de commits. Selecciona un entorno para cambiarlo.",
   "9b53b56570e0205d": "El nombre y el correo de los commits de la fábrica. Si se deja vacío, se toma del inicio de sesión de GitHub en la primera tarea.",
-  "d97c5688aed4245a": "Restablecer el autor de commits de la fábrica",
+  "d97c5688aed4245a": "Restablecer el autor de commits de la factoría al valor predeterminado",
   "ab40caa067a37005": "Nombre del autor de commits",
   "7b622c5432d953dc": "Correo del autor de commits",
   "b50c41465e5408b3": "Correo",

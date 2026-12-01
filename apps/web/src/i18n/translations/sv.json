@@ -9368,7 +9368,7 @@
   "d52b3d6bf9f2a013": "Blandat",
   "2ad255ce317f4c0f": "Varje server anger sin egen commit-författare. Välj en miljö för att ändra detta.",
   "9b53b56570e0205d": "Namn och e-post på fabrikens commits. Lämnas de tomma fylls de i från GitHub-inloggningen vid första uppgiften.",
-  "d97c5688aed4245a": "Återställ fabrikens commit-författare",
+  "d97c5688aed4245a": "Återställ fabrikens commit-författare till standard",
   "ab40caa067a37005": "Commit-författarens namn",
   "7b622c5432d953dc": "Commit-författarens e-post",
   "b50c41465e5408b3": "E-post",

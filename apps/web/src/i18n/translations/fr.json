@@ -9361,7 +9361,7 @@
   "d52b3d6bf9f2a013": "Mixte",
   "2ad255ce317f4c0f": "Chaque serveur définit son propre auteur de commits. Sélectionnez un environnement pour le modifier.",
   "9b53b56570e0205d": "Le nom et l'e-mail des commits de l'usine. S'ils sont vides, ils sont repris de la connexion GitHub à la première tâche.",
-  "d97c5688aed4245a": "Réinitialiser l'auteur des commits de l'usine",
+  "d97c5688aed4245a": "Rétablir la valeur par défaut de l'auteur des commits de la factory",
   "ab40caa067a37005": "Nom de l'auteur des commits",
   "7b622c5432d953dc": "E-mail de l'auteur des commits",
   "b50c41465e5408b3": "E-mail",
