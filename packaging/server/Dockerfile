@@ -24,19 +24,33 @@ RUN vp i --frozen-lockfile \
   && vp run --filter t3 build \
   && pnpm --filter t3 deploy --prod /out
 
-FROM node:${NODE_VERSION}-bookworm-slim
+# The full Debian image, not the slim one: the agents build and test the instance's projects here,
+# so it carries the usual build toolchain (compilers, make, python3, headers) the way a developer
+# machine does, and a project's install or test run does not stop on a missing system package.
+FROM node:${NODE_VERSION}-bookworm
 # Provider CLIs the owner signs in to on the server. Override the versions with --build-arg.
 ARG CLAUDE_CODE_VERSION=2.1.332
 ARG CODEX_VERSION=0.172.0
+# Playwright whose browser dependency list is installed: the fork's locked version.
+ARG PLAYWRIGHT_VERSION=1.64.1
 # procps and lsof: the server reads process and port tables with them. gh: pull request features.
-# The libraries and fonts T3's browser (chrome-headless-shell) needs, which `t3 browser setup`
-# would otherwise install on the host: the server runs unprivileged, so it cannot install them.
+# The rest is the toolset projects' builds and tests commonly reach for: archives, PDF and image
+# tools, media, database clients, Python packaging and jq.
+# `playwright install-deps chromium` installs every system library and font a Chromium browser
+# needs (T3's browser, a project's Puppeteer or Playwright tests, PDF rendering through cairo
+# and pango): the server runs unprivileged, so it could not install them itself.
+# sudo without a password: on a sealed instance the agents may install what a project needs
+# beyond this set (D37 in the factory plan). Root here is root in this container only; the
+# Docker engine it reaches is the instance's own sidecar.
 RUN apt-get update \
   && apt-get install -y --no-install-recommends ca-certificates curl git lsof openssh-client \
-    procps ripgrep tini \
-    fontconfig fonts-liberation libasound2 libatk-bridge2.0-0 libatk1.0-0 libatspi2.0-0 \
-    libdbus-1-3 libgbm1 libglib2.0-0 libnspr4 libnss3 libx11-6 libxcb1 libxcomposite1 \
-    libxdamage1 libxext6 libxfixes3 libxkbcommon0 libxrandr2 \
+    procps ripgrep tini sudo \
+    jq zip unzip xz-utils poppler-utils imagemagick ffmpeg \
+    postgresql-client default-mysql-client sqlite3 redis-tools \
+    python3-pip python3-venv \
+  && npx -y "playwright@${PLAYWRIGHT_VERSION}" install-deps chromium \
+  && echo "node ALL=(ALL) NOPASSWD:ALL" >/etc/sudoers.d/node \
+  && chmod 0440 /etc/sudoers.d/node \
   && curl -fsSL https://cli.github.com/packages/githubcli-archive-keyring.gpg \
     -o /usr/share/keyrings/githubcli-archive-keyring.gpg \
   && echo "deb [arch=$(dpkg --print-architecture) signed-by=/usr/share/keyrings/githubcli-archive-keyring.gpg] https://cli.github.com/packages stable main" \
