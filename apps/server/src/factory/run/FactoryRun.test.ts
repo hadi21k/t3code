@@ -24,7 +24,8 @@ import * as WorkflowEngine from "../../workflows/WorkflowEngine.ts";
 import { unavailable, WorkflowForge } from "../../workflows/WorkflowForge.ts";
 import * as Workflows from "../../workflows/Workflows.ts";
 import * as FactoryStore from "../FactoryStore.ts";
-import { coordinatorStageOf, stageLaunchOf } from "./agentProfile.ts";
+import { coordinatorStageOf, fixerStageOf, stageLaunchOf } from "./agentProfile.ts";
+import type { FixerResult } from "./brief.ts";
 import type { CoordinatorMove } from "./coordinator.ts";
 import * as FactoryRunStore from "./FactoryRunStore.ts";
 import { FactoryStepPort, type PullRequestOpened, type ReviewComment } from "./FactoryStepPort.ts";
@@ -81,7 +82,11 @@ interface Script {
   /** The coordinator's moves in order; past the end, the default next stage its brief names. */
   readonly coordinator?: Array<CoordinatorMove>;
   /** The workflow version the engine runs; the newest by default. */
-  readonly version?: 1 | 2;
+  readonly version?: 1 | 2 | 3;
+  /** A sealed instance (D37): its cap is full access. */
+  readonly sealed?: boolean;
+  /** The fixer's results in order; past the end, it could not fix it. */
+  readonly fixer?: Array<FixerResult>;
 }
 
 /** A provider instance that does not apply agent profiles, for a launch that must be refused. */
@@ -93,6 +98,7 @@ const scriptedAgents = (script: Script) => {
   let threads = 0;
   const hold = { stage: null as string | null };
   const moves = [...(script.coordinator ?? [])];
+  const fixes = [...(script.fixer ?? [])];
   const threadOf = new Map<string, string>();
   const service = WorkflowAgents.of({
     start: (input) =>
@@ -105,6 +111,21 @@ const scriptedAgents = (script: Script) => {
     result: (turn) =>
       Effect.suspend(() => {
         const step = turn.turnId.split("/")[1] ?? "";
+        if (step.startsWith("fixer:")) {
+          const output: FixerResult = fixes.shift() ?? {
+            outcome: "failed",
+            cause: "Nothing found",
+            summary: "",
+            ownerReason: null,
+            question: null,
+          };
+          return Effect.succeed<AgentResult>({
+            ending: "completed",
+            detail: "",
+            reply: "",
+            output,
+          });
+        }
         if (step.startsWith("coordinator:")) {
           const brief = started.find((start) => start.key === turn.turnId)?.prompt ?? "";
           const fallback = /Default next stage: `([^`]+)`/.exec(brief)?.[1] ?? null;
@@ -207,10 +228,11 @@ const setup = Effect.fn("setup")(function* (files: Record<string, string>, scrip
             criteria: [{ id: "AC1", text: "The button downloads a CSV." }],
             baseBranch: "main",
             branch: `factory/sf-1-a${p.attempt}`,
-            cap: "auto",
+            cap: script.sealed === true ? "full-access" : "auto",
             poolSize: 1,
             enabledGates: [],
             commandsApproved: approvedCommands.hash === definition.commandsHash,
+            sealed: script.sealed === true,
             context: [],
             lookEvery: "1 minute",
           }),
@@ -228,11 +250,16 @@ const setup = Effect.fn("setup")(function* (files: Record<string, string>, scrip
               stage:
                 role === "coordinator"
                   ? coordinatorStageOf(frozen)
-                  : frozen.stages.find((entry) => entry.name === stage)!,
+                  : role === "fixer"
+                    ? fixerStageOf(
+                        frozen,
+                        frozen.stages.find((entry) => entry.name === stage)!,
+                      )
+                    : frozen.stages.find((entry) => entry.name === stage)!,
               pluginDir: null,
               role,
               instance: {
-                cap: "auto",
+                cap: script.sealed === true ? "full-access" : "auto",
                 mcpServers: ["docs"],
                 supportsProfiles: (instanceId) => instanceId !== NO_PROFILES,
                 deniedTools: factoryDeniedToolNames(),
@@ -336,7 +363,7 @@ const setup = Effect.fn("setup")(function* (files: Record<string, string>, scrip
     Effect.gen(function* () {
       const built = yield* Layer.build(port);
       const engine = WorkflowEngine.layer([
-        factoryTask(Context.get(built, FactoryStepPort), script.version ?? 2),
+        factoryTask(Context.get(built, FactoryStepPort), script.version ?? 3),
       ]).pipe(
         Layer.provide(Layer.succeed(WorkflowAgents, agents.service)),
         Layer.provide(Layer.succeed(WorkflowForge, unavailable)),
@@ -1345,6 +1372,189 @@ it.effect("a stage named coordinator runs beside the coordinator's own steps", (
           const runId = yield* harness.startTask;
           yield* harness.waiting(runId, "sleep pr:wait:1:1");
           assert.include(yield* harness.eventKinds, "pr.opened");
+        }),
+      );
+    }),
+  ),
+);
+
+const approvalRows = Effect.gen(function* () {
+  const sql = yield* SqlClient.SqlClient;
+  return yield* sql<{ readonly kind: string }>`SELECT kind FROM factory_approvals`;
+});
+
+it.effect(
+  "on a sealed instance new check commands run unapproved, write no approval row, and say why",
+  () =>
+    run(
+      Effect.gen(function* () {
+        const harness = yield* setup(DEFAULT_SETUP, { agents: {}, checks: [], sealed: true });
+        yield* harness.boot(
+          Effect.gen(function* () {
+            const runId = yield* harness.startTask;
+            yield* harness.waiting(runId, "sleep pr:wait:1:1");
+            const kinds = yield* harness.eventKinds;
+            assert.include(kinds, "commands.unapproved");
+            assert.notInclude(kinds, "commands.pending");
+            assert.deepStrictEqual(yield* approvalRows, []);
+            const workflows = yield* Workflows.Workflows;
+            assert.deepStrictEqual(
+              (yield* workflows.questions).filter((q) => q.runId === runId),
+              [],
+            );
+          }),
+        );
+      }),
+    ),
+);
+
+it.effect("a version 2 run keeps asking for command approval, sealed or not", () =>
+  run(
+    Effect.gen(function* () {
+      const harness = yield* setup(DEFAULT_SETUP, {
+        agents: {},
+        checks: [],
+        sealed: true,
+        version: 2,
+      });
+      yield* harness.boot(
+        Effect.gen(function* () {
+          const runId = yield* harness.startTask;
+          yield* harness.waiting(runId, `commands:${harness.definition.commandsHash.slice(0, 8)}`);
+          assert.notInclude(yield* harness.eventKinds, "commands.unapproved");
+        }),
+      );
+    }),
+  ),
+);
+
+it.effect(
+  "a setup that asks for no mode runs full access on a sealed instance and auto, uncapped, elsewhere",
+  () =>
+    run(
+      Effect.gen(function* () {
+        for (const sealed of [true, false]) {
+          const harness = yield* setup(DEFAULT_SETUP, { agents: {}, checks: [], sealed });
+          harness.approvedCommands.hash = harness.definition.commandsHash;
+          yield* harness.boot(
+            Effect.gen(function* () {
+              const runId = yield* harness.startTask;
+              yield* harness.waiting(runId, "sleep pr:wait:1:1");
+              const build = harness.agents.started.find((start) =>
+                start.key.includes("stage:build"),
+              );
+              assert.equal(build?.launch?.runtimeMode, sealed ? "full-access" : "auto");
+              assert.equal(build?.launch?.agentProfile?.refuseMerges, true);
+              assert.notInclude(yield* harness.eventKinds, "stage.capped");
+            }),
+          );
+        }
+      }),
+    ),
+);
+
+it.effect(
+  "on a sealed instance a spent check budget goes to the fixer, and a fix runs the checks again to the pull request",
+  () =>
+    run(
+      Effect.gen(function* () {
+        const harness = yield* setup(DEFAULT_SETUP, {
+          agents: {},
+          checks: ["fail", "fail", "fail", "fail"],
+          sealed: true,
+          fixer: [
+            {
+              outcome: "fixed",
+              cause: "The tests need Postgres; started it in Docker",
+              summary: "docker run postgres",
+              ownerReason: null,
+              question: null,
+            },
+          ],
+        });
+        harness.approvedCommands.hash = harness.definition.commandsHash;
+        yield* harness.boot(
+          Effect.gen(function* () {
+            const runId = yield* harness.startTask;
+            yield* harness.waiting(runId, "sleep pr:wait:1:1");
+            const kinds = yield* harness.eventKinds;
+            assert.includeMembers(kinds, ["fixer.started", "fixer.finished", "pr.opened"]);
+            assert.notInclude(kinds, "budget.spent");
+            assert.deepStrictEqual(yield* approvalRows, []);
+            const fixer = harness.agents.started.find((start) => start.key.includes("fixer:"));
+            assert.include(fixer!.prompt, "tests exited 1");
+            assert.equal(fixer!.launch?.runtimeMode, "full-access");
+            // The fixer works in the task's worktree, as the builder does.
+            assert.deepEqual(fixer!.launch?.workspace, {
+              type: "existing_worktree",
+              worktreePath: "/worktrees/factory/sf-1-a1",
+              branch: "factory/sf-1-a1",
+            });
+            const runs = yield* FactoryRunStore.FactoryRunStore;
+            const checks = (yield* runs.stageResults(FactoryTaskId.make("task-1"))).filter(
+              (r) => r.stage === "checks",
+            );
+            assert.equal(checks.at(-1)?.outcome, "pass");
+          }),
+        );
+      }),
+    ),
+);
+
+it.effect(
+  "a fixer that finds an owner-only cause stops the task with that reason; one that cannot fix it leaves the budget stop",
+  () =>
+    run(
+      Effect.gen(function* () {
+        const harness = yield* setup(DEFAULT_SETUP, {
+          agents: {},
+          checks: ["fail", "fail", "fail", "fail"],
+          sealed: true,
+          fixer: [
+            {
+              outcome: "owner",
+              cause: "The tests call the payment sandbox, which needs an API key",
+              summary: "",
+              ownerReason: "sign-in",
+              question: "Add the payment sandbox key to this instance's secrets?",
+            },
+          ],
+        });
+        harness.approvedCommands.hash = harness.definition.commandsHash;
+        yield* harness.boot(
+          Effect.gen(function* () {
+            const runId = yield* harness.startTask;
+            yield* harness.waiting(runId, "question:fixer:checks:1");
+            const workflows = yield* Workflows.Workflows;
+            const [question] = (yield* workflows.questions).filter((q) => q.runId === runId);
+            assert.equal(
+              (question!.request as { data: { ownerReason: string } }).data.ownerReason,
+              "sign-in",
+            );
+            yield* harness.ownerAnswers(runId, "question:fixer:checks:1", "answer", "Added it");
+            // The checks fail again (scripted past the end: pass); a second fixer round is not
+            // needed, so the run goes on to the pull request.
+            yield* harness.waiting(runId, "sleep pr:wait:1:1");
+          }),
+        );
+      }),
+    ),
+);
+
+it.effect("on an unsealed instance a spent budget stops for the owner with no fixer", () =>
+  run(
+    Effect.gen(function* () {
+      const harness = yield* setup(DEFAULT_SETUP, {
+        agents: {},
+        checks: ["fail", "fail", "fail", "fail"],
+        fixer: [{ outcome: "fixed", cause: "", summary: "", ownerReason: null, question: null }],
+      });
+      harness.approvedCommands.hash = harness.definition.commandsHash;
+      yield* harness.boot(
+        Effect.gen(function* () {
+          const runId = yield* harness.startTask;
+          yield* harness.waiting(runId, "budget:checks:4");
+          assert.notInclude(yield* harness.eventKinds, "fixer.started");
         }),
       );
     }),

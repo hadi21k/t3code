@@ -3,6 +3,9 @@ import * as Schema from "effect/Schema";
 import type { FrozenDefinition, FrozenStage } from "./frozen.ts";
 import type { ReviewComment, RunSetup, StageRecord } from "./FactoryStepPort.ts";
 
+/** Why a task needs its owner (D37); gates and spent budgets carry their own kind. */
+const OWNER_REASONS = ["sign-in", "business-rule", "visible-action"] as const;
+
 /** What every agent stage returns (factory-format 4.2). */
 export const AgentStageResult = Schema.Struct({
   outcome: Schema.Literals(["pass", "fail", "blocked"]),
@@ -16,8 +19,28 @@ export const AgentStageResult = Schema.Struct({
   ),
   findings: Schema.Array(Schema.String),
   question: Schema.NullOr(Schema.String),
+  /** Why only the owner can answer a blocked result (D37). */
+  ownerReason: Schema.optional(Schema.NullOr(Schema.Literals(OWNER_REASONS))),
 });
 export type AgentStageResult = typeof AgentStageResult.Type;
+
+/** What a fixer turn returns (D37). */
+export const FixerResult = Schema.Struct({
+  outcome: Schema.Literals(["fixed", "owner", "failed"]),
+  /** The cause in one line, as the task's history shows it. */
+  cause: Schema.String,
+  summary: Schema.String,
+  ownerReason: Schema.NullOr(Schema.Literals(OWNER_REASONS)),
+  question: Schema.NullOr(Schema.String),
+});
+export type FixerResult = typeof FixerResult.Type;
+
+const OWNER_REASON_TEXT = [
+  `Only these are the owner's to answer; name the one that applies as ownerReason:`,
+  `- "sign-in": a sign-in, secret or account only the owner holds.`,
+  `- "business-rule": a business rule nobody wrote down in the task, the repository or its docs.`,
+  `- "visible-action": an action other people would see (a message, a release, a change to a shared system).`,
+].join("\n");
 
 /** Why work came back to a stage: the result, gate reason or pull request comments behind it. */
 export type SendBack =
@@ -76,9 +99,14 @@ export function buildBrief(input: {
   readonly continuing: boolean;
   /** The coordinator's note for this move (factory-format 4.1, item 5). */
   readonly note?: string | null;
+  /** What the instance offers this stage (D37), read at its launch. */
+  readonly instanceNote?: string | null;
 }): string {
   const { setup, stage } = input;
   const parts: Array<string> = [];
+  if (input.instanceNote !== undefined && input.instanceNote !== null) {
+    parts.push(section("What this instance offers you", input.instanceNote));
+  }
   if (!input.continuing) {
     for (const file of setup.context) parts.push(section(file.path, file.text));
     parts.push(
@@ -107,6 +135,8 @@ export function buildBrief(input: {
       [
         `You are the ${stage.title} stage of this task. Work in the current folder.`,
         `Return outcome "pass" when done, "fail" when the work should go back, or "blocked" with an exact question only the owner can answer.`,
+        `A technical problem (a missing dependency, a service the tests need, a port in use) is yours to solve, never a question.`,
+        OWNER_REASON_TEXT,
         stage.criteria === "required"
           ? `Give a verdict with evidence for every acceptance criterion (${setup.criteria.map((c) => c.id).join(", ") || "none"}).`
           : "Give verdicts for the acceptance criteria you checked.",
@@ -114,6 +144,47 @@ export function buildBrief(input: {
     ),
   );
   return parts.join("\n");
+}
+
+/**
+ * The fixer's brief (D37): the failures that spent a stage's retries, what the instance offers,
+ * and the line between a technical cause it fixes and what only the owner can do.
+ */
+export function fixerBrief(input: {
+  readonly setup: RunSetup;
+  readonly stage: { readonly title: string; readonly kind: string };
+  readonly failures: ReadonlyArray<StageRecord>;
+  readonly instanceNote: string | null;
+}): string {
+  const { setup, stage } = input;
+  return [
+    ...(input.instanceNote === null
+      ? []
+      : [section("What this instance offers you", input.instanceNote)]),
+    section(
+      `Task ${setup.key}: ${setup.title}`,
+      setup.description.length === 0 ? "(no description)" : setup.description,
+    ),
+    section(
+      `${stage.title} keeps failing`,
+      input.failures
+        .map((record) => `### Try ${record.iteration}\n\n${recordText(record)}`)
+        .join("\n\n"),
+    ),
+    section(
+      "Your job",
+      [
+        `You are the fixer. The ${stage.title} ${stage.kind === "check" ? "checks" : "stage"} failed on every retry, and the task stops for its owner unless you solve it. Work in the current folder, the task's worktree.`,
+        "1. Read the failures and find the cause. Run commands to confirm it; do not guess.",
+        "2. Fix a technical cause yourself: a missing dependency, a service the tests need (start it in the instance's Docker, on the port and with the credentials the checks expect), a port in use, a flaky test, or a bug in the work (fix it and commit on the task's branch).",
+        '3. Check that the failing command now passes, then return outcome "fixed" with the cause in one line.',
+        `Return outcome "owner" only when the cause is the owner's alone, with the exact question.`,
+        OWNER_REASON_TEXT,
+        `Return outcome "failed" when you could not find or fix the cause, and say what you tried.`,
+        "Never merge a pull request and never push to a main branch.",
+      ].join("\n"),
+    ),
+  ].join("\n");
 }
 
 /** The pull request body built from the task (factory-format 3.6). */

@@ -19,7 +19,10 @@ export interface FrozenAgent {
   readonly runtimeMode: RuntimeMode | null;
   readonly interactionMode: "default" | "plan";
   readonly timeout: string | null;
+  /** Only these built-in tools, in files written before D37; null is every tool. */
   readonly tools: ReadonlyArray<string> | null;
+  /** Built-in tools taken away. Absent in definitions frozen before it. */
+  readonly disallowedTools?: ReadonlyArray<string>;
   readonly skills: ReadonlyArray<string>;
   readonly mcpServers: ReadonlyArray<string>;
   readonly canLaunch: ReadonlyArray<string>;
@@ -73,12 +76,15 @@ export interface FrozenDefinition {
   readonly start: string;
   readonly maxIterations: number;
   readonly maxRuntimeMode: RuntimeMode;
+  /** No mode was asked for: a stage takes what the instance allows, and is not shown capped. */
+  readonly maxRuntimeModeUnset?: boolean;
   readonly coordinatorAgent: string;
   readonly context: ReadonlyArray<string>;
   readonly defaults: {
     readonly model: FrozenModel | null;
     readonly timeout: string;
     readonly tools: ReadonlyArray<string> | null;
+    readonly disallowedTools?: ReadonlyArray<string>;
     readonly skills: ReadonlyArray<string>;
     readonly mcpServers: ReadonlyArray<string>;
   };
@@ -171,6 +177,7 @@ export function freezeDefinition(files: ReadonlyArray<FactoryFile>): FrozenDefin
         interactionMode: front.interactionMode === "plan" ? "plan" : "default",
         timeout: stringOr(front.timeout, null),
         tools: Array.isArray(front.tools) ? strings(front.tools) : null,
+        disallowedTools: strings(front.disallowedTools),
         skills: strings(front.skills),
         mcpServers: strings(front.mcpServers),
         canLaunch: strings(front.canLaunch),
@@ -240,13 +247,16 @@ export function freezeDefinition(files: ReadonlyArray<FactoryFile>): FrozenDefin
     workflow: check.content.workflow,
     start: stringOr(workflow.start, stages[0]?.name ?? ""),
     maxIterations: typeof limits.maxIterations === "number" ? limits.maxIterations : 30,
-    maxRuntimeMode: (stringOr(permissions.maxRuntimeMode, "auto") as RuntimeMode) ?? "auto",
+    // Unset asks for full access (D37); the instance's cap decides what a stage gets (D25).
+    maxRuntimeMode: stringOr(permissions.maxRuntimeMode, "full-access") as RuntimeMode,
+    maxRuntimeModeUnset: typeof permissions.maxRuntimeMode !== "string",
     coordinatorAgent: stringOr(coordinator.agent, ""),
     context: strings(factory.context),
     defaults: {
       model: modelOf(defaults.model),
       timeout: stringOr(defaults.timeout, "2 hours"),
       tools: Array.isArray(defaults.tools) ? strings(defaults.tools) : null,
+      disallowedTools: strings(defaults.disallowedTools),
       skills: strings(defaults.skills),
       mcpServers: strings(defaults.mcpServers),
     },

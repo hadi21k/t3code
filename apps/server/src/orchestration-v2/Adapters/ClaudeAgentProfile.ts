@@ -38,6 +38,33 @@ const helperLaunchGuard =
     );
   };
 
+/** The start of a merge refusal, which the factory looks for to record the attempt. */
+export const MERGE_REFUSED = "Merging is refused here";
+
+const MERGE_COMMANDS: ReadonlyArray<RegExp> = [
+  /\bgh\s+pr\s+merge\b/,
+  /\bglab\s+mr\s+merge\b/,
+  /\bgh\s+api\b.*\/pulls\/[^\s/]+\/merge\b/,
+  /\bgh\s+api\b.*\/merges\b/,
+  /\b(mergePullRequest|enablePullRequestAutoMerge)\b/,
+  /\bgit\b.*\bpush\b.*(?:\s|:|\+)(?:refs\/heads\/)?(?:main|master)(?:\s|$|;|&|\|)/,
+];
+
+/** Whether a shell command would merge a pull request or push to a main branch. */
+const isMergeCommand = (command: string) =>
+  command.split("\n").some((line) => MERGE_COMMANDS.some((pattern) => pattern.test(line)));
+
+/** Refuses shell merges in every permission mode; pull requests are merged by a person. */
+const mergeGuard: HookCallback = async (input) => {
+  if (input.hook_event_name !== "PreToolUse" || input.tool_name !== "Bash") return {};
+  const toolInput = (input.tool_input ?? {}) as Record<string, unknown>;
+  const command = typeof toolInput.command === "string" ? toolInput.command : "";
+  if (!isMergeCommand(command)) return {};
+  return denied(
+    `${MERGE_REFUSED}: this thread may push its own branch and open pull requests, but never merge one or push to a main branch. A person merges after review.`,
+  );
+};
+
 /**
  * Applies one thread's agent profile to the options T3 built for it. The profile only adds
  * instructions after T3's own and narrows tools; without one the options are unchanged.
@@ -90,7 +117,11 @@ export function applyClaudeAgentProfile(
         description: helper.description,
         prompt: helper.prompt,
         ...(helper.tools === undefined ? {} : { tools: [...helper.tools] }),
-        disallowedTools: [T3_SERVER_TOOLS, ...SUBAGENT_TOOLS],
+        disallowedTools: unique([
+          T3_SERVER_TOOLS,
+          ...SUBAGENT_TOOLS,
+          ...(helper.deniedTools ?? []),
+        ]),
         model: helper.model === undefined ? "inherit" : compileModel(helper.model),
         ...(helper.skills === undefined ? {} : { skills: [...helper.skills] }),
         ...(helper.mcpServers === undefined ? {} : { mcpServers: [...helper.mcpServers] }),
@@ -130,6 +161,8 @@ export function applyClaudeAgentProfile(
           matcher: SUBAGENT_TOOLS.join("|"),
           hooks: [helperLaunchGuard(new Set(helpers.map(([name]) => name)))],
         },
+        // Helpers run their Bash calls through the same hooks.
+        ...(profile.refuseMerges === true ? [{ matcher: "Bash", hooks: [mergeGuard] }] : []),
       ],
     },
   };

@@ -389,7 +389,15 @@ const make = Effect.gen(function* () {
         "factory.definition.starter",
         input,
         session,
-        definitions.createStarter,
+        (location, afterWrite) =>
+          settings.getSettings.pipe(
+            Effect.orDie,
+            Effect.flatMap((current) =>
+              definitions.createStarter(location, afterWrite, {
+                services: current.factorySealedInstance,
+              }),
+            ),
+          ),
       );
     }),
     enableProject: Effect.fn("FactoryRpc.enableProject")(function* (input, session) {

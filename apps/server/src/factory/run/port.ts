@@ -14,12 +14,13 @@ import * as ProviderAdapterRegistry from "../../orchestration-v2/ProviderAdapter
 import { ProcessRunner } from "../../processRunner.ts";
 import * as ServerSettings from "../../serverSettings.ts";
 import { FactoryStore } from "../FactoryStore.ts";
-import { coordinatorStageOf, pluginSkillsOf, stageLaunchOf } from "./agentProfile.ts";
+import { coordinatorStageOf, fixerStageOf, pluginSkillsOf, stageLaunchOf } from "./agentProfile.ts";
 import { diffRangeOf, worktreePathOf } from "./FactoryChanges.ts";
 import { FactoryForge } from "./FactoryForge.ts";
 import { FactoryRunStore } from "./FactoryRunStore.ts";
 import { applyRunOverrides, filesOf, freezeDefinition, stageOf } from "./frozen.ts";
 import { type CheckCommandResult, FactoryStepError, FactoryStepPort } from "./FactoryStepPort.ts";
+import { probeInstance } from "./instanceNote.ts";
 import { factoryDeniedToolNames } from "./t3ToolPolicy.ts";
 
 const TAIL_CHARS = 2_000;
@@ -30,6 +31,8 @@ const PLUGIN_MANIFEST = JSON.stringify({
 });
 /** How long a pull request is left between looks (D26); a dev or test home may shorten it. */
 const LOOK_EVERY = process.env.T3CODE_FACTORY_PR_LOOK_EVERY ?? "30 minutes";
+/** The fake forge (layer.ts) opens pull requests with no login an agent could use. */
+const FAKE_FORGE = (process.env.T3CODE_FACTORY_FAKE_FORGE ?? "").length > 0;
 
 const failed = (operation: string) => (cause: unknown) =>
   new FactoryStepError({
@@ -181,6 +184,7 @@ export const layer = Layer.effect(
           poolSize: current.factoryMaxConcurrentRuns,
           enabledGates: task.value.extraGates,
           commandsApproved: approved === definition.commandsHash,
+          sealed: current.factorySealedInstance,
           context,
           lookEvery: LOOK_EVERY,
         };
@@ -202,8 +206,13 @@ export const layer = Layer.effect(
         setup,
         role = "stage",
       ) {
+        const named = stageOf(definition, stageName);
         const stage =
-          role === "coordinator" ? coordinatorStageOf(definition) : stageOf(definition, stageName);
+          role === "coordinator"
+            ? coordinatorStageOf(definition)
+            : role === "fixer" && named !== undefined
+              ? fixerStageOf(definition, named)
+              : named;
         const agent = definition.agents[stage?.agent ?? ""];
         if (stage === undefined) {
           return yield* new FactoryStepError({
@@ -239,7 +248,7 @@ export const layer = Layer.effect(
                 files,
                 pluginSkillsOf(definition, agent),
               ).pipe(Effect.mapError(failed("prepare the agent's skills")));
-        return stageLaunchOf({
+        const launch = stageLaunchOf({
           definition,
           stage,
           pluginDir,
@@ -251,6 +260,15 @@ export const layer = Layer.effect(
             deniedTools: factoryDeniedToolNames(),
           },
         });
+        // The coordinator only reads the record; a stage that does the work gets the note.
+        if (role === "coordinator" || launch.blocked !== null) return launch;
+        return {
+          ...launch,
+          instanceNote: yield* probeInstance(runner, {
+            runtimeMode: launch.runtimeMode,
+            fakeForge: FAKE_FORGE,
+          }),
+        };
       }),
       prepareWorktree: Effect.fn("FactoryStepPort.prepareWorktree")(function* (p, setup) {
         const project = yield* projects

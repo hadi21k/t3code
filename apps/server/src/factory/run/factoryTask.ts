@@ -14,7 +14,14 @@ import {
   workflow,
 } from "../../workflows/workflow.ts";
 import { agent, ask } from "../../workflows/workflowAgent.ts";
-import { AgentStageResult, buildBrief, pullRequestBody, type SendBack } from "./brief.ts";
+import {
+  AgentStageResult,
+  buildBrief,
+  FixerResult,
+  fixerBrief,
+  pullRequestBody,
+  type SendBack,
+} from "./brief.ts";
 import {
   allowedMovesOf,
   checkMove,
@@ -45,6 +52,8 @@ export const FACTORY_WORKFLOW = "factory-task";
 // Journaled values are plain JSON the port already shaped; the codec only carries them.
 const json = <A>() => Schema.Unknown as unknown as Schema.Codec<A, A>;
 const nothing = Schema.Void;
+/** Fixer turns a stage gets before its spent budget stops the task (D37). */
+const FIXER_ROUNDS = 2;
 /** `.factory/` durations are validated as "<n> <unit>" by the loader. */
 const duration = (text: string) => text as Duration.Input;
 
@@ -66,6 +75,8 @@ interface Position {
   rounds: number;
   readonly seen: Array<string>;
   commandsApproved: boolean;
+  /** Fixer turns per stage (D37). */
+  readonly fixes: Map<string, number>;
   /** Coordinator turns so far, and how many the run may take before the owner is asked. */
   turns: number;
   turnsAllowed: number;
@@ -85,11 +96,14 @@ const bump = (map: Map<string, number>, key: string) => {
 };
 
 /**
- * The factory run. Version 2 asks the coordinator for each next move (F-13); version 1 takes the
- * default next stage every time and stays registered for runs started under it.
+ * The factory run. Version 3 runs a sealed instance's check commands unapproved and sends a
+ * spent budget to the fixer first (D37); version 2 asks the coordinator for each next move
+ * (F-13); version 1 takes the default next stage every time. Older versions stay registered for
+ * runs started under them.
  */
-export const factoryTask = (port: FactoryStepPort["Service"], version: 1 | 2 = 2) => {
+export const factoryTask = (port: FactoryStepPort["Service"], version: 1 | 2 | 3 = 3) => {
   const coordinated = version >= 2;
+  const sealedRuns = version >= 3;
   const event = (p: FactoryRunPayload, runId: string, name: string, write: FactoryEventWrite) =>
     step(name, { returns: nothing }, port.event(p, runId, name, write));
 
@@ -276,7 +290,7 @@ export const factoryTask = (port: FactoryStepPort["Service"], version: 1 | 2 = 2
           title: checked.question,
           kind: "question",
           choices: [{ value: "answer", requireReason: true }],
-          data: { stage: null, reason: move?.reason ?? "" },
+          data: { stage: null, reason: move?.reason ?? "", ownerReason: "business-rule" },
           actor: "coordinator",
         });
         pos.answers.push({ question: checked.question, answer: answer.comment ?? "" });
@@ -350,7 +364,8 @@ export const factoryTask = (port: FactoryStepPort["Service"], version: 1 | 2 = 2
         title: launch.blocked,
         kind: "question",
         choices: [{ value: "answer", requireReason: true }],
-        data: { stage: stage.name },
+        // A provider or server only the instance's settings can add.
+        data: { stage: stage.name, ownerReason: "sign-in" },
       });
       return null;
     }
@@ -397,6 +412,7 @@ export const factoryTask = (port: FactoryStepPort["Service"], version: 1 | 2 = 2
       sendBack: pos.sendBack,
       continuing: continuing !== undefined,
       note: pos.note,
+      instanceNote: launch.instanceNote ?? null,
     });
     pos.note = null;
     const result = yield* within(
@@ -447,6 +463,99 @@ export const factoryTask = (port: FactoryStepPort["Service"], version: 1 | 2 = 2
     return record;
   });
 
+  /**
+   * One fixer turn for a stage whose retries are spent (D37). True when it fixed the cause; an
+   * owner-only cause is asked here and the answer comes back for the stage; false leaves the
+   * budget stop to the caller.
+   */
+  const runFixer = Effect.fn("factory.fixer")(function* (
+    p: FactoryRunPayload,
+    runId: string,
+    definition: FrozenDefinition,
+    setup: RunSetup,
+    stage: FrozenStage,
+    pos: Position,
+  ) {
+    const k = bump(pos.fixes, stage.name);
+    const name = `fixer:${stage.name}:${k}`;
+    const launch = yield* step(
+      `fixer-launch:${stage.name}:${k}`,
+      { returns: json<StageLaunch>() },
+      port.launch(p, definition, stage.name, setup, "fixer"),
+    );
+    yield* event(p, runId, `ev:fixer:${stage.name}:${k}`, {
+      kind: "fixer.started",
+      actor: "factory",
+      data: { stage: stage.name, title: stage.title, round: k },
+    });
+    if (pos.worktree === null) {
+      pos.worktree = yield* step(
+        "worktree",
+        { returns: Schema.String },
+        port.prepareWorktree(p, setup),
+      );
+    }
+    const failures = pos.history
+      .filter((record) => record.stage === stage.name && record.outcome !== "pass")
+      .slice(-3);
+    const result =
+      launch.blocked !== null
+        ? { outcome: "failed" as const, reason: launch.blocked, thread: undefined }
+        : yield* within(
+            FACTORY_POOL,
+            { limit: setup.poolSize },
+            agent.try(name, {
+              brief: fixerBrief({
+                setup,
+                stage,
+                failures,
+                instanceNote: launch.instanceNote ?? null,
+              }),
+              returns: FixerResult,
+              timeout: duration(launch.timeout),
+              project: p.projectId,
+              title: `${setup.key} Fixer`,
+              ...(launch.model === null ? {} : { model: launch.model }),
+              runtimeMode: launch.runtimeMode,
+              interactionMode: "default",
+              agentProfile: launch.agentProfile,
+              toolOverrides: launch.toolOverrides,
+              workspace: {
+                type: "existing_worktree" as const,
+                worktreePath: pos.worktree,
+                branch: setup.branch,
+              },
+            }),
+          );
+    const value = result.outcome === "done" ? result.value : null;
+    const threadId = result.thread?.threadId ?? null;
+    const outcome = value?.outcome ?? "failed";
+    yield* event(p, runId, `ev:fixed:${stage.name}:${k}`, {
+      kind: "fixer.finished",
+      actor: "agent",
+      data: {
+        stage: stage.name,
+        title: stage.title,
+        round: k,
+        outcome,
+        cause: value?.cause ?? (result.outcome === "failed" ? result.reason : ""),
+        summary: value?.summary ?? "",
+        ownerReason: value?.ownerReason ?? null,
+        threadId,
+      },
+    });
+    if (value === null || outcome === "failed") return false;
+    if (outcome === "fixed") return true;
+    const question = value.question ?? value.cause;
+    const answer = yield* askOwner(p, runId, `question:${name}`, {
+      title: question,
+      kind: "question",
+      choices: [{ value: "answer", requireReason: true }],
+      data: { stage: stage.name, ownerReason: value.ownerReason ?? "business-rule", threadId },
+    });
+    return { kind: "answer", question, answer: answer.comment ?? "" } satisfies SendBack;
+  });
+
   const runCheckStage = Effect.fn("factory.checkStage")(function* (
     p: FactoryRunPayload,
     runId: string,
@@ -460,12 +569,22 @@ export const factoryTask = (port: FactoryStepPort["Service"], version: 1 | 2 = 2
       const commands = Object.entries(definition.checks).flatMap(([check, list]) =>
         list.map((command) => ({ check, name: command.name, run: command.run, cwd: command.cwd })),
       );
-      yield* askOwner(p, runId, `commands:${definition.commandsHash.slice(0, 8)}`, {
-        title: "New check commands wait for your approval",
-        kind: "commands",
-        choices: [{ value: "approve" }],
-        data: { commandsHash: definition.commandsHash, commands },
-      });
+      const asking = `commands:${definition.commandsHash.slice(0, 8)}`;
+      if (sealedRuns && setup.sealed === true) {
+        // D37: the container is the sandbox, so its commands run as written. No approval row.
+        yield* event(p, runId, `ev:unapproved:${asking}`, {
+          kind: "commands.unapproved",
+          actor: "factory",
+          data: { commandsHash: definition.commandsHash, commands, reason: "sealed" },
+        });
+      } else {
+        yield* askOwner(p, runId, asking, {
+          title: "New check commands wait for your approval",
+          kind: "commands",
+          choices: [{ value: "approve" }],
+          data: { commandsHash: definition.commandsHash, commands },
+        });
+      }
       pos.commandsApproved = true;
     }
     yield* event(p, runId, `ev:stage:${stage.name}:${n}`, {
@@ -549,6 +668,7 @@ export const factoryTask = (port: FactoryStepPort["Service"], version: 1 | 2 = 2
       rounds: 0,
       seen: [],
       commandsApproved: setup.commandsApproved,
+      fixes: new Map(),
       turns: 0,
       turnsAllowed: definition.maxIterations,
       history: [],
@@ -752,7 +872,12 @@ export const factoryTask = (port: FactoryStepPort["Service"], version: 1 | 2 = 2
           title: record.question ?? `${stage.title} needs an answer`,
           kind: "question",
           choices: [{ value: "answer", requireReason: true }],
-          data: { stage: stage.name },
+          data: {
+            stage: stage.name,
+            ownerReason:
+              (record.output as { readonly ownerReason?: string | null } | null)?.ownerReason ??
+              "business-rule",
+          },
         });
         pos.sendBack = {
           kind: "answer",
@@ -761,10 +886,25 @@ export const factoryTask = (port: FactoryStepPort["Service"], version: 1 | 2 = 2
         };
         continue;
       }
-      // A failed result: back to `onFail` within the stage's budget, else the owner decides.
+      // A failed result: back to `onFail` within the stage's budget, else the fixer and then
+      // the owner decides.
       const failures = bump(pos.failures, stage.name);
       const allowance = allowanceOf(stage, pos);
       if (stage.onFail === null || failures > allowance) {
+        if (
+          sealedRuns &&
+          setup.sealed === true &&
+          (pos.fixes.get(stage.name) ?? 0) < FIXER_ROUNDS
+        ) {
+          const fixed = yield* runFixer(p, run.id, definition, setup, stage, pos);
+          if (fixed !== false) {
+            // The cause is gone or answered: the same stage runs again with a fresh budget.
+            bump(pos.grants, stage.name);
+            pos.sendBack = fixed === true ? null : fixed;
+            pos.stage = stage.name;
+            continue;
+          }
+        }
         yield* askOwner(p, run.id, `budget:${stage.name}:${n}`, {
           title:
             stage.onFail === null

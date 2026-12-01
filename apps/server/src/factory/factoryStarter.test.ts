@@ -2,6 +2,7 @@ import { describe, expect, it } from "vite-plus/test";
 
 import { checkFactoryDefinition } from "./FactoryDefinition.ts";
 import { factoryStarterFiles, starterCheckCommands } from "./factoryStarter.ts";
+import { freezeDefinition } from "./run/frozen.ts";
 
 const encoder = new TextEncoder();
 const manifest = (fields: Record<string, unknown>) => JSON.stringify(fields);
@@ -72,6 +73,97 @@ describe("factory starter", () => {
   ])("fits the checks to $name", ({ packageJson, rootFiles, runs }) => {
     const commands = starterCheckCommands({ packageJson, rootFiles: new Set(rootFiles) });
     expect(commands?.map((command) => command.run) ?? null).toEqual(runs);
+  });
+
+  const integration = manifest({
+    scripts: { test: "vitest run", "test:integration": "vitest -c it" },
+  });
+
+  it.each([
+    {
+      name: "a Postgres URL in .env.example, as its own container",
+      texts: {
+        ".env.example": "PORT=3000\nDATABASE_URL=postgresql://app:secret@localhost:5433/shop\n",
+      },
+      start: "docker start factory-postgres-5433 ||",
+      env: { DATABASE_URL: "postgresql://app:secret@localhost:5433/shop" },
+    },
+    {
+      name: "a compose service running Postgres, with the URL built from it",
+      texts: {
+        "compose.yaml": [
+          "services:",
+          "  db:",
+          "    image: postgres:16",
+          "    ports: ['5434:5432']",
+          "    environment:",
+          "      POSTGRES_USER: shop",
+          "      POSTGRES_PASSWORD: pw",
+          "",
+        ].join("\n"),
+      },
+      start: "docker compose -f compose.yaml -p factory-services up -d --wait db",
+      env: { DATABASE_URL: "postgresql://shop:pw@localhost:5434/shop" },
+    },
+  ])("starts the database integration tests need from $name", ({ texts, start, env }) => {
+    const project = {
+      packageJson: integration,
+      rootFiles: new Set(Object.keys(texts)),
+      texts: new Map(Object.entries(texts)),
+      services: true,
+    };
+    const commands = starterCheckCommands(project)!;
+    const names = commands.map((command) => command.name);
+    expect(names).toEqual(["install", "tests", "database", "integration-tests"]);
+    expect(commands[2]!.run).toContain(start);
+    expect(commands[3]).toMatchObject({ run: "npm run test:integration", env });
+    // The written file loads, and reads back the same commands and variables.
+    const files = factoryStarterFiles(project);
+    const check = checkFactoryDefinition(
+      files.map((file) => ({ path: file.path, bytes: encoder.encode(file.content) })),
+      { repositoryHas: () => true },
+    );
+    expect(check.problems).toEqual([]);
+    const frozen = freezeDefinition(
+      files.map((file) => ({ path: file.path, bytes: encoder.encode(file.content) })),
+    );
+    expect(frozen.checks.project?.map((command) => command.run)).toEqual(
+      commands.map((command) => command.run),
+    );
+    expect(frozen.checks.project?.[3]?.env).toEqual(env);
+  });
+
+  it("leaves integration tests out where the instance cannot start services, or nothing shows a database", () => {
+    const texts = new Map([[".env.example", "DATABASE_URL=postgresql://localhost/shop\n"]]);
+    const unsealed = starterCheckCommands({
+      packageJson: integration,
+      rootFiles: new Set(),
+      texts,
+      services: false,
+    });
+    expect(unsealed?.map((command) => command.name)).toEqual(["install", "tests"]);
+    const remote = starterCheckCommands({
+      packageJson: integration,
+      rootFiles: new Set(),
+      texts: new Map([[".env.example", "DATABASE_URL=postgresql://db.internal/shop\n"]]),
+      services: true,
+    });
+    expect(remote?.map((command) => command.name)).toEqual(["install", "tests"]);
+  });
+
+  it("asks for full access, lists only removed tools, and names a fixer", () => {
+    const files = factoryStarterFiles({ packageJson: null, rootFiles: new Set() });
+    const text = (path: string) => files.find((file) => file.path === path)!.content;
+    expect(text("factory.yaml")).toContain("maxRuntimeMode: full-access");
+    for (const file of files.filter((entry) => entry.path.startsWith("agents/")))
+      expect(file.content).not.toMatch(/^tools:/m);
+    expect(text("agents/reviewer.md")).toContain("disallowedTools: [Edit, Write, NotebookEdit]");
+    expect(text("agents/builder.md")).not.toContain("runtimeMode");
+    const frozen = freezeDefinition(
+      files.map((file) => ({ path: file.path, bytes: encoder.encode(file.content) })),
+    );
+    expect(frozen.maxRuntimeMode).toBe("full-access");
+    expect(frozen.agents.fixer?.interactionMode).toBe("default");
   });
 
   it("asks for review in the checks file and keeps lint advisory", () => {

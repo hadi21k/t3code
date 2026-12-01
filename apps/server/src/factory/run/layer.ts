@@ -40,8 +40,8 @@ export const FactoryBuiltIns = Layer.effect(
   WorkflowBuiltIns,
   Effect.gen(function* () {
     const port = yield* FactoryStepPort;
-    // Version 1 stays registered for runs started before the coordinator.
-    return [factoryTask(port, 1), factoryTask(port, 2)];
+    // Older versions stay registered for runs started under them.
+    return [factoryTask(port, 1), factoryTask(port, 2), factoryTask(port, 3)];
   }),
 ).pipe(
   Layer.provide(Port.layer),

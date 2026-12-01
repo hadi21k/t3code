@@ -1,7 +1,7 @@
 import type { AgentProfile, AgentProfileHelper, RuntimeMode } from "@t3tools/contracts";
 
 import { lowerMode } from "./factoryTask.ts";
-import type { FrozenAgent, FrozenDefinition, FrozenStage } from "./frozen.ts";
+import { type FrozenAgent, type FrozenDefinition, type FrozenStage, stageOf } from "./frozen.ts";
 import type { StageLaunch } from "./FactoryStepPort.ts";
 
 /** Helpers at once in one stage, fixed in format 1 (factory-format 5.4). */
@@ -32,13 +32,19 @@ const effortOf = (agent: FrozenAgent) => {
   return typeof effort === "string" ? effort : undefined;
 };
 
+/** Built-in tools taken from this agent's thread: the shared removals, then its own (D37). */
+const removedToolsOf = (definition: FrozenDefinition, agent: FrozenAgent) =>
+  unique([...(definition.defaults.disallowedTools ?? []), ...(agent.disallowedTools ?? [])]);
+
 const helperOf = (definition: FrozenDefinition, helper: FrozenAgent): AgentProfileHelper => {
   const effort = effortOf(helper);
   const tools = helper.tools ?? definition.defaults.tools;
+  const removed = removedToolsOf(definition, helper);
   return {
     description: helper.description,
     prompt: helper.instructions,
     ...(tools === null ? {} : { tools: [...tools] }),
+    ...(removed.length === 0 ? {} : { deniedTools: removed }),
     ...(helper.model === null ? {} : { model: helper.model.model }),
     ...(effort === undefined ? {} : { effort }),
     ...(helper.skills.length === 0 ? {} : { skills: helper.skills.map((s) => `factory:${s}`) }),
@@ -74,6 +80,40 @@ export const coordinatorStageOf = (definition: FrozenDefinition): FrozenStage =>
   };
 };
 
+/** The agent a fixer turn runs as: a `fixer` agent when the setup has one, else the stage's own. */
+const fixerAgentOf = (definition: FrozenDefinition, failed: FrozenStage): string | null => {
+  if (definition.agents.fixer !== undefined) return "fixer";
+  const back = failed.onFail === null ? undefined : stageOf(definition, failed.onFail);
+  const candidates = [failed.agent, back?.agent ?? null].filter(
+    (name): name is string => name !== null && definition.agents[name] !== undefined,
+  );
+  // A read-only agent could not fix anything.
+  return (
+    candidates.find((name) => definition.agents[name]?.interactionMode !== "plan") ??
+    definition.stages.find(
+      (stage) =>
+        stage.kind === "agent" &&
+        stage.agent !== null &&
+        stage.interactionMode !== "plan" &&
+        definition.agents[stage.agent]?.interactionMode === "default",
+    )?.agent ??
+    null
+  );
+};
+
+/** A fixer turn as a stage: one that may change the environment and the work (D37). */
+export const fixerStageOf = (definition: FrozenDefinition, failed: FrozenStage): FrozenStage => {
+  const agent = fixerAgentOf(definition, failed);
+  return {
+    ...coordinatorStageOf(definition),
+    name: "fixer",
+    title: "Fixer",
+    agent,
+    interactionMode: null,
+    timeout: (agent === null ? undefined : definition.agents[agent]?.timeout) ?? "1 hour",
+  };
+};
+
 export interface InstanceFacts {
   /** The highest mode this instance grants a factory stage (D25). */
   readonly cap: RuntimeMode;
@@ -96,7 +136,7 @@ export function stageLaunchOf(input: {
   readonly instance: InstanceFacts;
   /** The thread's plugin folder, when the agent or its helpers have skills. */
   readonly pluginDir: string | null;
-  readonly role?: "stage" | "coordinator";
+  readonly role?: "stage" | "coordinator" | "fixer";
 }): StageLaunch {
   const { definition, stage, instance } = input;
   const coordinator = input.role === "coordinator";
@@ -115,7 +155,11 @@ export function stageLaunchOf(input: {
     };
   }
   const model = agent.model ?? definition.defaults.model;
-  const asked = agent.runtimeMode ?? definition.maxRuntimeMode;
+  const asked =
+    agent.runtimeMode ??
+    (definition.maxRuntimeModeUnset === true
+      ? lowerMode(definition.maxRuntimeMode, instance.cap)
+      : definition.maxRuntimeMode);
   const servers = coordinator ? [] : serversOf(definition, agent);
   const missing = servers.filter((server) => !instance.mcpServers.includes(server));
   const helpers = coordinator
@@ -128,7 +172,9 @@ export function stageLaunchOf(input: {
   const agentProfile: AgentProfile = {
     instructions: agent.instructions,
     ...(tools === null ? {} : { tools: [...tools] }),
-    deniedTools: [...instance.deniedTools],
+    deniedTools: unique([...instance.deniedTools, ...removedToolsOf(definition, agent)]),
+    // No stage merges, in any mode (D22, D37).
+    refuseMerges: true,
     ...(input.pluginDir === null ? {} : { pluginDirs: [input.pluginDir] }),
     ...(helpers.length === 0
       ? {}

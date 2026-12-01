@@ -16,6 +16,7 @@ import * as Scope from "effect/Scope";
 import * as Semaphore from "effect/Semaphore";
 import * as Stream from "effect/Stream";
 
+import { MERGE_REFUSED } from "../../orchestration-v2/Adapters/ClaudeAgentProfile.ts";
 import * as Orchestrator from "../../orchestration-v2/Orchestrator.ts";
 import * as ProjectionStore from "../../orchestration-v2/ProjectionStore.ts";
 import * as ProjectStore from "../../orchestration-v2/ProjectStore.ts";
@@ -468,10 +469,43 @@ const make = Effect.gen(function* () {
       );
   });
 
+  /** Records a stage's refused merge (D37); the refusal itself is the thread's merge guard. */
+  const recordMergeRefusal = Effect.fn("FactoryRuns.recordMergeRefusal")(function* (
+    threadId: ThreadId,
+    itemId: string,
+  ) {
+    const shell = yield* projections
+      .getThreadShell(threadId)
+      .pipe(Effect.orElseSucceed(() => null));
+    const origin = shell?.workflowRun;
+    if (shell === null || origin === undefined || origin.workflow !== FACTORY_WORKFLOW) return;
+    const task = yield* runs
+      .taskOfRun(origin.runId)
+      .pipe(Effect.orElseSucceed(() => Option.none()));
+    if (Option.isNone(task)) return;
+    yield* runs
+      .appendEvent(task.value.taskId, origin.runId, {
+        kind: "merge.refused",
+        actor: "factory",
+        data: {
+          stage: origin.step.startsWith("coordinator:")
+            ? "Coordinator"
+            : (origin.step.split(":")[1] ?? origin.step),
+          threadId,
+        },
+        dedupeKey: `merge:${threadId}:${itemId}`,
+      })
+      .pipe(Effect.ignore);
+  });
+
   const onDomainEvent = (event: OrchestrationV2DomainEvent) =>
     event.type === "runtime-request.updated"
       ? guard(event.threadId, event.payload.id)
-      : Effect.void;
+      : event.type === "turn-item.updated" &&
+          event.payload.type === "command_execution" &&
+          (event.payload.output ?? "").includes(MERGE_REFUSED)
+        ? recordMergeRefusal(event.payload.threadId, event.payload.id)
+        : Effect.void;
 
   /** Pending requests of factory threads at start, which no live event will announce again. */
   const refuseWaiting = Effect.fn("FactoryRuns.refuseWaiting")(function* () {

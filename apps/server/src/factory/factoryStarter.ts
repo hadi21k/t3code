@@ -3,13 +3,34 @@
  * workflow, its agents and skills, and checks fitted to what the repository shows.
  */
 
+import { parse as parseYaml } from "yaml";
+
 /** What the starter reads from the repository to fit its checks and context. */
 export interface FactoryStarterProject {
   /** The root package.json's text, or null when there is none. */
   readonly packageJson: string | null;
   /** Which of `STARTER_PROBED_FILES` exist at the repository root. */
   readonly rootFiles: ReadonlySet<string>;
+  /** The text of each `STARTER_READ_FILES` file at the root that exists. */
+  readonly texts?: ReadonlyMap<string, string>;
+  /**
+   * The instance can start services in its own Docker (a sealed instance, D36, D37), so checks
+   * that need a database are included with a step that starts it.
+   */
+  readonly services?: boolean;
 }
+
+const ENV_EXAMPLES = [
+  ".env.example",
+  ".env.sample",
+  ".env.template",
+  ".env.test.example",
+  ".env.test",
+];
+const COMPOSE_FILES = ["compose.yaml", "compose.yml", "docker-compose.yml", "docker-compose.yaml"];
+
+/** Root files whose text the starter reads to find the services a project's checks need. */
+export const STARTER_READ_FILES: ReadonlyArray<string> = [...ENV_EXAMPLES, ...COMPOSE_FILES];
 
 const LOCKFILES = {
   pnpm: ["pnpm-lock.yaml"],
@@ -25,7 +46,124 @@ const AGENT_GUIDES = ["AGENTS.md", "CLAUDE.md"] as const;
 export const STARTER_PROBED_FILES: ReadonlyArray<string> = [
   ...Object.values(LOCKFILES).flat(),
   ...AGENT_GUIDES,
+  ...STARTER_READ_FILES,
 ];
+
+const INTEGRATION_SCRIPTS = [
+  "test:integration",
+  "integration",
+  "test:int",
+  "integration-test",
+  "test-integration",
+];
+const DATABASE_VARIABLE =
+  /^(?:export\s+)?([A-Z][A-Z0-9_]*)\s*=\s*["']?(postgres(?:ql)?:\/\/[^\s"']+)/m;
+const POSTGRES_IMAGE = /^(?:[\w.-]+\/)*postgres(?::|$)/;
+
+interface Database {
+  /** The variable the project reads its database from, and its value for the checks. */
+  readonly variable: string;
+  readonly url: string;
+  /** The check command that starts it. */
+  readonly start: string;
+}
+
+const isObj = (value: unknown): value is Record<string, unknown> =>
+  typeof value === "object" && value !== null && !Array.isArray(value);
+
+/** A Postgres URL's parts, with Postgres' own defaults for what it leaves out. */
+const partsOf = (url: string) => {
+  try {
+    const parsed = new URL(url);
+    return {
+      host: parsed.hostname,
+      port: Number(parsed.port || "5432"),
+      user: decodeURIComponent(parsed.username || "postgres"),
+      password: decodeURIComponent(parsed.password || "postgres"),
+      database: decodeURIComponent(parsed.pathname.slice(1) || "postgres"),
+    };
+  } catch {
+    return null;
+  }
+};
+
+/** A compose service running a Postgres image, with the host port it publishes. */
+const composePostgres = (text: string) => {
+  let parsed: unknown;
+  try {
+    parsed = parseYaml(text);
+  } catch {
+    return null;
+  }
+  const services = isObj(parsed) && isObj(parsed.services) ? parsed.services : {};
+  for (const [name, service] of Object.entries(services)) {
+    if (!isObj(service) || typeof service.image !== "string") continue;
+    if (!POSTGRES_IMAGE.test(service.image)) continue;
+    const environment = isObj(service.environment) ? service.environment : {};
+    const value = (key: string) =>
+      typeof environment[key] === "string" ? (environment[key] as string) : undefined;
+    const published = (Array.isArray(service.ports) ? service.ports : [])
+      .map((port) => /^(?:[\d.]+:)?(\d+):5432(?:\/tcp)?$/.exec(String(port))?.[1])
+      .find((port) => port !== undefined);
+    return {
+      name,
+      port: Number(published ?? "5432"),
+      user: value("POSTGRES_USER") ?? "postgres",
+      password: value("POSTGRES_PASSWORD") ?? "postgres",
+      database: value("POSTGRES_DB") ?? value("POSTGRES_USER") ?? "postgres",
+    };
+  }
+  return null;
+};
+
+const shellQuote = (text: string) => `'${text.replaceAll("'", `'\\''`)}'`;
+
+/**
+ * The database a project's integration tests need, when its repository shows one: a compose
+ * service running Postgres, or a Postgres URL in an example env file. Started in the instance's
+ * Docker; the compose file's own service when there is one, else a plain Postgres container.
+ */
+function starterDatabase(texts: ReadonlyMap<string, string>): Database | null {
+  const example = ENV_EXAMPLES.map((file) => texts.get(file))
+    .map((text) => (text === undefined ? null : DATABASE_VARIABLE.exec(text)))
+    .find((match) => match !== null && match !== undefined);
+  const exampleUrl = example?.[2] ?? null;
+  const exampleParts = exampleUrl === null ? null : partsOf(exampleUrl);
+  const local =
+    exampleParts !== null && ["localhost", "127.0.0.1", "0.0.0.0"].includes(exampleParts.host);
+  const variable = example?.[1] ?? "DATABASE_URL";
+  for (const file of COMPOSE_FILES) {
+    const text = texts.get(file);
+    const service = text === undefined ? null : composePostgres(text);
+    if (service === null) continue;
+    const url =
+      exampleUrl !== null && local
+        ? exampleUrl
+        : `postgresql://${encodeURIComponent(service.user)}:${encodeURIComponent(service.password)}@localhost:${service.port}/${encodeURIComponent(service.database)}`;
+    return {
+      variable,
+      url,
+      // One shared copy for every task of the project, whichever worktree starts it first.
+      start: `docker compose -f ${file} -p factory-services up -d --wait ${service.name}`,
+    };
+  }
+  if (exampleUrl === null || exampleParts === null || !local) return null;
+  const container = `factory-postgres-${exampleParts.port}`;
+  const run = [
+    "docker run -d",
+    `--name ${container}`,
+    `-p ${exampleParts.port}:5432`,
+    `-e POSTGRES_USER=${shellQuote(exampleParts.user)}`,
+    `-e POSTGRES_PASSWORD=${shellQuote(exampleParts.password)}`,
+    `-e POSTGRES_DB=${shellQuote(exampleParts.database)}`,
+    "postgres:17-alpine",
+  ].join(" ");
+  return {
+    variable,
+    url: exampleUrl,
+    start: `(docker start ${container} || ${run}) >/dev/null && until docker exec ${container} pg_isready -q -U ${shellQuote(exampleParts.user)}; do sleep 1; done`,
+  };
+}
 
 const TYPECHECK_SCRIPTS = ["typecheck", "type-check", "check-types", "tsc"];
 // npm init writes this placeholder test script, which always fails.
@@ -36,6 +174,7 @@ interface CheckCommand {
   readonly run: string;
   readonly timeout: string;
   readonly required?: false;
+  readonly env?: Readonly<Record<string, string>>;
 }
 
 const packageManagerOf = (
@@ -81,7 +220,13 @@ export function starterCheckCommands(
   const typecheck = TYPECHECK_SCRIPTS.find(has);
   const test = has("test") && !PLACEHOLDER_TEST.test(scripts.test as string) ? "test" : undefined;
   const lint = has("lint") ? "lint" : undefined;
-  if (typecheck === undefined && test === undefined && lint === undefined) return null;
+  const integration = INTEGRATION_SCRIPTS.find(has);
+  const database =
+    project.services === true && integration !== undefined
+      ? starterDatabase(project.texts ?? new Map())
+      : null;
+  if (typecheck === undefined && test === undefined && lint === undefined && database === null)
+    return null;
   const locked = LOCKFILES[manager].some((file) => project.rootFiles.has(file));
   return [
     {
@@ -93,6 +238,17 @@ export function starterCheckCommands(
       ? []
       : [{ name: "typecheck", run: run(typecheck), timeout: "10 minutes" }]),
     ...(test === undefined ? [] : [{ name: "tests", run: run(test), timeout: "20 minutes" }]),
+    ...(database === null || integration === undefined
+      ? []
+      : [
+          { name: "database", run: database.start, timeout: "5 minutes" },
+          {
+            name: "integration-tests",
+            run: run(integration),
+            timeout: "20 minutes",
+            env: { [database.variable]: database.url },
+          },
+        ]),
     ...(lint === undefined
       ? []
       : [{ name: "lint", run: run(lint), timeout: "10 minutes", required: false as const }]),
@@ -113,15 +269,29 @@ const checksFile = (project: FactoryStarterProject): string => {
       : "# Taken from the project's package.json scripts. Review them before the first run; a",
     fitted === null
       ? "# last commit. Replace it with the project's own commands before the first run."
-      : "# changed command list asks you to approve its exact text on the first run that uses it.",
+      : "# changed command list asks you to approve its exact text on the first run that uses it,",
+    ...(fitted === null
+      ? []
+      : ["# except on a sealed instance, where it runs as written and the task says so."]),
     "",
     `description: ${fitted === null ? "Shows the last commit. Replace with the project's checks." : "The project's type check, tests and lint."}`,
     "",
     "commands:",
     ...commands.flatMap((command) => [
       `  - name: ${command.name}`,
-      `    run: ${command.run}`,
+      ...(command.name === "database"
+        ? ["    # Starts the database the integration tests need, in this instance's Docker."]
+        : []),
+      `    run: ${yamlText(command.run)}`,
       `    timeout: ${command.timeout}`,
+      ...(command.env === undefined
+        ? []
+        : [
+            "    env:",
+            ...Object.entries(command.env).map(
+              ([key, value]) => `      ${key}: ${yamlText(value)}`,
+            ),
+          ]),
       ...(command.required === false
         ? ["    required: false  # reported on the task, does not fail the stage"]
         : []),
@@ -129,6 +299,12 @@ const checksFile = (project: FactoryStarterProject): string => {
     ]),
   ].join("\n");
 };
+
+/** A YAML scalar for the text: plain when YAML reads it back unchanged, quoted otherwise. */
+const yamlText = (text: string) =>
+  /^[A-Za-z0-9_./-][^#:'"&|;()<>]*$/.test(text) && !text.endsWith(" ")
+    ? text
+    : JSON.stringify(text);
 
 const factoryYaml = (project: FactoryStarterProject): string => {
   const guides = AGENT_GUIDES.filter((file) => project.rootFiles.has(file));
@@ -149,8 +325,8 @@ permissions:
   # Highest permission mode any stage asks for. This file only asks: the
   # instance that runs the factory grants at most its own cap (full-access
   # only on a sealed instance, auto otherwise), and the task shows when a
-  # stage got less than it asked for.
-  maxRuntimeMode: auto
+  # stage got less than it asked for. No stage ever merges a pull request.
+  maxRuntimeMode: full-access
 
 runs:
   # How many tasks run at once is a setting of the instance that runs the
@@ -165,6 +341,10 @@ defaults:
     options:
       effort: high
   timeout: 2 hours
+  # Every agent gets every tool this instance has: Claude Code's built-in tools
+  # (web search and fetch included), Docker, the browser, the repository's own
+  # skills, AGENTS.md and CLAUDE.md. List here only tools to take away from all.
+  disallowedTools: []
   # Skills from skills/ every agent gets; an agent's own skills add to these.
   skills: [acceptance-evidence]
   # MCP servers every agent gets, by the name they have in this instance's
@@ -259,9 +439,7 @@ model:
   model: claude-sonnet-5-5
   options:
     effort: high
-runtimeMode: auto
 timeout: 3 hours
-tools: [Read, Grep, Glob, Edit, Write, Bash]
 # May hand a "where is this used?" question to the researcher helper.
 canLaunch: [researcher]
 ---
@@ -287,7 +465,7 @@ description: Finds where something lives in the code and how it is used, read-on
 model:
   instanceId: claudeAgent
   model: claude-haiku-5-5
-tools: [Read, Grep, Glob]
+disallowedTools: [Edit, Write, NotebookEdit]
 ---
 
 You are a helper. Another agent sent you one question about this repository.
@@ -310,7 +488,7 @@ model:
     effort: high
 interactionMode: plan
 timeout: 1 hour
-tools: [Read, Grep, Glob]
+disallowedTools: [Edit, Write, NotebookEdit]
 canLaunch: [researcher]
 ---
 
@@ -339,7 +517,7 @@ model:
     effort: high
 interactionMode: plan
 timeout: 1 hour
-tools: [Read, Grep, Glob, Bash]
+disallowedTools: [Edit, Write, NotebookEdit]
 skills: [review-checklist]
 ---
 
@@ -364,7 +542,7 @@ model:
     effort: medium
 interactionMode: plan
 timeout: 10 minutes
-tools: [Read, Grep, Glob]
+disallowedTools: [Edit, Write, NotebookEdit]
 ---
 
 You coordinate one task through this project's workflow. You are woken after
@@ -387,6 +565,28 @@ Choose one move:
 Prefer the default next stage unless the record gives a reason not to. When you
 send work back, quote the failing check output or review finding that the next
 agent needs. Keep every note short and specific.
+`;
+
+const FIXER = `---
+description: Solves the technical cause when a stage keeps failing, before the task stops for you.
+model:
+  instanceId: claudeAgent
+  model: claude-opus-5-5
+  options:
+    effort: high
+timeout: 1 hour
+---
+
+You are called when a stage has failed on every retry. Find why, and solve
+it so the run can go on without the owner.
+
+- Confirm the cause by running commands; never guess from the output alone.
+- Solve technical causes yourself: install a missing dependency, start a
+  service the tests need in this instance's Docker, free a port, steady a
+  flaky test, or fix a bug in the work and commit it on the task's branch.
+- Hand to the owner only what is theirs alone: a sign-in or secret, a
+  business rule nobody wrote down, or an action other people would see.
+- Never merge a pull request and never push to a main branch.
 `;
 
 const ACCEPTANCE_EVIDENCE = `---
@@ -434,6 +634,7 @@ export function factoryStarterFiles(
     { path: "workflows/default.yaml", content: WORKFLOW },
     { path: "agents/builder.md", content: BUILDER },
     { path: "agents/coordinator.md", content: COORDINATOR },
+    { path: "agents/fixer.md", content: FIXER },
     { path: "agents/researcher.md", content: RESEARCHER },
     { path: "agents/reviewer.md", content: REVIEWER },
     { path: "agents/specification.md", content: SPECIFICATION },

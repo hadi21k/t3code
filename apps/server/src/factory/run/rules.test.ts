@@ -134,6 +134,39 @@ describe("factory run rules", () => {
     assert.deepEqual(serversOf(definition, definition.agents.builder!), ["docs", "tickets"]);
   });
 
+  it("gives an agent with no tool list every tool, minus what the setup and the agent remove", () => {
+    const definition = definitionOf({
+      ...files,
+      "factory.yaml": files["factory.yaml"]!.replace(
+        "defaults:\n",
+        "defaults:\n  disallowedTools: [NotebookEdit]\n",
+      ),
+      "agents/builder.md":
+        "---\ndescription: Reviews.\ninteractionMode: plan\ndisallowedTools: [Edit, Write]\n---\n\nReview.\n",
+    });
+    const launch = stageLaunchOf({
+      definition,
+      stage: definition.stages.find((stage) => stage.name === "build")!,
+      pluginDir: null,
+      instance: {
+        cap: "full-access",
+        mcpServers: [],
+        supportsProfiles: () => true,
+        deniedTools: ["mcp__t3-code__x"],
+      },
+    });
+    assert.isUndefined(launch.agentProfile.tools);
+    assert.deepEqual(launch.agentProfile.deniedTools, [
+      "mcp__t3-code__x",
+      "NotebookEdit",
+      "Edit",
+      "Write",
+    ]);
+    assert.equal(launch.agentProfile.refuseMerges, true);
+    // Still read-only: a plan-mode agent's thread is in plan mode whatever its mode.
+    assert.equal(launch.interactionMode, "plan");
+  });
+
   it.each([
     ["a server the instance lacks", ["docs"], true, "needs the MCP server tickets"],
     ["a provider without agent profiles", ["docs", "tickets"], false, "supports agent profiles"],
