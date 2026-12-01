@@ -80,11 +80,11 @@ const controls = {
   resume: () => {},
 };
 
-const panel = () => (
+const panel = (question: FactoryOpenQuestion = gate) => (
   <FactoryNeedsYou
     environmentId={environmentId}
     card={card}
-    question={gate}
+    question={question}
     stages={[]}
     detail={null}
     offline={false}
@@ -132,6 +132,45 @@ describe("FactoryNeedsYou", () => {
       ]),
     );
     expect(state.said).toEqual(["Sent back to the agent with your comment."]);
+  });
+
+  it.each([
+    [gate, "A gate this project or task added"],
+    [
+      {
+        ...gate,
+        name: "question:fixer:checks:1",
+        kind: "question" as const,
+        title: "Add the payment sandbox key?",
+        choices: [{ value: "answer" as const, requireReason: true }],
+        ownerReason: "sign-in" as const,
+      },
+      "A sign-in, secret or setting only you hold",
+    ],
+    [
+      {
+        ...gate,
+        name: "question:build:1",
+        kind: "question" as const,
+        title: "Should refunds count?",
+        choices: [{ value: "answer" as const, requireReason: true }],
+        ownerReason: "visible-action" as const,
+      },
+      "An action other people will see",
+    ],
+    [
+      {
+        ...gate,
+        name: "question:build:2",
+        kind: "question" as const,
+        title: "Which currency?",
+        choices: [{ value: "answer" as const, requireReason: true }],
+      },
+      "A business rule nobody wrote down",
+    ],
+  ])("says why the owner is needed: %#", async (question, why) => {
+    await using screen = await render(panel(question));
+    await expect.element(screen.getByTestId("factory-needs-you-why")).toHaveTextContent(why);
   });
 
   it("approves without a comment", async () => {

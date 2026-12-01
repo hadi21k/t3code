@@ -42,7 +42,7 @@ Keep the list short: put fork features in new files and change upstream files on
               "commandArgs": ["<checkout>/apps/server/scripts/factory-replay-agent.ts"] } } }
 ```
 
-The brief steers it: one `pass` verdict per `- AC<n>:` line; `[replay:fail:<stage title>]` fails that stage; `[replay:blocked]` asks a question; `[replay:write-attempt]` asks to edit a file first in plan mode, and `[replay:ask]` does the same in a Build turn; `[replay:slow]` holds a Build turn for 45 seconds, long enough to stop the server in the middle of it. A stage titled Build appends to `replay-change.txt`, so the branch has a diff.
+The brief steers it: one `pass` verdict per `- AC<n>:` line; `[replay:fail:<stage title>]` fails that stage; `[replay:blocked]` asks a question; `[replay:write-attempt]` asks to edit a file first in plan mode, and `[replay:ask]` does the same in a Build turn; `[replay:slow]` holds a Build turn for 45 seconds, long enough to stop the server in the middle of it. A stage titled Build appends to `replay-change.txt`, so the branch has a diff. A fixer turn (after a stage's retries are spent on a sealed instance) runs the shell command in `[replay:fix:<command>]` in the task's worktree and reports it fixed when it exits 0; `[replay:owner]` hands the owner a sign-in question instead.
 
 A coordinator turn takes the default next stage its brief names. In the task's description, `[replay:skip]` skips an optional stage, `[replay:question:<text>]` asks the owner that question at the first decision, and `[replay:wrong-move]` names a stage that does not exist at the first decision, so the run refuses it three times and takes the default.
 

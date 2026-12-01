@@ -27,6 +27,7 @@ import {
   reopenClosedView,
 } from "../reopenClosedView";
 import {
+  factoryTaskPanelRoute,
   ISSUES_PANEL_REF,
   PULL_REQUESTS_PANEL_REF,
   selectActiveRightPanel,
@@ -113,7 +114,7 @@ export function ReopenClosedViewShortcut() {
     const { drop, restore } = planNextReopen(useClosedViewStore.getState().entries, (entry) => {
       const ref = entry.threadRef;
       const panel = selectThreadRightPanelState(panelsByThread, ref);
-      if (isGlobalPullRequests(ref) || isGlobalIssues(ref)) {
+      if (isGlobalPullRequests(ref) || isGlobalIssues(ref) || factoryTaskPanelRoute(ref) !== null) {
         return {
           environmentKnown: true,
           catalogReady: true,
@@ -145,7 +146,9 @@ export function ReopenClosedViewShortcut() {
     const ref = restore.threadRef;
     const globalPullRequests = isGlobalPullRequests(ref);
     const globalIssues = isGlobalIssues(ref);
-    const thread = globalPullRequests || globalIssues ? null : readThreadShell(ref);
+    const factoryTask = factoryTaskPanelRoute(ref);
+    const thread =
+      globalPullRequests || globalIssues || factoryTask !== null ? null : readThreadShell(ref);
     const owner = thread ?? drafts.getDraftThreadByRef(ref);
     const project = owner ? readProject(scopeProjectRef(ref.environmentId, owner.projectId)) : null;
     if (!(await reopenClosedView(restore, { openPreview, workspaceAvailable: project !== null }))) {
@@ -156,7 +159,13 @@ export function ReopenClosedViewShortcut() {
     if (router.history.location !== request.location) return;
 
     let destination;
-    if (globalPullRequests || globalIssues) {
+    if (factoryTask !== null) {
+      destination = linkOptions({
+        to: "/projects/$projectKey/factory/$number",
+        params: factoryTask,
+        search: { env: ref.environmentId },
+      });
+    } else if (globalPullRequests || globalIssues) {
       const selected = selectSelectedRightPanelSurface(
         useRightPanelStore.getState().byThreadKey,
         ref,

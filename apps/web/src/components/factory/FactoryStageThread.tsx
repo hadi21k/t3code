@@ -1,6 +1,6 @@
 import type { EnvironmentId, ThreadId } from "@t3tools/contracts";
 import { T, useGT } from "gt-react";
-import { ChevronLeftIcon, EyeIcon } from "lucide-react";
+import { EyeIcon } from "lucide-react";
 import { useState } from "react";
 
 import { ComposerSurface } from "~/components/chat/ComposerSurface";
@@ -11,7 +11,6 @@ import {
 } from "~/components/chat/ReadOnlyComposerBar";
 import { ReadOnlyThreadTimeline } from "~/components/chat/ReadOnlyThreadTimeline";
 import type { TurnItemSource } from "~/components/chat/timelineRowContext";
-import { Button } from "~/components/ui/button";
 import { Spinner } from "~/components/ui/spinner";
 import { useThreadProjection, useThreadStatus } from "~/state/entities";
 import { orchestrationEnvironment } from "~/state/orchestration";
@@ -29,12 +28,10 @@ export function FactoryStageThread({
   environmentId,
   threadId,
   title,
-  onBack,
 }: {
   readonly environmentId: EnvironmentId;
   readonly threadId: ThreadId;
   readonly title: string | null;
-  readonly onBack: () => void;
 }) {
   const gt = useGT();
   const ref = { environmentId, threadId };
@@ -52,13 +49,9 @@ export function FactoryStageThread({
   return (
     <section
       aria-label={gt("Stage thread")}
-      className="flex h-[70vh] min-h-96 flex-col overflow-hidden rounded-xl border bg-background"
+      className="flex min-h-0 flex-1 flex-col overflow-hidden bg-background"
     >
-      <header className="flex shrink-0 items-center gap-2 border-b px-2 py-1.5">
-        <Button size="sm" variant="ghost" onClick={onBack}>
-          <ChevronLeftIcon aria-hidden />
-          <T>Activity</T>
-        </Button>
+      <header className="flex shrink-0 items-center gap-2 border-b px-3 py-1.5">
         <h2 className="min-w-0 flex-1 truncate font-medium text-sm">
           {title ?? projection?.thread.title ?? gt("Agent thread")}
         </h2>

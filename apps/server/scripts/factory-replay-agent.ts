@@ -123,6 +123,70 @@ export function scriptedResult(
   };
 }
 
+export const isFixerBrief = (text: string) => text.includes("You are the fixer.");
+
+export interface FixerResult {
+  readonly outcome: "fixed" | "owner" | "failed";
+  readonly cause: string;
+  readonly summary: string;
+  readonly ownerReason: "sign-in" | "business-rule" | "visible-action" | null;
+  readonly question: string | null;
+}
+
+/**
+ * A fixer turn: `[replay:fix:<command>]` runs that shell command in the worktree and reports it
+ * fixed when it exits 0; `[replay:owner]` hands a sign-in to the owner; otherwise it fails.
+ */
+export function scriptedFix(text: string, run: (command: string) => boolean): FixerResult {
+  const command = /\[replay:fix:([^\]]+)\]/i.exec(text)?.[1]?.trim();
+  if (command !== undefined) {
+    return run(command)
+      ? {
+          outcome: "fixed",
+          cause: `A service the checks need was not running; ran: ${command}`,
+          summary: `Ran ${command}.`,
+          ownerReason: null,
+          question: null,
+        }
+      : {
+          outcome: "failed",
+          cause: `The fix command failed: ${command}`,
+          summary: "",
+          ownerReason: null,
+          question: null,
+        };
+  }
+  if (text.includes("[replay:owner]")) {
+    return {
+      outcome: "owner",
+      cause: "The checks need a key only the owner holds",
+      summary: "",
+      ownerReason: "sign-in",
+      question: "Replay question: add the sandbox key to this instance's secrets?",
+    };
+  }
+  return {
+    outcome: "failed",
+    cause: "Replay fixer found nothing to fix",
+    summary: "",
+    ownerReason: null,
+    question: null,
+  };
+}
+
+const runShell = (cwd: string) => (command: string) => {
+  try {
+    NodeChildProcess.execFileSync("sh", ["-c", command], {
+      cwd,
+      stdio: "ignore",
+      timeout: 300_000,
+    });
+    return true;
+  } catch {
+    return false;
+  }
+};
+
 export interface CoordinatorMove {
   readonly kind: "run" | "ask";
   readonly stage: string | null;
@@ -377,7 +441,11 @@ function runAgent(): void {
       await new Promise((resolve) => setTimeout(resolve, 45_000));
     }
     if (owedOutputSchema(text) !== undefined) {
-      const result = isCoordinatorBrief(text) ? scriptedMove(text) : scriptedResult(text, notes);
+      const result = isCoordinatorBrief(text)
+        ? scriptedMove(text)
+        : isFixerBrief(text)
+          ? scriptedFix(text, runShell(session.cwd))
+          : scriptedResult(text, notes);
       if (session.mcp === undefined) {
         reply.push("No t3-code MCP server reached this session, so no result was submitted.");
       } else {
