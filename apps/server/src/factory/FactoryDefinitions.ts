@@ -27,6 +27,7 @@ import {
   type FactoryFile,
 } from "./FactoryDefinition.ts";
 import { layerFactoryOverrides, storedFactoryOverrides } from "./FactoryOverrides.ts";
+import { factoryStarterFiles, STARTER_PROBED_FILES } from "./factoryStarter.ts";
 import * as FactoryStore from "./FactoryStore.ts";
 
 /** Bounds what one read takes in, so a stray large folder cannot stall the server. */
@@ -48,6 +49,16 @@ const noFolder = (folder: string): FactoryDefinitionProblem => ({
   severity: "error",
   code: "no-folder",
   message: `This project has no ${folder}/ folder yet, so its tasks can't start.`,
+});
+const notAFolder = (folder: string): FactoryDefinitionProblem => ({
+  severity: "error",
+  code: "not-a-folder",
+  message: `${folder} in this project is not a folder the app can read. Remove or fix it, then reload.`,
+});
+const checkoutUnreadable = (workspaceRoot: string): FactoryDefinitionProblem => ({
+  severity: "error",
+  code: "checkout-unreadable",
+  message: `The project's folder ${workspaceRoot} could not be read. It may have moved or be on a drive that is not mounted.`,
 });
 const tooLarge = (folder: string): FactoryDefinitionProblem => ({
   severity: "error",
@@ -74,6 +85,17 @@ export class FactoryDefinitions extends Context.Service<
       location: FactoryProjectLocation,
       input: Pick<FactoryDefinitionSaveInput, "baseDiskHash" | "changes">,
       /** Runs after a write, before the next save may start: where a receipt is kept. */
+      afterWrite?: FactorySaveHook,
+    ) => Effect.Effect<
+      Omit<FactoryDefinitionSaveResult, "sequence" | "replayed">,
+      FactoryStore.FactoryStoreError | FactoryRequestError
+    >;
+    /**
+     * Writes a starter setup fitted to the repository through `save`, so it is checked, versioned
+     * and left uncommitted like any save. Refused once anything by the folder's name exists.
+     */
+    readonly createStarter: (
+      location: FactoryProjectLocation,
       afterWrite?: FactorySaveHook,
     ) => Effect.Effect<
       Omit<FactoryDefinitionSaveResult, "sequence" | "replayed">,
@@ -133,15 +155,32 @@ const make = Effect.gen(function* () {
     return { files, withinBounds };
   });
 
+  /** The checkout's top-level names, or null when it cannot be listed (moved, unmounted). */
+  const rootNames = (location: FactoryProjectLocation) =>
+    fileSystem.readDirectoryEntries(location.workspaceRoot).pipe(
+      Effect.map((entries) => new Set(entries.map((entry) => entry.name))),
+      Effect.orElseSucceed(() => null),
+    );
+
   const inspect = Effect.fn("FactoryDefinitions.inspect")(function* (
     location: FactoryProjectLocation,
   ) {
     const root = path.join(location.workspaceRoot, location.folder);
-    const exists = yield* fileSystem.exists(root).pipe(Effect.orElseSucceed(() => false));
+    const info = yield* fileSystem.stat(root).pipe(Effect.option);
+    const exists = Option.isSome(info) && info.value.type === "Directory";
     if (!exists) {
+      // Only a truly missing folder is "no folder", the one case a starter may fill.
+      const names = yield* rootNames(location);
+      const problem =
+        names === null
+          ? checkoutUnreadable(location.workspaceRoot)
+          : // stat also finds a file under another case on case-insensitive disks.
+            Option.isSome(info) || names.has(location.folder)
+            ? notAFolder(location.folder)
+            : noFolder(location.folder);
       const check: FactoryDefinitionCheck = {
         valid: false,
-        problems: [noFolder(location.folder)],
+        problems: [problem],
         hash: factoryDefinitionHash([]),
         commandsHash: "",
         content: null,
@@ -161,10 +200,13 @@ const make = Effect.gen(function* () {
     return { exists, files, check };
   });
 
-  /** Paths under the folder that differ from HEAD, as `git status` prints them; null off git. */
+  /** Paths under the folder that differ from HEAD, relative to the checkout; null off git. */
   const uncommittedOf = Effect.fn("FactoryDefinitions.uncommitted")(function* (
     location: FactoryProjectLocation,
   ) {
+    // git prints paths from the repository root, which may hold the project in a subfolder.
+    const prefix =
+      (yield* git("factory.prefix", location.workspaceRoot, ["rev-parse", "--show-prefix"])) ?? "";
     // Not trimmed: each entry starts with a two-column status that may begin with a space.
     const status = yield* vcs
       .run({
@@ -184,7 +226,8 @@ const make = Effect.gen(function* () {
     const paths: Array<string> = [];
     for (let index = 0; index < entries.length; index += 1) {
       const entry = entries[index]!;
-      paths.push(entry.slice(3));
+      const fromRoot = entry.slice(3);
+      paths.push(fromRoot.startsWith(prefix) ? fromRoot.slice(prefix.length) : fromRoot);
       // A rename or copy is followed by its source path, which is not a separate change.
       if (entry[0] === "R" || entry[0] === "C") index += 1;
     }
@@ -266,6 +309,12 @@ const make = Effect.gen(function* () {
     afterWrite?: FactorySaveHook,
   ) {
     const root = path.join(location.workspaceRoot, location.folder);
+    // Writing would recreate a checkout that was moved or is on a drive that is not mounted.
+    if ((yield* rootNames(location)) === null)
+      return yield* new FactoryRequestError({
+        reason: "setup-problem",
+        message: `The project's folder ${location.workspaceRoot} could not be read, so nothing was saved.`,
+      });
     const realWorkspace = yield* fileSystem
       .realPath(location.workspaceRoot)
       .pipe(Effect.orElseSucceed(() => location.workspaceRoot));
@@ -405,6 +454,43 @@ const make = Effect.gen(function* () {
 
   const decoder = new TextDecoder();
 
+  const createStarter = Effect.fn("FactoryDefinitions.createStarter")(function* (
+    location: FactoryProjectLocation,
+    afterWrite?: FactorySaveHook,
+  ) {
+    // Listed rather than stat'ed, so a file or a dangling link by that name also counts as there.
+    const names = yield* rootNames(location);
+    // Writing would recreate a checkout that was moved or is on a drive that is not mounted.
+    if (names === null)
+      return yield* new FactoryRequestError({
+        reason: "setup-problem",
+        message: `The project's folder ${location.workspaceRoot} could not be read, so no starter was written.`,
+      });
+    // A case-insensitive disk also finds the name under another case.
+    const found = yield* fileSystem
+      .exists(path.join(location.workspaceRoot, location.folder))
+      .pipe(Effect.orElseSucceed(() => false));
+    if (found || names.has(location.folder))
+      return yield* new FactoryRequestError({
+        reason: "save-conflict",
+        message: `This project already has a ${location.folder}/ folder, so no starter was written. Reload to see it.`,
+      });
+    const packageJson = names.has("package.json")
+      ? yield* fileSystem
+          .readFileString(path.join(location.workspaceRoot, "package.json"))
+          .pipe(Effect.orElseSucceed(() => null))
+      : null;
+    const project = {
+      packageJson,
+      rootFiles: new Set(STARTER_PROBED_FILES.filter((file) => names.has(file))),
+    };
+    return yield* save(
+      location,
+      { baseDiskHash: factoryFolderHash([]), changes: factoryStarterFiles(project) },
+      afterWrite,
+    );
+  });
+
   return FactoryDefinitions.of({
     refresh: Effect.fn("FactoryDefinitions.refresh")(function* (location) {
       return (yield* load(location)).check;
@@ -433,6 +519,9 @@ const make = Effect.gen(function* () {
     }),
     save: Effect.fn("FactoryDefinitions.saveOneAtATime")((location, input, afterWrite) =>
       saveLock.withPermits(1)(save(location, input, afterWrite)),
+    ),
+    createStarter: Effect.fn("FactoryDefinitions.createStarterOneAtATime")((location, afterWrite) =>
+      saveLock.withPermits(1)(createStarter(location, afterWrite)),
     ),
     currentBranch: Effect.fn("FactoryDefinitions.currentBranch")(function* (workspaceRoot) {
       const branch = yield* git("factory.branch", workspaceRoot, [

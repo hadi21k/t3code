@@ -1,5 +1,6 @@
-// A project's factory setup as a user would write it. Only the project's own files live here;
-// the brief, the move schema and the move checks are imported from the server.
+// A project's factory setup as a user would write it, with the starter's coordinator instructions.
+// The brief, the move schema and the move checks are imported from the server.
+import { factoryStarterFiles } from "../../apps/server/src/factory/factoryStarter.ts";
 import {
   freezeDefinition,
   type FrozenDefinition,
@@ -8,13 +9,14 @@ import {
 const AGENT = (description: string, extra = "") =>
   `---\ndescription: ${description}\n${extra}---\n\n${description}\n`;
 
-/** The coordinator agent file of an example project, acme/app. */
-export const COORDINATOR_INSTRUCTIONS = [
-  "You coordinate one task of acme/app through its workflow. You are woken after every event",
-  "and remember nothing between turns: the record in the brief is all you know.",
-  "",
-  "Keep notes to the next stage short and specific. When work goes back, quote what failed.",
-].join("\n");
+/** The coordinator instructions every project starts with: the starter setup's agent file. */
+export const COORDINATOR_INSTRUCTIONS = factoryStarterFiles({
+  packageJson: null,
+  rootFiles: new Set(),
+})
+  .find((file) => file.path === "agents/coordinator.md")!
+  .content.replace(/^---\n[\s\S]*?\n---\n\n/, "")
+  .trimEnd();
 
 const WORKFLOW = [
   "start: specification",

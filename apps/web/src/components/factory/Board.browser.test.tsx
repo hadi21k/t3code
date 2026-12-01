@@ -63,6 +63,7 @@ vi.mock(import("~/state/factory"), () => ({
     moveTask: { permissionAtom: () => allowed } as never,
     enableProject: { permissionAtom: () => allowed } as never,
     createTask: { permissionAtom: () => allowed } as never,
+    createStarter: { permissionAtom: () => allowed } as never,
   } as never,
 }));
 vi.mock(import("~/state/query"), async (original) => ({
@@ -79,7 +80,10 @@ vi.mock(import("~/state/use-atom-command"), async (original) => ({
   ...(await original()),
   useAtomCommand: (() => (value: { readonly input: unknown }) => {
     state.moves.push(value.input);
-    return Promise.resolve({ _tag: "Success", value: { sequence: 1 } });
+    return Promise.resolve({
+      _tag: "Success",
+      value: { sequence: 1, written: true, problems: [] },
+    });
   }) as never,
 }));
 vi.mock(import("~/components/ui/toast"), async (original) => ({
@@ -102,8 +106,16 @@ vi.mock(import("./FactoryPage"), async (original) => ({
   )) as never,
 }));
 
-function setup(cards: ReadonlyArray<FactoryCardData>) {
-  state.board = { project, cards, lastSequence: 1, live: true };
+function setup(
+  cards: ReadonlyArray<FactoryCardData>,
+  problems: FactoryProjectState["definition"]["problems"] = [],
+) {
+  state.board = {
+    project: { ...project, definition: { ...project.definition, problems } },
+    cards,
+    lastSequence: 1,
+    live: true,
+  };
   state.moves = [];
   state.said = [];
 }
@@ -146,6 +158,66 @@ describe("FactoryBoard", () => {
         expect.objectContaining({ taskId: "task-1", expectedRevision: 3, to: "ready" }),
       ]),
     );
+  });
+
+  it("offers a starter setup only when the project has no folder, and sends it", async () => {
+    await browserPage.viewport(2000, 900);
+    setup(
+      [],
+      [{ severity: "error", code: "invalid-yaml", message: "factory.yaml is not valid YAML." }],
+    );
+    {
+      await using screen = await render(board());
+      await expect.element(screen.getByText("factory.yaml is not valid YAML.")).toBeVisible();
+      await expect
+        .element(screen.getByRole("button", { name: "Create a starter setup" }))
+        .not.toBeInTheDocument();
+    }
+
+    setup(
+      [],
+      [
+        {
+          severity: "error",
+          code: "no-folder",
+          message: "This project has no .factory/ folder yet.",
+        },
+      ],
+    );
+    await using screen = await render(board());
+    await screen.getByRole("button", { name: "Create a starter setup" }).click();
+    await vi.waitFor(() => expect(state.said).toEqual(["Starter setup saved. Not committed."]));
+    expect(state.moves).toEqual([expect.objectContaining({ projectId: "shop" })]);
+  });
+
+  it("creates a task in a dialog, refusing an empty title and sending on Mod+Enter", async () => {
+    await browserPage.viewport(2000, 900);
+    setup([]);
+    await using screen = await render(board());
+    await screen.getByRole("button", { name: "New task" }).click();
+    const dialog = screen.getByRole("dialog", { name: "New task" });
+    await expect.element(dialog).toBeVisible();
+
+    await dialog.getByRole("button", { name: "Create task" }).click();
+    await expect
+      .element(dialog.getByText("Give the task a title so you can find it on the board."))
+      .toBeVisible();
+    expect(state.moves).toEqual([]);
+    await userEvent.fill(dialog.getByRole("textbox", { name: "Title" }), "Export orders as CSV");
+    const criteria = dialog.getByRole("textbox", { name: /^Acceptance criteria/ });
+    await userEvent.fill(criteria, "The orders table has an Export button");
+    await userEvent.keyboard("{Control>}{Enter}{/Control}");
+    await vi.waitFor(() =>
+      expect(state.moves).toEqual([
+        expect.objectContaining({
+          projectId: "shop",
+          title: "Export orders as CSV",
+          acceptanceCriteria: ["The orders table has an Export button"],
+          priority: "normal",
+        }),
+      ]),
+    );
+    await expect.element(screen.getByRole("dialog", { name: "New task" })).not.toBeInTheDocument();
   });
 
   it("shows a task held by a usage limit as paused until its reset", async () => {

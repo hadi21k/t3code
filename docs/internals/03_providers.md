@@ -69,7 +69,8 @@ and permission claims match what the protocol can enforce.
   refresh or setup.
 - **Updates run only through a provably owning installer.** Prove ownership from the resolved
   executable path (or use a self-updater that checks its own install); leave ambiguous, pinned, or
-  read-only installs (such as Nix) manual-only.
+  read-only installs (such as Nix) manual-only. Any install whose folder the server's user cannot
+  write (a root-owned npm prefix in a server image) is manual-only too, whatever installed it.
 - **Attachments stay outside the project workspace.** Never copy uploads into the project tree to
   bypass a provider's sandbox or approval rules.
 - **T3 MCP tools.** Inject the thread's authenticated MCP server so agents can reach T3 tools, and

@@ -19,6 +19,8 @@ export interface ProviderMaintenanceCapabilities {
   readonly installPath?: string;
   /** Displayed for manual updates; never executed by T3 Code. */
   readonly manualCommand?: string;
+  /** The install's folder, which the server's user cannot write, so no update is offered. */
+  readonly readOnlyInstallFolder?: string;
 }
 
 export interface ProviderMaintenanceCommandAction {

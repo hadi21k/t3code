@@ -187,5 +187,9 @@ export function createFactoryAtoms<R, E>(
       label: "environment-data:factory:save-definition",
       tag: FACTORY_WS_METHODS.definitionSave,
     }),
+    createStarter: createEnvironmentRpcCommand(runtime, {
+      label: "environment-data:factory:create-starter",
+      tag: FACTORY_WS_METHODS.definitionStarter,
+    }),
   };
 }

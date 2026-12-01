@@ -89,6 +89,12 @@ apps/web/src/components/chat/ChildThreadApprovals.tsx
 # Software Factory setup screens: the agent-file reader and writer is a shared subpath export
 packages/shared/package.json
 
+# No provider update offered where the server's user cannot write the install (server image)
+packages/provider-core/src/server/maintenance.ts
+packages/provider-core/src/server/maintenanceResolver.ts
+packages/provider-core/src/server/maintenanceResolver.test.ts
+docs/internals/03_providers.md
+
 # Software Factory coordinator eval: its script and its row in the evals table
 evals/package.json
 evals/README.md

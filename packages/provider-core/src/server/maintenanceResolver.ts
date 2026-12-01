@@ -362,6 +362,23 @@ export function npmGlobalPrefixFromCommandPath(
   return packageIndex === 0 ? "/" : slashPath.slice(0, packageIndex);
 }
 
+/**
+ * The folders an update rewrites: for a package under `node_modules`, the folder holding the
+ * package (its scope folder for a scoped package), since the updater replaces the package's own
+ * folder, plus `<prefix>/bin` for an npm global, where it relinks the command; otherwise the
+ * executable's folder.
+ */
+export function installFoldersOf(realCommandPath: string): ReadonlyArray<string> {
+  const slashPath = realCommandPath.replaceAll("\\", "/");
+  const inPackage = /^(.*\/node_modules(?:\/@[^/]+)?)\/[^/@][^/]*\//.exec(slashPath);
+  if (inPackage) {
+    const globalPrefix = /^(.*)\/lib\/node_modules$/.exec(inPackage[1]!.replace(/\/@[^/]+$/, ""));
+    return globalPrefix ? [inPackage[1]!, `${globalPrefix[1] || ""}/bin`] : [inPackage[1]!];
+  }
+  const end = slashPath.lastIndexOf("/");
+  return [end <= 0 ? "/" : slashPath.slice(0, end)];
+}
+
 const HOMEBREW_KEG_PATTERN = /^(.*)\/(cellar|caskroom)\/([^/]+)\/[^/]+\//i;
 
 export interface HomebrewOwnership {
@@ -1411,13 +1428,32 @@ export const resolveProviderMaintenanceCapabilitiesEffect = Effect.fn(
     if (!realCommandPath) {
       return yield* resolver.resolve(null);
     }
-    return yield* resolver.resolve({
+    const capabilities = yield* resolver.resolve({
       binaryPath,
       resolvedCommandPath,
       realCommandPath,
       env,
       platform: yield* HostProcess.Platform,
     });
+    if (capabilities.update === null) return capabilities;
+    // Installed by another user, an image build or onto a read-only mount: its updater would fail.
+    const writable = (folder: string) =>
+      fileSystem.access(folder, { writable: true }).pipe(
+        Effect.as(true),
+        // A folder that is gone is left to the updater, which reports that itself.
+        Effect.catchReason("PlatformError", "NotFound", () => Effect.succeed(true)),
+        Effect.orElseSucceed(() => false),
+      );
+    const folders = installFoldersOf(realCommandPath);
+    const results = yield* Effect.forEach(folders, writable);
+    const folder = folders[results.indexOf(false)];
+    if (folder === undefined) return capabilities;
+    return {
+      ...capabilities,
+      update: null,
+      installPath: realCommandPath,
+      readOnlyInstallFolder: folder,
+    } satisfies ProviderMaintenanceCapabilities;
   },
   (effect, _resolver, options) =>
     Effect.flatMap(effect, (capabilities) =>
@@ -1438,7 +1474,13 @@ export const makeCachedProviderMaintenanceResolution = Effect.fn(
     options?.fresh ? Cache.invalidate(cache, undefined).pipe(Effect.andThen(cached)) : cached;
 });
 
-function manualUpdateMessage(latestVersion: string, installPath: string | undefined): string {
+function manualUpdateMessage(
+  latestVersion: string,
+  capabilities: ProviderMaintenanceCapabilities,
+): string {
+  const { installPath, readOnlyInstallFolder } = capabilities;
+  if (readOnlyInstallFolder)
+    return `Version ${latestVersion} is out. T3 Code can't write to ${readOnlyInstallFolder}, so update it with the tool or server image that installed it.`;
   return installPath
     ? `Version ${latestVersion} is out. T3 Code runs ${installPath}; update it with the app or tool that installed it.`
     : `Version ${latestVersion} is out. Update it with the app or tool that installed it.`;
@@ -1465,7 +1507,7 @@ function deriveVersionAdvisory(input: {
       status: "behind_latest",
       message:
         input.capabilities.update === null
-          ? manualUpdateMessage(input.latestVersion, input.capabilities.installPath)
+          ? manualUpdateMessage(input.latestVersion, input.capabilities)
           : PROVIDER_UPDATE_ACTION_TOAST_MESSAGE,
     };
   }

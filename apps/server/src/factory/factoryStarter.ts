@@ -1,0 +1,444 @@
+/**
+ * The starter `.factory/` the app writes for a project that has none: the default unattended
+ * workflow, its agents and skills, and checks fitted to what the repository shows.
+ */
+
+/** What the starter reads from the repository to fit its checks and context. */
+export interface FactoryStarterProject {
+  /** The root package.json's text, or null when there is none. */
+  readonly packageJson: string | null;
+  /** Which of `STARTER_PROBED_FILES` exist at the repository root. */
+  readonly rootFiles: ReadonlySet<string>;
+}
+
+const LOCKFILES = {
+  pnpm: ["pnpm-lock.yaml"],
+  yarn: ["yarn.lock"],
+  bun: ["bun.lock", "bun.lockb"],
+  npm: ["package-lock.json", "npm-shrinkwrap.json"],
+} as const;
+type PackageManager = keyof typeof LOCKFILES;
+
+const AGENT_GUIDES = ["AGENTS.md", "CLAUDE.md"] as const;
+
+/** Root files the starter looks for, so the caller reads only these. */
+export const STARTER_PROBED_FILES: ReadonlyArray<string> = [
+  ...Object.values(LOCKFILES).flat(),
+  ...AGENT_GUIDES,
+];
+
+const TYPECHECK_SCRIPTS = ["typecheck", "type-check", "check-types", "tsc"];
+// npm init writes this placeholder test script, which always fails.
+const PLACEHOLDER_TEST = /no test specified/;
+
+interface CheckCommand {
+  readonly name: string;
+  readonly run: string;
+  readonly timeout: string;
+  readonly required?: false;
+}
+
+const packageManagerOf = (
+  manifest: Record<string, unknown>,
+  rootFiles: ReadonlySet<string>,
+): PackageManager => {
+  const declared =
+    typeof manifest.packageManager === "string" ? manifest.packageManager.split("@")[0] : "";
+  if (declared !== undefined && Object.hasOwn(LOCKFILES, declared))
+    return declared as PackageManager;
+  for (const [manager, lockfiles] of Object.entries(LOCKFILES))
+    if (lockfiles.some((file) => rootFiles.has(file))) return manager as PackageManager;
+  return "npm";
+};
+
+const installCommand = (manager: PackageManager, locked: boolean): string => {
+  if (!locked) return `${manager} install`;
+  if (manager === "npm") return "npm ci";
+  // Yarn 1 knows only --frozen-lockfile; Yarn 4 still refuses a lockfile change with it (YN0028).
+  return `${manager} install --frozen-lockfile`;
+};
+
+/** The project's own commands when its package.json names them; null when it names none. */
+export function starterCheckCommands(
+  project: FactoryStarterProject,
+): ReadonlyArray<CheckCommand> | null {
+  if (project.packageJson === null) return null;
+  let manifest: unknown;
+  try {
+    manifest = JSON.parse(project.packageJson);
+  } catch {
+    return null;
+  }
+  if (typeof manifest !== "object" || manifest === null || Array.isArray(manifest)) return null;
+  const record = manifest as Record<string, unknown>;
+  const scripts =
+    typeof record.scripts === "object" && record.scripts !== null
+      ? (record.scripts as Record<string, unknown>)
+      : {};
+  const has = (name: string) => typeof scripts[name] === "string" && scripts[name] !== "";
+  const manager = packageManagerOf(record, project.rootFiles);
+  const run = (script: string) => `${manager} run ${script}`;
+  const typecheck = TYPECHECK_SCRIPTS.find(has);
+  const test = has("test") && !PLACEHOLDER_TEST.test(scripts.test as string) ? "test" : undefined;
+  const lint = has("lint") ? "lint" : undefined;
+  if (typecheck === undefined && test === undefined && lint === undefined) return null;
+  const locked = LOCKFILES[manager].some((file) => project.rootFiles.has(file));
+  return [
+    {
+      name: "install",
+      run: installCommand(manager, locked),
+      timeout: "10 minutes",
+    },
+    ...(typecheck === undefined
+      ? []
+      : [{ name: "typecheck", run: run(typecheck), timeout: "10 minutes" }]),
+    ...(test === undefined ? [] : [{ name: "tests", run: run(test), timeout: "20 minutes" }]),
+    ...(lint === undefined
+      ? []
+      : [{ name: "lint", run: run(lint), timeout: "10 minutes", required: false as const }]),
+  ];
+}
+
+const HARMLESS_CHECK: ReadonlyArray<CheckCommand> = [
+  { name: "last-commit", run: "git show --stat --oneline HEAD", timeout: "1 minute" },
+];
+
+const checksFile = (project: FactoryStarterProject): string => {
+  const fitted = starterCheckCommands(project);
+  const commands = fitted ?? HARMLESS_CHECK;
+  return [
+    "# The project's own verification commands, run in each task's worktree.",
+    fitted === null
+      ? "# The repository names no type check, test or lint script, so this only shows the task's"
+      : "# Taken from the project's package.json scripts. Review them before the first run; a",
+    fitted === null
+      ? "# last commit. Replace it with the project's own commands before the first run."
+      : "# changed command list asks you to approve its exact text on the first run that uses it.",
+    "",
+    `description: ${fitted === null ? "Shows the last commit. Replace with the project's checks." : "The project's type check, tests and lint."}`,
+    "",
+    "commands:",
+    ...commands.flatMap((command) => [
+      `  - name: ${command.name}`,
+      `    run: ${command.run}`,
+      `    timeout: ${command.timeout}`,
+      ...(command.required === false
+        ? ["    required: false  # reported on the task, does not fail the stage"]
+        : []),
+      "",
+    ]),
+  ].join("\n");
+};
+
+const factoryYaml = (project: FactoryStarterProject): string => {
+  const guides = AGENT_GUIDES.filter((file) => project.rootFiles.has(file));
+  return `# Software Factory definition for this project.
+# Edited in the app's factory setup screens or by hand; both are validated the
+# same way. Saves from the app are left uncommitted for you to review.
+
+format: 1
+
+# The workflow every task of this project runs (workflows/default.yaml).
+workflow: default
+
+# The agent that picks the next stage after every event (agents/coordinator.md).
+coordinator:
+  agent: coordinator
+
+permissions:
+  # Highest permission mode any stage asks for. This file only asks: the
+  # instance that runs the factory grants at most its own cap (full-access
+  # only on a sealed instance, auto otherwise), and the task shows when a
+  # stage got less than it asked for.
+  maxRuntimeMode: auto
+
+runs:
+  # How many tasks run at once is a setting of the instance that runs the
+  # factory, sized to its machine; extra tasks wait in Ready by priority.
+  autoStart: true        # tasks in Ready start on their own
+  backlogToReady: false  # new tasks wait in Backlog until moved
+
+defaults:
+  model:
+    instanceId: claudeAgent
+    model: claude-sonnet-5-5
+    options:
+      effort: high
+  timeout: 2 hours
+  # Skills from skills/ every agent gets; an agent's own skills add to these.
+  skills: [acceptance-evidence]
+  # MCP servers every agent gets, by the name they have in this instance's
+  # settings. The servers and their secrets stay in the instance settings;
+  # this file only names them.
+  mcpServers: []
+
+# Repository files added to every agent brief, such as the project's guide for agents.
+context: [${guides.join(", ")}]
+`;
+};
+
+const WORKFLOW = `# The default workflow: unattended from Ready to the pull request.
+# No human gate before the pull request; the pull request is where you review.
+# The coordinator may only choose a stage listed in the current stage's next,
+# may skip only optional stages, and never skips a gate.
+
+description: Specify if needed, build, run the project's checks, review read-only, open the pull request.
+
+start: specification
+
+limits:
+  maxIterations: 30  # coordinator turns per run
+  retries: 3         # rounds of send-back per stage after a failure
+
+stages:
+  specification:
+    kind: agent
+    title: Specification
+    agent: specification
+    optional: true
+    guidance: >
+      Run it when the task is vague, touches several parts of the code, or its
+      acceptance criteria leave room for different readings. Skip it for a
+      small, clearly described change.
+    next: [build]
+
+  build:
+    kind: agent
+    title: Build
+    agent: builder
+    inputs: [specification, checks, review]
+    criteria: optional
+    next: [checks]
+
+  checks:
+    kind: check
+    title: Checks
+    check: project
+    next: [review, build]
+    onFail: build
+
+  review:
+    kind: agent
+    title: Review
+    agent: reviewer
+    interactionMode: plan
+    inputs: [specification, checks]
+    criteria: required
+    next: [pr, build]
+    onFail: build
+
+  # Opens the pull request, then watches it: new review comments go back to
+  # Build and the fix is pushed to the same pull request. After 3 rounds
+  # (retries) the task stops in Needs you. The factory never merges.
+  pr:
+    kind: pr
+    title: Pull request
+    draft: false
+    watch: true
+    next: [build]
+
+  # To approve the specification before any code is written, uncomment this
+  # gate and change specification's next to [approve-specification]. Every
+  # next list that names a gate must name only that gate.
+  #
+  # approve-specification:
+  #   kind: gate
+  #   title: Approve the specification before the build starts
+  #   enabled: true
+  #   choices: [approve, request-changes, reject]
+  #   requireReason: [request-changes, reject]
+  #   shows: [specification]
+  #   onChanges: specification
+  #   next: [build]
+`;
+
+const BUILDER = `---
+description: Implements the task in its worktree, with tests, and commits the work.
+model:
+  instanceId: claudeAgent
+  model: claude-sonnet-5-5
+  options:
+    effort: high
+runtimeMode: auto
+timeout: 3 hours
+tools: [Read, Grep, Glob, Edit, Write, Bash]
+# May hand a "where is this used?" question to the researcher helper.
+canLaunch: [researcher]
+---
+
+Implement the task in this worktree. Follow the specification when one is
+given, and the repository's own conventions everywhere.
+
+- Add or update tests for the behaviour you change. Run the affected tests
+  before you finish.
+- Commit your work on the task's branch with clear messages. Do not push and do
+  not open a pull request: later stages do that.
+- When work comes back to you from checks, review or pull request feedback, fix
+  exactly what is reported and say what you changed. Pull request review
+  comments come with their file, line and link; answer each one in your
+  summary.
+
+In your result, give a short summary of the change and, for each acceptance
+criterion you could check yourself, a verdict with its evidence.
+`;
+
+const RESEARCHER = `---
+description: Finds where something lives in the code and how it is used, read-only, and reports file and line. A helper for the specification and build agents.
+model:
+  instanceId: claudeAgent
+  model: claude-haiku-5-5
+tools: [Read, Grep, Glob]
+---
+
+You are a helper. Another agent sent you one question about this repository.
+Answer only that question. Do not change any file.
+
+- Find the files, functions and call sites that answer it.
+- Report each finding as a file path and line with one sentence on what is
+  there.
+- If the answer is not in the repository, say so and say where you looked.
+
+Keep the report short: the agent that sent you reads all of it.
+`;
+
+const SPECIFICATION = `---
+description: Turns a vague task into a short specification the builder can follow.
+model:
+  instanceId: claudeAgent
+  model: claude-opus-5-5
+  options:
+    effort: high
+interactionMode: plan
+timeout: 1 hour
+tools: [Read, Grep, Glob]
+canLaunch: [researcher]
+---
+
+Read the task, its acceptance criteria and the code it touches. Do not change
+any file.
+
+Return a specification of at most one page:
+
+- What changes, in the user's terms.
+- Where in the code it lands (files and functions), and what existing pattern
+  it follows.
+- How each acceptance criterion will be shown to hold. Where a criterion is
+  ambiguous, state the reading you chose and why.
+- What is out of scope.
+
+If the task cannot be specified without a decision only the owner can make,
+mark the result blocked and state the exact question.
+`;
+
+const REVIEWER = `---
+description: Reviews the branch read-only and gives a verdict on every acceptance criterion.
+model:
+  instanceId: claudeAgent
+  model: claude-opus-5-5
+  options:
+    effort: high
+interactionMode: plan
+timeout: 1 hour
+tools: [Read, Grep, Glob, Bash]
+skills: [review-checklist]
+---
+
+Review the task's branch against its base branch. Do not change any file.
+Follow the review-checklist skill.
+
+- Give one verdict per acceptance criterion: pass, fail or not-verified, each
+  with the evidence (file and line, test name, check output).
+- Report real defects only: wrong behaviour, missing tests for changed
+  behaviour, broken conventions the repository documents, security problems.
+  Do not report style preferences.
+- Fail the review when any criterion fails or any defect must be fixed before
+  merge. List each fix as one line the builder can act on.
+`;
+
+const COORDINATOR = `---
+description: Reads the task record after every event and proposes the next move.
+model:
+  instanceId: claudeAgent
+  model: claude-sonnet-5-5
+  options:
+    effort: medium
+interactionMode: plan
+timeout: 10 minutes
+tools: [Read, Grep, Glob]
+---
+
+You coordinate one task through this project's workflow. You are woken after
+every event (task started, stage finished or failed, gate answered, pull request
+feedback) and you hold no memory between turns: the task record in this brief
+is everything you know.
+
+Choose one move:
+
+- Run a stage listed as next for the current stage. You may skip an optional
+  stage by choosing a stage from its own next list. You can never skip a gate.
+- Send the work back to an earlier stage when a check or review failed, with a
+  short note saying what to fix.
+- After new review comments on the pull request, send the work back to Build
+  with the comments. When a comment is a question only the owner can answer,
+  ask it instead.
+- Ask the owner a question, only when no agent could answer it from the task,
+  the repository or its docs.
+
+Prefer the default next stage unless the record gives a reason not to. When you
+send work back, quote the failing check output or review finding that the next
+agent needs. Keep every note short and specific.
+`;
+
+const ACCEPTANCE_EVIDENCE = `---
+name: acceptance-evidence
+description: How to give a verdict with evidence for each acceptance criterion of a factory task. Use whenever a result needs per-criterion verdicts.
+---
+
+Every factory task lists its acceptance criteria as AC1, AC2, and so on.
+For each criterion you can check, give one verdict:
+
+- pass: you saw it hold. Evidence names what you saw: a test name and its
+  result, a command and the line of its output, or a file and line.
+- fail: you saw it not hold. Evidence names what you saw, as for pass.
+- not-verified: you could not check it in this stage. Say what would check
+  it, for example "needs a browser run".
+
+Never mark a criterion pass because the code looks right. Reading the code is
+not evidence that the behaviour holds; a test or a run is.
+`;
+
+const REVIEW_CHECKLIST = `---
+name: review-checklist
+description: The checklist for reviewing a factory task's branch before its pull request opens. Use when reviewing a branch against its base.
+---
+
+Go through the diff against the base branch in this order:
+
+1. Behaviour: does each changed path do what the task asks, including the
+   empty, error and edge cases the task names?
+2. Tests: does every changed behaviour have a test that would fail without
+   the change?
+3. Conventions: does the change follow what the repository's own docs and
+   agent guide say?
+4. Safety: secrets, input handling, permissions, data that could be lost.
+
+Report only defects from this list. Style preferences are not defects.
+`;
+
+/** Every file of the starter, by its path inside the factory folder. */
+export function factoryStarterFiles(
+  project: FactoryStarterProject,
+): ReadonlyArray<{ readonly path: string; readonly content: string }> {
+  return [
+    { path: "factory.yaml", content: factoryYaml(project) },
+    { path: "workflows/default.yaml", content: WORKFLOW },
+    { path: "agents/builder.md", content: BUILDER },
+    { path: "agents/coordinator.md", content: COORDINATOR },
+    { path: "agents/researcher.md", content: RESEARCHER },
+    { path: "agents/reviewer.md", content: REVIEWER },
+    { path: "agents/specification.md", content: SPECIFICATION },
+    { path: "checks/project.yaml", content: checksFile(project) },
+    { path: "skills/acceptance-evidence/SKILL.md", content: ACCEPTANCE_EVIDENCE },
+    { path: "skills/review-checklist/SKILL.md", content: REVIEW_CHECKLIST },
+  ];
+}
