@@ -75,10 +75,11 @@ export function FactoryNewTaskDialog({
   return (
     <Dialog
       open
-      // A stray click outside would discard the draft; Escape and Cancel still close it.
+      // A stray click outside would discard the draft; Escape and Cancel still close it, even while
+      // a create is in flight: its request id makes the task appear once, whatever happens next.
       disablePointerDismissal
       onOpenChange={(open) => {
-        if (!open && !busy) onClose();
+        if (!open) onClose();
       }}
     >
       {/* The form owns the draft so a keystroke re-renders it, not the dialog chrome. */}
@@ -145,6 +146,8 @@ function FactoryNewTaskForm({
     onBusyChange(false);
     if (result._tag === "Failure") {
       factoryFailureToast(gt("Could not add the task"), factoryFailureMessage(result));
+      // The disabled fieldset dropped focus; put it back so a retry is one keystroke away.
+      document.getElementById("factory-task-title")?.focus();
       return;
     }
     setRequestId(newFactoryRequestId());
@@ -181,7 +184,7 @@ function FactoryNewTaskForm({
           <T>New task</T>
         </DialogTitle>
         <DialogDescription>
-          <T>One change for the factory to take to a pull request. It starts in Backlog.</T>
+          <T>One change for the factory to take to a pull request.</T>
         </DialogDescription>
       </DialogHeader>
 
@@ -191,7 +194,6 @@ function FactoryNewTaskForm({
           <Field label={gt("Title")} htmlFor="factory-task-title">
             <Input
               id="factory-task-title"
-              autoFocus
               value={title}
               aria-invalid={titleError || undefined}
               aria-describedby={titleError ? "factory-task-title-error" : undefined}
@@ -265,7 +267,7 @@ function FactoryNewTaskForm({
       </DialogPanel>
 
       <DialogFooter>
-        <DialogClose render={<Button type="button" variant="outline" size="sm" disabled={busy} />}>
+        <DialogClose render={<Button type="button" variant="outline" size="sm" />}>
           <T>Cancel</T>
         </DialogClose>
         <Button type="submit" size="sm" disabled={busy}>
