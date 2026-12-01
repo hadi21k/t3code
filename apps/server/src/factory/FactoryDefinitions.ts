@@ -174,7 +174,8 @@ const make = Effect.gen(function* () {
       const problem =
         names === null
           ? checkoutUnreadable(location.workspaceRoot)
-          : names.has(location.folder)
+          : // stat also finds a file under another case on case-insensitive disks.
+            Option.isSome(info) || names.has(location.folder)
             ? notAFolder(location.folder)
             : noFolder(location.folder);
       const check: FactoryDefinitionCheck = {
@@ -199,10 +200,13 @@ const make = Effect.gen(function* () {
     return { exists, files, check };
   });
 
-  /** Paths under the folder that differ from HEAD, as `git status` prints them; null off git. */
+  /** Paths under the folder that differ from HEAD, relative to the checkout; null off git. */
   const uncommittedOf = Effect.fn("FactoryDefinitions.uncommitted")(function* (
     location: FactoryProjectLocation,
   ) {
+    // git prints paths from the repository root, which may hold the project in a subfolder.
+    const prefix =
+      (yield* git("factory.prefix", location.workspaceRoot, ["rev-parse", "--show-prefix"])) ?? "";
     // Not trimmed: each entry starts with a two-column status that may begin with a space.
     const status = yield* vcs
       .run({
@@ -222,7 +226,8 @@ const make = Effect.gen(function* () {
     const paths: Array<string> = [];
     for (let index = 0; index < entries.length; index += 1) {
       const entry = entries[index]!;
-      paths.push(entry.slice(3));
+      const fromRoot = entry.slice(3);
+      paths.push(fromRoot.startsWith(prefix) ? fromRoot.slice(prefix.length) : fromRoot);
       // A rename or copy is followed by its source path, which is not a separate change.
       if (entry[0] === "R" || entry[0] === "C") index += 1;
     }
@@ -461,7 +466,11 @@ const make = Effect.gen(function* () {
         reason: "setup-problem",
         message: `The project's folder ${location.workspaceRoot} could not be read, so no starter was written.`,
       });
-    if (names.has(location.folder))
+    // A case-insensitive disk also finds the name under another case.
+    const found = yield* fileSystem
+      .exists(path.join(location.workspaceRoot, location.folder))
+      .pipe(Effect.orElseSucceed(() => false));
+    if (found || names.has(location.folder))
       return yield* new FactoryRequestError({
         reason: "save-conflict",
         message: `This project already has a ${location.folder}/ folder, so no starter was written. Reload to see it.`,

@@ -11,6 +11,7 @@ import * as SqlClient from "effect/sql/SqlClient";
 import { ChildProcess, ChildProcessSpawner } from "effect/process";
 
 import * as VcsProcess from "../vcs/VcsProcess.ts";
+import { factoryFolderHash } from "./FactoryDefinition.ts";
 import * as FactoryDefinitions from "./FactoryDefinitions.ts";
 import * as FactoryStore from "./FactoryStore.ts";
 import * as FactoryTasks from "./FactoryTasks.ts";
@@ -427,9 +428,16 @@ it.live("a starter goes into a project with no folder, uncommitted, and never ov
           .read({ ...location, workspaceRoot })
           .pipe(Effect.map((read) => read.problems.map((problem) => problem.code)));
       const goneSave = yield* reasonOf(
+        // A complete, valid write that would otherwise recreate the vanished checkout.
         definitions.save(
           { ...location, workspaceRoot: goneRoot },
-          { baseDiskHash: afterAgain.diskHash, changes: [] },
+          {
+            baseDiskHash: factoryFolderHash([]),
+            changes: Object.entries(VALID).map(([filePath, content]) => ({
+              path: filePath,
+              content,
+            })),
+          },
         ),
       );
       assert.deepStrictEqual(
@@ -455,6 +463,17 @@ it.live("a starter goes into a project with no folder, uncommitted, and never ov
           goneSave: "setup-problem",
         },
       );
+
+      // A project in a subfolder of its repository lists its uncommitted files from its own folder.
+      const repo = path.join(root, "..", "mono");
+      const app = path.join(repo, "apps", "web");
+      yield* fileSystem.makeDirectory(app, { recursive: true });
+      yield* fileSystem.writeFileString(path.join(app, "README.md"), "# Web\n");
+      yield* git(repo, "init", "-q", "-b", "main");
+      yield* git(repo, "add", ".");
+      yield* git(repo, "-c", "user.name=t", "-c", "user.email=t@t", "commit", "-q", "-m", "init");
+      const nested = yield* definitions.createStarter({ ...location, workspaceRoot: app });
+      assert.isTrue(nested.uncommitted.includes(".factory/checks/project.yaml"));
     }).pipe(Effect.provide(services));
   }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
 );

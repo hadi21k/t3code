@@ -42,11 +42,7 @@ import { FactoryOverridesPanel } from "./FactoryOverridesPanel";
 import { FactoryPage, useFactoryPageTarget } from "./FactoryPage";
 import { type FactorySave, FactoryProblemList } from "./FactoryProblemList";
 import { FactoryStarterButton } from "./FactoryStarterButton";
-import {
-  factoryFolderMissing,
-  factoryTextFilesOf,
-  factoryUncommittedChecks,
-} from "./factorySetup.logic";
+import { factoryTextFilesOf } from "./factorySetup.logic";
 import { factoryFailureToast } from "./factoryToast";
 import { useUnsavedChangesGuard } from "./useUnsavedChangesGuard";
 
@@ -182,6 +178,7 @@ function FactorySetup({
   }
 
   const readOnly = offline || !canSave;
+  const folderMissing = data.problems.some((problem) => problem.code === "no-folder");
   const save: FactorySave = async (changes) => {
     if (offline) {
       toastManager.add({
@@ -233,6 +230,7 @@ function FactorySetup({
             setTab("files");
             setChosenFile(path);
           }}
+          onReload={definition.refresh}
         />
         {definition.error === null ? null : (
           <Alert variant="error">
@@ -286,7 +284,7 @@ function FactorySetup({
             </AlertDescription>
           </Alert>
         ) : null}
-        {!data.exists && !factoryFolderMissing(data.problems) ? null : !data.exists ? (
+        {!data.exists && !folderMissing ? null : !data.exists ? (
           <Empty>
             <EmptyMedia variant="icon">
               <FactoryIcon />
@@ -363,19 +361,23 @@ function SetupHeader({
   tab,
   onTab,
   onReviewChecks,
+  onReload,
 }: {
   readonly data: FactoryDefinitionReadResult;
   readonly tab: SetupTab;
   readonly onTab: (tab: SetupTab) => void;
   /** Opens a checks file, by its path inside the folder. */
   readonly onReviewChecks: (path: string) => void;
+  readonly onReload: () => void;
 }) {
   const gt = useGT();
   const firstError = data.problems.find((problem) => problem.severity === "error");
   // Uncommitted command lists are new or changed: the factory runs them in every task's worktree.
-  const checksToReview = data.exists
-    ? factoryUncommittedChecks(data.uncommitted, data.folder, data.files)
-    : undefined;
+  const checksToReview = data.uncommitted
+    .map((path) => path.slice(data.folder.length + 1))
+    .find((path) => path.startsWith("checks/") && data.files.some((file) => file.path === path));
+  // Only a missing folder gets the empty state's starter; the other no-folder problems say why.
+  const folderMissing = data.problems.some((problem) => problem.code === "no-folder");
   return (
     <div className="flex flex-col gap-3">
       <div className="flex flex-wrap items-center gap-3">
@@ -452,17 +454,25 @@ function SetupHeader({
         </Alert>
       )}
       {/* With no folder the empty state below says so; repeating it here adds nothing. */}
-      {firstError === undefined || factoryFolderMissing(data.problems) ? null : (
+      {firstError === undefined || folderMissing ? null : (
         <Alert variant="error">
           <TriangleAlertIcon />
           <AlertTitle>
-            {data.current === null ? (
+            {data.current === null || !data.exists ? (
               <T>The factory setup has a problem, so new tasks can't start.</T>
             ) : (
               <T>The files on disk have a problem, so new tasks use the last working version.</T>
             )}
           </AlertTitle>
           <AlertDescription>{firstError.message}</AlertDescription>
+          {data.exists ? null : (
+            <AlertAction>
+              <Button size="xs" variant="outline" onClick={onReload}>
+                <RotateCwIcon />
+                <T>Reload</T>
+              </Button>
+            </AlertAction>
+          )}
         </Alert>
       )}
     </div>
