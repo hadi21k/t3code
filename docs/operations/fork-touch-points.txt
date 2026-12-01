@@ -103,3 +103,6 @@ evals/README.md
 # of saved state, and the reopen-closed-view shortcut's way back to the task page
 apps/web/src/rightPanelStore.ts
 apps/web/src/components/ReopenClosedViewShortcut.tsx
+
+# Factory task changes in the right panel: the diff panel takes a checkout that is not a chat thread
+apps/web/src/components/DiffPanel.tsx
