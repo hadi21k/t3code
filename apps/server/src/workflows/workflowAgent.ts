@@ -64,9 +64,33 @@ export interface AgentOptions<A, I> extends AgentLaunch {
   readonly quiet?: Duration.Input;
 }
 
+/**
+ * Why an agent step failed: its turn died under it twice, it never started, the server cancelled
+ * it (as a restart does), its time ran out, someone stopped it, or it gave no fitting result.
+ */
+export type AgentFailure =
+  | "died"
+  | "not-started"
+  | "cancelled"
+  | "timeout"
+  | "stopped"
+  | "no-result";
+
 type Attempt<A> =
-  | { readonly outcome: "done"; readonly value: A; readonly thread: AgentThread }
-  | { readonly outcome: "failed"; readonly reason: string; readonly thread?: AgentThread };
+  | {
+      readonly outcome: "done";
+      readonly value: A;
+      readonly thread: AgentThread;
+      /** Why each earlier turn died before this step tried once more on its own. */
+      readonly recovered?: ReadonlyArray<string>;
+    }
+  | {
+      readonly outcome: "failed";
+      readonly reason: string;
+      readonly cause: AgentFailure;
+      readonly thread?: AgentThread;
+      readonly recovered?: ReadonlyArray<string>;
+    };
 
 const AGENT_OPTIONS = [
   "brief",
@@ -381,6 +405,8 @@ const attempt = Effect.fn("workflow.agent")(function* <A, I>(
       ),
     );
 
+  const recovered: Array<string> = [];
+  const retried = () => (recovered.length === 0 ? {} : { recovered: [...recovered] });
   for (let round = 0; ; round++) {
     let turn = yield* journaled(
       run,
@@ -397,17 +423,21 @@ const attempt = Effect.fn("workflow.agent")(function* <A, I>(
     let problem = turn.failed === undefined ? "" : `the agent could not be started: ${turn.failed}`;
     let stopped = false;
     let died = false;
+    let cancelled = false;
+    let late = false;
     for (let correction = 0; turn.failed === undefined; correction++) {
       const result = yield* ended(turn, startedAt, round, correction);
       if (result.ending !== "completed") {
         stopped = result.ending === "stopped";
         died = result.ending === "failed";
+        cancelled = stopped && result.detail === "cancelled";
+        late = stopped && result.detail.startsWith("it was not done after");
         problem = `the agent's turn was ${stopped ? "stopped" : "cut short"}: ${result.detail}`;
         break;
       }
       if (decodeOutput === undefined) {
         yield* done(round, result.reply);
-        return { outcome: "done", value: result.reply as A, thread: threadOf(turn) };
+        return { outcome: "done", value: result.reply as A, thread: threadOf(turn), ...retried() };
       }
       // What the submitted result got wrong; undefined when nothing was submitted.
       let misfit: string | undefined;
@@ -415,7 +445,7 @@ const attempt = Effect.fn("workflow.agent")(function* <A, I>(
         const decoded = yield* Effect.result(decodeOutput(result.output));
         if (Result.isSuccess(decoded)) {
           yield* done(round, result.output, result.reply);
-          return { outcome: "done", value: decoded.success, thread: threadOf(turn) };
+          return { outcome: "done", value: decoded.success, thread: threadOf(turn), ...retried() };
         }
         misfit = text(decoded.failure);
       }
@@ -468,7 +498,10 @@ const attempt = Effect.fn("workflow.agent")(function* <A, I>(
     // or on the same thread for a step that continues one, since only that thread has its project.
     // Anything else is not tried again behind a person's back: one they stopped, one that never
     // started, or one that did its work and would not give its result, which may have acted.
-    if (round % 2 === 0 && died && !lingers) continue;
+    if (round % 2 === 0 && died && !lingers) {
+      recovered.push(problem);
+      continue;
+    }
     if (onFailure === "return") {
       yield* journaled(
         run,
@@ -483,7 +516,20 @@ const attempt = Effect.fn("workflow.agent")(function* <A, I>(
       return {
         outcome: "failed",
         reason: problem,
+        cause:
+          turn.failed !== undefined
+            ? "not-started"
+            : died
+              ? "died"
+              : cancelled
+                ? "cancelled"
+                : late
+                  ? "timeout"
+                  : stopped
+                    ? "stopped"
+                    : "no-result",
         ...(turn.failed === undefined ? { thread: threadOf(turn) } : {}),
+        ...retried(),
       };
     }
     // Fails the first time it is reached, which pauses the run here. Resuming the run reaches it

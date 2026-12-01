@@ -1,3 +1,8 @@
+import {
+  FACTORY_OWNER_REASONS,
+  type FactoryOwnerReason,
+  type FactoryStopReason,
+} from "@t3tools/contracts";
 import type * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
@@ -19,6 +24,8 @@ import {
   buildBrief,
   FixerResult,
   fixerBrief,
+  machineResumeBrief,
+  type PreExistingCheck,
   pullRequestBody,
   type SendBack,
 } from "./brief.ts";
@@ -34,6 +41,7 @@ import {
 import { type FrozenDefinition, type FrozenStage, stageOf } from "./frozen.ts";
 import {
   type ApprovalRecord,
+  type BaselineRun,
   type CheckRun,
   type FactoryEventWrite,
   FactoryRunPayload,
@@ -54,6 +62,11 @@ const json = <A>() => Schema.Unknown as unknown as Schema.Codec<A, A>;
 const nothing = Schema.Void;
 /** Fixer turns a stage gets before its spent budget stops the task (D37). */
 const FIXER_ROUNDS = 2;
+/**
+ * Waits before each automatic retry of a stage the machine cut short (D39); after the last the
+ * task stops with the machine's error.
+ */
+const MACHINE_WAITS = ["30 seconds", "2 minutes", "5 minutes"] as const;
 /** `.factory/` durations are validated as "<n> <unit>" by the loader. */
 const duration = (text: string) => text as Duration.Input;
 
@@ -87,7 +100,17 @@ interface Position {
   answersPassed: number;
   /** The coordinator's note for the stage it chose, with any new answers of the owner. */
   note: string | null;
+  /** What the agents decided on their own, for the pull request (D39). */
+  readonly decisions: Array<{ readonly stage: string; readonly text: string }>;
+  /** Checks that already fail on the base commit (D39). */
+  readonly preExisting: Array<PreExistingCheck>;
+  /** The cause the last fixer turn found and fixed. */
+  fixerFound: string | null;
 }
+
+/** The owner-only reason a stop names, or null when it names none (D39). */
+const ownerReasonOf = (value: unknown): FactoryOwnerReason | null =>
+  FACTORY_OWNER_REASONS.find((reason) => reason === value) ?? null;
 
 const bump = (map: Map<string, number>, key: string) => {
   const next = (map.get(key) ?? 0) + 1;
@@ -96,14 +119,14 @@ const bump = (map: Map<string, number>, key: string) => {
 };
 
 /**
- * The factory run. Version 3 runs a sealed instance's check commands unapproved and sends a
- * spent budget to the fixer first (D37); version 2 asks the coordinator for each next move
- * (F-13); version 1 takes the default next stage every time. Older versions stay registered for
- * runs started under them.
+ * The factory run. Version 4 reaches the owner only for an owner-only reason and retries what the
+ * machine cut short (D39); version 3 runs sealed checks unapproved and sends a spent budget to the
+ * fixer (D37); version 2 asks the coordinator each move (F-13); version 1 takes the default path.
  */
-export const factoryTask = (port: FactoryStepPort["Service"], version: 1 | 2 | 3 = 3) => {
+export const factoryTask = (port: FactoryStepPort["Service"], version: 1 | 2 | 3 | 4 = 4) => {
   const coordinated = version >= 2;
   const sealedRuns = version >= 3;
+  const gated = version >= 4;
   const event = (p: FactoryRunPayload, runId: string, name: string, write: FactoryEventWrite) =>
     step(name, { returns: nothing }, port.event(p, runId, name, write));
 
@@ -122,6 +145,8 @@ export const factoryTask = (port: FactoryStepPort["Service"], version: 1 | 2 | 3
       readonly data: Schema.Json;
       /** Who raised it: the coordinator's own questions are its (events.md 9). */
       readonly actor?: "factory" | "coordinator";
+      /** Why it reached the owner, for the card and the board's count (D39). */
+      readonly reason: FactoryStopReason;
     },
   ) {
     for (let k = 0; ; k++) {
@@ -136,13 +161,18 @@ export const factoryTask = (port: FactoryStepPort["Service"], version: 1 | 2 | 3
                 ? "commands.pending"
                 : "question.asked",
         actor: question.actor ?? "factory",
-        data: { question: asking, text: question.title, ...(question.data as object) },
+        data: {
+          question: asking,
+          text: question.title,
+          reason: question.reason,
+          ...(question.data as object),
+        },
       });
       const answered = yield* ask(asking, {
         title: question.title,
         kind: question.kind,
         choices: question.choices,
-        data: { ...(question.data as object), taskId: p.taskId },
+        data: { ...(question.data as object), taskId: p.taskId, reason: question.reason },
       });
       const approval = yield* step(
         `check:${asking}`,
@@ -158,6 +188,70 @@ export const factoryTask = (port: FactoryStepPort["Service"], version: 1 | 2 | 3
         });
       }
     }
+  });
+
+  /** Writes each decision an agent made to the task's history and the run's list (D39). */
+  const recordDecisions = Effect.fn("factory.recordDecisions")(function* (
+    p: FactoryRunPayload,
+    runId: string,
+    at: string,
+    stage: FrozenStage,
+    decisions: ReadonlyArray<string> | undefined,
+    pos?: Position,
+  ) {
+    const list = (decisions ?? []).map((text) => text.trim()).filter((text) => text.length > 0);
+    for (const [i, text] of list.entries()) {
+      yield* event(p, runId, `ev:decided-alone:${at}:${i}`, {
+        kind: "decision.recorded",
+        actor: "agent",
+        data: { stage: stage.name, title: stage.title, text },
+      });
+      pos?.decisions.push({ stage: stage.title, text });
+    }
+  });
+
+  /**
+   * The one exit to the owner refuses a stop that names no owner-only reason (D39): the work
+   * goes back to the agents to decide and record.
+   */
+  const refuseStop = (
+    p: FactoryRunPayload,
+    runId: string,
+    at: string,
+    stage: FrozenStage,
+    source: "stage" | "fixer",
+    question: string,
+  ) =>
+    event(p, runId, `ev:stop-refused:${at}`, {
+      kind: "stop.refused",
+      actor: "factory",
+      data: { stage: stage.name, title: stage.title, source, question },
+    });
+
+  /**
+   * The task's one worktree, made in its own step and not by an agent's launch: a retried launch
+   * would ask for the branch again, and later stages must find the same folder.
+   */
+  const worktreeOf = Effect.fn("factory.worktree")(function* (
+    p: FactoryRunPayload,
+    setup: RunSetup,
+    pos: Position,
+  ) {
+    if (pos.worktree !== null) return pos.worktree;
+    const made = yield* step(
+      "worktree",
+      { returns: Schema.String },
+      port.prepareWorktree(p, setup),
+    );
+    if (gated) {
+      yield* step(
+        "identity",
+        { returns: nothing },
+        port.identify(made, setup.commitIdentity ?? null),
+      );
+    }
+    pos.worktree = made;
+    return made;
   });
 
   const allowanceOf = (stage: FrozenStage, pos: Position) =>
@@ -189,6 +283,7 @@ export const factoryTask = (port: FactoryStepPort["Service"], version: 1 | 2 | 3
         yield* askOwner(p, runId, `budget:run:${t}`, {
           title: `The run reached its limit of ${pos.turnsAllowed} steps. Run paused`,
           kind: "budget",
+          reason: "retries-spent",
           choices: [{ value: "retry" }],
           data: { stage: pos.stage, failures: pos.turnsAllowed },
         });
@@ -293,6 +388,7 @@ export const factoryTask = (port: FactoryStepPort["Service"], version: 1 | 2 | 3
           choices: [{ value: "answer", requireReason: true }],
           data: { stage: null, reason: move?.reason ?? "", ownerReason: checked.ownerReason },
           actor: "coordinator",
+          reason: checked.ownerReason,
         });
         pos.answers.push({ question: checked.question, answer: answer.comment ?? "" });
         refused.length = 0;
@@ -320,6 +416,7 @@ export const factoryTask = (port: FactoryStepPort["Service"], version: 1 | 2 | 3
         yield* askOwner(p, runId, `budget:${stage.name}:c${t}`, {
           title: `${stage.title} failed (${allowance} of ${allowance}). Run paused`,
           kind: "budget",
+          reason: "retries-spent",
           choices: [{ value: "retry" }],
           data: { stage: stage.name, failures: pos.failures.get(stage.name) ?? 0 },
         });
@@ -367,6 +464,7 @@ export const factoryTask = (port: FactoryStepPort["Service"], version: 1 | 2 | 3
         choices: [{ value: "answer", requireReason: true }],
         // A provider or server only the instance's settings can add.
         data: { stage: stage.name, ownerReason: "sign-in" },
+        reason: "sign-in",
       });
       return null;
     }
@@ -395,70 +493,183 @@ export const factoryTask = (port: FactoryStepPort["Service"], version: 1 | 2 | 3
         },
       });
     }
-    // Made in its own step, not by the agent's launch: a retried launch would ask for the
-    // branch again, and the task's later stages must find the same folder.
-    if (pos.worktree === null) {
-      pos.worktree = yield* step(
-        "worktree",
-        { returns: Schema.String },
-        port.prepareWorktree(p, setup),
-      );
-    }
-    const worktree = pos.worktree;
-    const brief = buildBrief({
-      definition,
-      setup,
-      stage,
-      latest: pos.latest,
-      sendBack: pos.sendBack,
-      continuing: continuing !== undefined,
-      note: pos.note,
-      instanceNote: launch.instanceNote ?? null,
-      ...(launch.files === undefined ? {} : { files: launch.files }),
-      readOnly: launch.interactionMode === "plan",
-    });
+    const worktree = yield* worktreeOf(p, setup, pos);
+    const briefFor = (onThread: boolean) =>
+      buildBrief({
+        definition,
+        setup,
+        stage,
+        latest: pos.latest,
+        sendBack: pos.sendBack,
+        continuing: onThread,
+        note: pos.note,
+        instanceNote: launch.instanceNote ?? null,
+        ...(launch.files === undefined ? {} : { files: launch.files }),
+        readOnly: launch.interactionMode === "plan",
+        ownerGate: gated,
+      });
+    const brief = briefFor(continuing !== undefined);
+    // A new thread, when the stage's own one is dropped, needs the whole task again.
+    const newThreadBrief = continuing === undefined ? brief : briefFor(false);
     pos.note = null;
-    const result = yield* within(
-      FACTORY_POOL,
-      { limit: setup.poolSize },
-      agent(`stage:${stage.name}:${n}`, {
-        brief,
-        returns: AgentStageResult,
-        timeout: duration(launch.timeout),
-        ...(continuing !== undefined
-          ? { thread: { threadId: continuing } }
-          : {
-              project: p.projectId,
-              title: `${setup.key} ${stage.title}`,
-              ...(launch.model === null ? {} : { model: launch.model }),
-              runtimeMode: launch.runtimeMode,
-              interactionMode: launch.interactionMode,
-              agentProfile: launch.agentProfile,
-              toolOverrides: launch.toolOverrides,
-              ...(launch.attachments === undefined ? {} : { attachments: launch.attachments }),
-              workspace: {
-                type: "existing_worktree" as const,
-                worktreePath: worktree,
-                branch: setup.branch,
-              },
-            }),
-      }),
-    );
-    pos.threads.set(stage.name, result.thread.threadId);
-    const record: StageRecord = {
+    const options = (thread: string | undefined, text: string) => ({
+      brief: text,
+      returns: AgentStageResult,
+      timeout: duration(launch.timeout),
+      ...(thread !== undefined
+        ? { thread: { threadId: thread } }
+        : {
+            project: p.projectId,
+            title: `${setup.key} ${stage.title}`,
+            ...(launch.model === null ? {} : { model: launch.model }),
+            runtimeMode: launch.runtimeMode,
+            interactionMode: launch.interactionMode,
+            agentProfile: launch.agentProfile,
+            toolOverrides: launch.toolOverrides,
+            ...(launch.attachments === undefined ? {} : { attachments: launch.attachments }),
+            workspace: {
+              type: "existing_worktree" as const,
+              worktreePath: worktree,
+              branch: setup.branch,
+            },
+          }),
+    });
+    const base = {
       stage: stage.name,
-      kind: "agent",
+      kind: "agent" as const,
       iteration: n,
-      outcome: result.value.outcome,
-      summary: result.value.summary,
-      findings: result.value.findings,
-      criteria: result.value.criteria,
-      question: result.value.question,
-      threadId: result.thread.threadId,
       requestedRuntimeMode: launch.requestedRuntimeMode,
       runtimeMode: launch.runtimeMode,
-      output: result.value,
     };
+    let record: StageRecord;
+    if (!gated) {
+      const result = yield* within(
+        FACTORY_POOL,
+        { limit: setup.poolSize },
+        agent(`stage:${stage.name}:${n}`, options(continuing, brief)),
+      );
+      pos.threads.set(stage.name, result.thread.threadId);
+      record = {
+        ...base,
+        outcome: result.value.outcome,
+        summary: result.value.summary,
+        findings: result.value.findings,
+        criteria: result.value.criteria,
+        question: result.value.question,
+        threadId: result.thread.threadId,
+        output: result.value,
+      };
+    } else {
+      // D39: a turn the machine cut short (a crash, a kill, a restart) is retried on its own,
+      // on the same thread when one was made, before the owner hears of it.
+      // The thread a retry goes back to; dropped for good once it cannot be continued.
+      let home = continuing;
+      let thread = continuing;
+      let text = brief;
+      let retries = 0;
+      for (let k = 0; ; k++) {
+        const tried = yield* within(
+          FACTORY_POOL,
+          { limit: setup.poolSize },
+          agent.try(`stage:${stage.name}:${n}${k === 0 ? "" : `:m${k}`}`, options(thread, text)),
+        );
+        // The step itself starts a killed turn once more at once; the history shows that too.
+        for (const [i, cause] of (tried.recovered ?? []).entries()) {
+          yield* event(p, runId, `ev:retried-at-once:${stage.name}:${n}:${k}:${i}`, {
+            kind: "stage.retried",
+            actor: "factory",
+            data: { stage: stage.name, title: stage.title, iteration: n, cause, wait: null },
+          });
+        }
+        if (tried.outcome === "done") {
+          pos.threads.set(stage.name, tried.thread.threadId);
+          record = {
+            ...base,
+            outcome: tried.value.outcome,
+            summary: tried.value.summary,
+            findings: tried.value.findings,
+            criteria: tried.value.criteria,
+            question: tried.value.question,
+            threadId: tried.thread.threadId,
+            output: tried.value,
+          };
+          break;
+        }
+        if (tried.thread !== undefined) pos.threads.set(stage.name, tried.thread.threadId);
+        if (tried.cause === "stopped") {
+          // Someone stopped the turn on purpose: it is not started again behind their back.
+          yield* askOwner(p, runId, `stopped:${stage.name}:${n}:${k + 1}`, {
+            title: `${stage.title} was stopped. Resume starts it again`,
+            kind: "budget",
+            choices: [{ value: "retry" }],
+            data: { stage: stage.name, failures: 0 },
+            reason: "owner-stopped",
+          });
+          retries = 0;
+          home = undefined;
+          thread = undefined;
+          text = newThreadBrief;
+          continue;
+        }
+        if (
+          tried.cause !== "died" &&
+          tried.cause !== "not-started" &&
+          tried.cause !== "cancelled"
+        ) {
+          // Out of time, or no result that fits: the stage failed, and its retries decide.
+          record = {
+            ...base,
+            outcome: "fail",
+            summary: `The stage ended without a result: ${tried.reason}`,
+            findings: [tried.reason],
+            criteria: [],
+            question: null,
+            threadId: tried.thread?.threadId ?? null,
+            output: null,
+          };
+          break;
+        }
+        const wait = MACHINE_WAITS[retries];
+        if (wait !== undefined) {
+          retries += 1;
+          yield* event(p, runId, `ev:retried:${stage.name}:${n}:${k + 1}`, {
+            kind: "stage.retried",
+            actor: "factory",
+            data: {
+              stage: stage.name,
+              title: stage.title,
+              iteration: n,
+              retry: retries,
+              of: MACHINE_WAITS.length,
+              cause: tried.reason,
+              wait,
+            },
+          });
+          yield* sleep(`machine-wait:${stage.name}:${n}:${k + 1}`, duration(wait));
+        } else {
+          yield* askOwner(p, runId, `machine:${stage.name}:${n}:${k + 1}`, {
+            title: `The machine failed running ${stage.title} ${retries + 1} times. Last error: ${tried.reason}`,
+            kind: "budget",
+            choices: [{ value: "retry" }],
+            data: { stage: stage.name, failures: retries + 1, lastError: tried.reason },
+            reason: "machine-failed",
+          });
+          retries = 0;
+        }
+        // A thread that cannot be continued (deleted, say) gives way to a new one.
+        if (tried.cause === "not-started" && thread !== undefined) home = undefined;
+        thread =
+          tried.cause === "not-started" && thread !== undefined
+            ? undefined
+            : (tried.thread?.threadId ?? home);
+        text =
+          thread === undefined
+            ? newThreadBrief
+            : tried.thread === undefined
+              ? brief
+              : machineResumeBrief(tried.reason);
+      }
+    }
     yield* step(
       `result:${stage.name}:${n}`,
       { returns: nothing },
@@ -479,6 +690,8 @@ export const factoryTask = (port: FactoryStepPort["Service"], version: 1 | 2 | 3
     setup: RunSetup,
     stage: FrozenStage,
     pos: Position,
+    /** A question that was not the owner's (D39), and who asked it. */
+    refusedQuestion: { readonly text: string; readonly from: string } | null,
   ) {
     const k = bump(pos.fixes, stage.name);
     const name = `fixer:${stage.name}:${k}`;
@@ -492,13 +705,7 @@ export const factoryTask = (port: FactoryStepPort["Service"], version: 1 | 2 | 3
       actor: "factory",
       data: { stage: stage.name, title: stage.title, round: k },
     });
-    if (pos.worktree === null) {
-      pos.worktree = yield* step(
-        "worktree",
-        { returns: Schema.String },
-        port.prepareWorktree(p, setup),
-      );
-    }
+    const worktree = yield* worktreeOf(p, setup, pos);
     const failures = pos.history
       .filter((record) => record.stage === stage.name && record.outcome !== "pass")
       .slice(-3);
@@ -510,6 +717,8 @@ export const factoryTask = (port: FactoryStepPort["Service"], version: 1 | 2 | 3
             { limit: setup.poolSize },
             agent.try(name, {
               brief: fixerBrief({
+                refusedQuestion,
+                ownerGate: gated,
                 setup,
                 stage,
                 failures,
@@ -528,7 +737,7 @@ export const factoryTask = (port: FactoryStepPort["Service"], version: 1 | 2 | 3
               toolOverrides: launch.toolOverrides,
               workspace: {
                 type: "existing_worktree" as const,
-                worktreePath: pos.worktree,
+                worktreePath: worktree,
                 branch: setup.branch,
               },
             }),
@@ -550,14 +759,36 @@ export const factoryTask = (port: FactoryStepPort["Service"], version: 1 | 2 | 3
         threadId,
       },
     });
+    if (value !== null) {
+      yield* recordDecisions(p, runId, `fixer:${stage.name}:${k}`, stage, value.decisions, pos);
+    }
     if (value === null || outcome === "failed") return false;
-    if (outcome === "fixed") return true;
+    if (outcome === "fixed") {
+      pos.fixerFound = value.cause;
+      if (gated) {
+        yield* recordDecisions(
+          p,
+          runId,
+          `fixer-kept:${stage.name}:${k}`,
+          stage,
+          [`Kept the fixer's fix on the branch: ${value.cause}`],
+          pos,
+        );
+      }
+      return true;
+    }
     const question = value.question ?? value.cause;
+    const ownerReason = ownerReasonOf(value.ownerReason);
+    if (gated && ownerReason === null) {
+      yield* refuseStop(p, runId, `fixer:${stage.name}:${k}`, stage, "fixer", question);
+      return { kind: "decide", question } satisfies SendBack;
+    }
     const answer = yield* askOwner(p, runId, `question:${name}`, {
       title: question,
       kind: "question",
       choices: [{ value: "answer", requireReason: true }],
-      data: { stage: stage.name, ownerReason: value.ownerReason ?? "business-rule", threadId },
+      data: { stage: stage.name, ownerReason: ownerReason ?? "business-rule", threadId },
+      reason: ownerReason ?? "business-rule",
     });
     return { kind: "answer", question, answer: answer.comment ?? "" } satisfies SendBack;
   });
@@ -589,6 +820,8 @@ export const factoryTask = (port: FactoryStepPort["Service"], version: 1 | 2 | 3
           kind: "commands",
           choices: [{ value: "approve" }],
           data: { commandsHash: definition.commandsHash, commands },
+          // ADR 0014's approval of an unsealed instance's commands is a gate of its own.
+          reason: "gate",
         });
       }
       pos.commandsApproved = true;
@@ -612,21 +845,95 @@ export const factoryTask = (port: FactoryStepPort["Service"], version: 1 | 2 | 3
               port.runChecks(p, runId, name, worktree, stage.check ?? "", definition),
             ),
           );
-    const failed = run.commands.filter((command) => command.required && command.exitCode !== 0);
+    let failed = run.commands.filter((command) => command.required && command.exitCode !== 0);
+    let outcome = run.outcome;
+    const excused: Array<string> = [];
+    let baseUnknown: string | null = null;
+    if (gated && worktree !== null && failed.length > 0) {
+      // D39: a check that already fails on the commit the task started from is not the task's.
+      const checked = yield* within(
+        FACTORY_POOL,
+        { limit: setup.poolSize },
+        step(
+          `baseline:${stage.name}:${n}`,
+          { returns: json<BaselineRun | { readonly unknown: string }>() },
+          // A base that cannot be checked excuses nothing; the stage fails as it would have.
+          port
+            .baselineChecks(p, runId, worktree, stage.check ?? "", definition, setup.baseBranch)
+            .pipe(
+              Effect.catch((error) =>
+                Effect.succeed<{ readonly unknown: string }>({ unknown: error.message }),
+              ),
+            ),
+        ),
+      );
+      const base: BaselineRun = "unknown" in checked ? { commit: "", commands: [] } : checked;
+      if ("unknown" in checked) baseUnknown = checked.unknown;
+      // A command missing on the bare base (126, 127) or out of time there says nothing about
+      // the base's code, so it excuses nothing.
+      const failing = new Set(
+        base.commands
+          .filter(
+            (command) =>
+              command.required &&
+              command.exitCode !== 0 &&
+              command.exitCode !== null &&
+              command.exitCode !== 126 &&
+              command.exitCode !== 127,
+          )
+          .map((command) => command.name),
+      );
+      for (const command of failed.filter((entry) => failing.has(entry.name))) {
+        excused.push(command.name);
+        if (pos.preExisting.some((known) => known.name === command.name)) continue;
+        const onBase = base.commands.find((entry) => entry.name === command.name);
+        const followUp = yield* step(
+          `follow-up:${command.name}:${base.commit}`,
+          { returns: Schema.String },
+          port.followUp(p, {
+            name: command.name,
+            baseCommit: base.commit,
+            tail: onBase?.tail ?? "",
+          }),
+        );
+        const check: PreExistingCheck = {
+          name: command.name,
+          baseCommit: base.commit,
+          tail: onBase?.tail ?? "",
+          followUp,
+        };
+        pos.preExisting.push(check);
+        yield* event(p, runId, `ev:pre-existing:${command.name}:${base.commit}`, {
+          kind: "check.pre-existing",
+          actor: "factory",
+          data: { stage: stage.name, title: stage.title, ...check },
+        });
+      }
+      failed = failed.filter((command) => !failing.has(command.name));
+      if (failed.length === 0) outcome = "pass";
+    }
     const record: StageRecord = {
       stage: stage.name,
       kind: "check",
       iteration: n,
-      outcome: run.outcome,
+      outcome,
       summary:
         worktree === null
           ? "No worktree to run the checks in."
-          : failed.length === 0
-            ? `${run.commands.length} commands passed.`
-            : `${failed.length} of ${run.commands.length} commands failed: ${failed.map((c) => c.name).join(", ")}.`,
-      findings: failed.map(
-        (command) => `${command.name} exited ${command.exitCode}:\n${command.tail}`,
-      ),
+          : [
+              failed.length === 0
+                ? `${run.commands.length - excused.length} ${run.commands.length - excused.length === 1 ? "command" : "commands"} passed.`
+                : `${failed.length} of ${run.commands.length} commands failed: ${failed.map((c) => c.name).join(", ")}.`,
+              ...(excused.length === 0
+                ? []
+                : [`Already failing on the base, so not counted: ${excused.join(", ")}.`]),
+            ].join(" "),
+      findings: [
+        ...failed.map((command) => `${command.name} exited ${command.exitCode}:\n${command.tail}`),
+        ...(baseUnknown === null
+          ? []
+          : [`The base could not be checked, so no failure was excused: ${baseUnknown}`]),
+      ],
       criteria: [],
       question: null,
       threadId: null,
@@ -681,6 +988,9 @@ export const factoryTask = (port: FactoryStepPort["Service"], version: 1 | 2 | 3
       answers: [],
       answersPassed: 0,
       note: null,
+      decisions: [],
+      preExisting: [],
+      fixerFound: null,
     };
     const next = (situation: Situation, happened: CoordinatorEvent) =>
       decide(p, run.id, definition, setup, pos, situation, happened);
@@ -693,6 +1003,7 @@ export const factoryTask = (port: FactoryStepPort["Service"], version: 1 | 2 | 3
         yield* askOwner(p, run.id, `budget:run:${i}`, {
           title: `The run reached its limit of ${turnsAllowed} steps. Run paused`,
           kind: "budget",
+          reason: "retries-spent",
           choices: [{ value: "retry" }],
           data: { stage: pos.stage, failures: turnsAllowed },
         });
@@ -722,6 +1033,7 @@ export const factoryTask = (port: FactoryStepPort["Service"], version: 1 | 2 | 3
               requireReason: stage.requireReason.includes(value),
             })),
             data: { stage: stage.name, shows: stage.shows },
+            reason: "gate",
           });
           // The owner's answer wrote its own history line with its approval row.
           if (approval.decision === "reject") {
@@ -752,7 +1064,12 @@ export const factoryTask = (port: FactoryStepPort["Service"], version: 1 | 2 | 3
                 branch: setup.branch,
                 baseBranch: setup.baseBranch,
                 title: `${setup.key} ${setup.title}`,
-                body: pullRequestBody({ setup, latest: pos.latest }),
+                body: pullRequestBody({
+                  setup,
+                  latest: pos.latest,
+                  decisions: pos.decisions,
+                  preExisting: pos.preExisting,
+                }),
                 draft: stage.draft,
               }),
             ),
@@ -806,6 +1123,7 @@ export const factoryTask = (port: FactoryStepPort["Service"], version: 1 | 2 | 3
             yield* askOwner(p, run.id, `budget:${stage.name}:${pos.rounds}`, {
               title: `Review rounds spent (${allowance} of ${allowance}). Run paused`,
               kind: "budget",
+              reason: "retries-spent",
               choices: [{ value: "retry" }],
               data: { stage: stage.name, failures: allowance },
             });
@@ -834,6 +1152,8 @@ export const factoryTask = (port: FactoryStepPort["Service"], version: 1 | 2 | 3
               kind: "question",
               choices: [{ value: "answer", requireReason: true }],
               data: { stage: stage.name },
+              // Only the owner can say who answers a review the workflow has no stage for.
+              reason: "business-rule",
             });
             continue;
           }
@@ -855,6 +1175,16 @@ export const factoryTask = (port: FactoryStepPort["Service"], version: 1 | 2 | 3
 
       pos.latest[stage.name] = record;
       pos.history.push(record);
+      if (gated && record.kind === "agent") {
+        yield* recordDecisions(
+          p,
+          run.id,
+          `${stage.name}:${n}`,
+          stage,
+          (record.output as { readonly decisions?: ReadonlyArray<string> } | null)?.decisions,
+          pos,
+        );
+      }
       yield* event(p, run.id, `ev:finished:${stage.name}:${n}`, {
         kind: "stage.finished",
         actor: stage.kind === "agent" ? "agent" : "factory",
@@ -873,28 +1203,41 @@ export const factoryTask = (port: FactoryStepPort["Service"], version: 1 | 2 | 3
         pos.stage = yield* next({ after: stage.name, failed: false }, { kind: "finished", record });
         continue;
       }
+      let refused = false;
       if (record.outcome === "blocked") {
-        const answer = yield* askOwner(p, run.id, `question:${stage.name}:${n}`, {
-          title: record.question ?? `${stage.title} needs an answer`,
-          kind: "question",
-          choices: [{ value: "answer", requireReason: true }],
-          data: {
-            stage: stage.name,
-            ownerReason:
-              (record.output as { readonly ownerReason?: string | null } | null)?.ownerReason ??
-              "business-rule",
-          },
-        });
-        pos.sendBack = {
-          kind: "answer",
-          question: record.question ?? "",
-          answer: answer.comment ?? "",
-        };
-        continue;
+        const named = ownerReasonOf(
+          (record.output as { readonly ownerReason?: string | null } | null)?.ownerReason,
+        );
+        const question = record.question ?? `${stage.title} needs an answer`;
+        if (!gated || named !== null) {
+          const answer = yield* askOwner(p, run.id, `question:${stage.name}:${n}`, {
+            title: question,
+            kind: "question",
+            choices: [{ value: "answer", requireReason: true }],
+            data: { stage: stage.name, ownerReason: named ?? "business-rule" },
+            reason: named ?? "business-rule",
+          });
+          pos.sendBack = {
+            kind: "answer",
+            question: record.question ?? "",
+            answer: answer.comment ?? "",
+          };
+          continue;
+        }
+        // D39: not the owner's. The stage decides on its next try, within its retries.
+        yield* refuseStop(p, run.id, `${stage.name}:${n}`, stage, "stage", question);
+        refused = true;
+        if (bump(pos.failures, stage.name) <= allowanceOf(stage, pos)) {
+          pos.sendBack = { kind: "decide", question };
+          pos.stage = stage.name;
+          continue;
+        }
       }
       // A failed result: back to `onFail` within the stage's budget, else the fixer and then
       // the owner decides.
-      const failures = bump(pos.failures, stage.name);
+      const failures = refused
+        ? (pos.failures.get(stage.name) ?? 0)
+        : bump(pos.failures, stage.name);
       const allowance = allowanceOf(stage, pos);
       if (stage.onFail === null || failures > allowance) {
         if (
@@ -902,11 +1245,42 @@ export const factoryTask = (port: FactoryStepPort["Service"], version: 1 | 2 | 3
           setup.sealed === true &&
           (pos.fixes.get(stage.name) ?? 0) < FIXER_ROUNDS
         ) {
-          const fixed = yield* runFixer(p, run.id, definition, setup, stage, pos);
+          let fixed = yield* runFixer(
+            p,
+            run.id,
+            definition,
+            setup,
+            stage,
+            pos,
+            refused && record.question !== null
+              ? { text: record.question, from: `The ${stage.title} stage` }
+              : null,
+          );
+          // D39: a fixer question with no owner-only reason goes back to the fixer to decide.
+          while (
+            typeof fixed === "object" &&
+            fixed.kind === "decide" &&
+            (pos.fixes.get(stage.name) ?? 0) < FIXER_ROUNDS
+          ) {
+            fixed = yield* runFixer(p, run.id, definition, setup, stage, pos, {
+              text: fixed.question,
+              from: "You",
+            });
+          }
+          if (typeof fixed === "object" && fixed.kind === "decide") fixed = false;
           if (fixed !== false) {
             // The cause is gone or answered: the same stage runs again with a fresh budget.
             bump(pos.grants, stage.name);
-            pos.sendBack = fixed === true ? null : fixed;
+            pos.sendBack =
+              fixed !== true
+                ? fixed
+                : refused
+                  ? {
+                      kind: "decide",
+                      question: record.question ?? `${stage.title} needs an answer`,
+                      ...(pos.fixerFound === null ? {} : { found: pos.fixerFound }),
+                    }
+                  : null;
             pos.stage = stage.name;
             continue;
           }
@@ -917,10 +1291,20 @@ export const factoryTask = (port: FactoryStepPort["Service"], version: 1 | 2 | 3
               ? `${stage.title} failed. Run paused`
               : `${stage.title} failed (${allowance} of ${allowance}). Run paused`,
           kind: "budget",
+          reason: "retries-spent",
           choices: [{ value: "retry" }],
           data: { stage: stage.name, failures },
         });
         bump(pos.grants, stage.name);
+      }
+      if (refused) {
+        // A question that was not the owner's still waits on the stage itself to decide it.
+        pos.sendBack = {
+          kind: "decide",
+          question: record.question ?? `${stage.title} needs an answer`,
+        };
+        pos.stage = stage.name;
+        continue;
       }
       pos.sendBack = { kind: "result", record };
       // With no `onFail` the owner's Resume tries the same stage again.

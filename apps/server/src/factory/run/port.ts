@@ -7,6 +7,7 @@ import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Path from "effect/Path";
+import * as Schema from "effect/Schema";
 
 import * as ServerConfig from "../../config.ts";
 import * as ProjectStore from "../../orchestration-v2/ProjectStore.ts";
@@ -15,12 +16,24 @@ import { ProcessRunner } from "../../processRunner.ts";
 import * as ServerSettings from "../../serverSettings.ts";
 import { FactoryStore } from "../FactoryStore.ts";
 import { FactoryTaskFiles } from "../FactoryTaskFiles.ts";
+import { commitIdentityCommands, identityFromForgeUser, identityToSet } from "./commitIdentity.ts";
 import { coordinatorStageOf, fixerStageOf, pluginSkillsOf, stageLaunchOf } from "./agentProfile.ts";
 import { diffRangeOf, worktreePathOf } from "./FactoryChanges.ts";
 import { FactoryForge } from "./FactoryForge.ts";
 import { FactoryRunStore } from "./FactoryRunStore.ts";
-import { applyRunOverrides, filesOf, freezeDefinition, stageOf } from "./frozen.ts";
-import { type CheckCommandResult, FactoryStepError, FactoryStepPort } from "./FactoryStepPort.ts";
+import {
+  applyRunOverrides,
+  filesOf,
+  freezeDefinition,
+  type FrozenDefinition,
+  stageOf,
+} from "./frozen.ts";
+import {
+  type BaselineRun,
+  type CheckCommandResult,
+  FactoryStepError,
+  FactoryStepPort,
+} from "./FactoryStepPort.ts";
 import { lowerMode } from "./factoryTask.ts";
 import { probeInstance } from "./instanceNote.ts";
 import { factoryDeniedToolNames } from "./t3ToolPolicy.ts";
@@ -35,6 +48,9 @@ const PLUGIN_MANIFEST = JSON.stringify({
 const LOOK_EVERY = process.env.T3CODE_FACTORY_PR_LOOK_EVERY ?? "30 minutes";
 /** The fake forge (layer.ts) opens pull requests with no login an agent could use. */
 const FAKE_FORGE = (process.env.T3CODE_FACTORY_FAKE_FORGE ?? "").length > 0;
+
+const decodeJson = Schema.decodeUnknownOption(Schema.fromJsonString(Schema.Unknown));
+const encodeJson = Schema.encodeEffect(Schema.fromJsonString(Schema.Unknown));
 
 const failed = (operation: string) => (cause: unknown) =>
   new FactoryStepError({
@@ -128,6 +144,82 @@ export const layer = Layer.effect(
       return root;
     });
 
+    /** Runs a check's commands in `cwd`, one after another, keeping each one's log. */
+    const runCommands = Effect.fn("FactoryStepPort.runCommands")(function* (
+      commands: FrozenDefinition["checks"][string],
+      cwd: string,
+      logs: string,
+      prefix: string,
+    ) {
+      yield* fileSystem
+        .makeDirectory(logs, { recursive: true })
+        .pipe(Effect.mapError(failed("keep the check logs")));
+      const environment = Object.fromEntries(
+        Object.entries(process.env).filter(([name]) => !SECRET_ENV.test(name)),
+      );
+      const windows = (yield* HostProcess.Platform) === "win32";
+      const results: Array<CheckCommandResult> = [];
+      for (const command of commands) {
+        const started = yield* Clock.currentTimeMillis;
+        const output = yield* runner
+          .run({
+            command: windows ? "cmd" : "sh",
+            args: windows ? ["/c", command.run] : ["-c", command.run],
+            cwd: command.cwd === null ? cwd : path.join(cwd, command.cwd),
+            env: { ...environment, ...command.env },
+            extendEnv: false,
+            timeout: `${secondsOf(command.timeout, 600)} seconds`,
+            timeoutBehavior: "timedOutResult",
+            outputMode: "truncate",
+          })
+          .pipe(Effect.mapError(failed(`run the check command ${command.name}`)));
+        const text = `${output.stdout}${output.stderr.length === 0 ? "" : `\n${output.stderr}`}`;
+        const logPath = path.join(logs, `${prefix}-${command.name}.log`);
+        yield* fileSystem
+          .writeFileString(logPath, text)
+          .pipe(Effect.mapError(failed("keep a check log")));
+        results.push({
+          name: command.name,
+          required: command.required,
+          exitCode: output.timedOut ? null : Number(output.code ?? 1),
+          durationMs: (yield* Clock.currentTimeMillis) - started,
+          logPath,
+          tail: text.slice(-TAIL_CHARS),
+        });
+      }
+      return results;
+    });
+
+    /**
+     * Who the factory's commits are by (D39): the instance's setting, else the forge login,
+     * which is saved as the setting so the owner sees and can change it. Null when neither names
+     * anyone; the worktree then keeps git's own identity, or the fallback when git has none.
+     */
+    const commitIdentity = Effect.fn("FactoryStepPort.commitIdentity")(function* () {
+      const current = yield* settings.getSettings.pipe(
+        Effect.mapError(failed("read the settings")),
+      );
+      const typed = { name: current.factoryCommitName, email: current.factoryCommitEmail };
+      if (typed.name.length > 0 && typed.email.length > 0) return typed;
+      // What the owner typed stays; the forge login, then git in the worktree, fill the rest.
+      const partial = typed.name.length > 0 || typed.email.length > 0 ? typed : null;
+      if (FAKE_FORGE) return partial;
+      const login = yield* runner
+        .run({ command: "gh", args: ["api", "user"], timeout: "20 seconds" })
+        .pipe(Effect.option);
+      if (Option.isNone(login) || Number(login.value.code ?? 1) !== 0) return partial;
+      const found = identityFromForgeUser(Option.getOrNull(decodeJson(login.value.stdout)));
+      if (found === null) return partial;
+      const filled = {
+        name: typed.name.length > 0 ? typed.name : found.name,
+        email: typed.email.length > 0 ? typed.email : found.email,
+      };
+      yield* settings
+        .updateSettings({ factoryCommitName: filled.name, factoryCommitEmail: filled.email })
+        .pipe(Effect.mapError(failed("save the commit author")));
+      return filled;
+    });
+
     return FactoryStepPort.of({
       definition: Effect.fn("FactoryStepPort.definition")(function* (p) {
         return applyRunOverrides(
@@ -195,6 +287,7 @@ export const layer = Layer.effect(
           attachments: task.value.attachments,
           context,
           lookEvery: LOOK_EVERY,
+          commitIdentity: yield* commitIdentity(),
         };
       }),
       event: Effect.fn("FactoryStepPort.event")(function* (p, runId, step, write) {
@@ -335,6 +428,30 @@ export const layer = Layer.effect(
         yield* git(["config", `branch.${setup.branch}.t3-merge-base`, setup.baseBranch]);
         return target;
       }),
+      identify: Effect.fn("FactoryStepPort.identify")(function* (worktree, identity) {
+        const git = (args: ReadonlyArray<string>) =>
+          runner
+            .run({ command: "git", args, cwd: worktree })
+            .pipe(Effect.mapError(failed(`run git ${args[0]}`)));
+        const value = (key: string) =>
+          git(["config", key]).pipe(
+            Effect.map((out) => (Number(out.code ?? 1) === 0 ? out.stdout.trim() : "")),
+          );
+        const chosen = identityToSet(identity, {
+          name: yield* value("user.name"),
+          email: yield* value("user.email"),
+        });
+        if (chosen === null) return;
+        for (const args of commitIdentityCommands(chosen)) {
+          const set = yield* git(args);
+          if (Number(set.code ?? 1) !== 0) {
+            return yield* new FactoryStepError({
+              operation: "set the commit author",
+              detail: set.stderr.trim(),
+            });
+          }
+        }
+      }),
       recordStage: Effect.fn("FactoryStepPort.recordStage")(function* (p, runId, step, record) {
         yield* runs
           .recordStage(FactoryTaskId.make(p.taskId), runId, step, record, yield* nowIso)
@@ -342,48 +459,129 @@ export const layer = Layer.effect(
       }),
       runChecks: Effect.fn("FactoryStepPort.runChecks")(
         function* (p, runId, step, worktree, check, definition) {
-          const commands = definition.checks[check] ?? [];
-          const logs = path.join(factoryHome, "logs", p.taskId, runId);
-          yield* fileSystem
-            .makeDirectory(logs, { recursive: true })
-            .pipe(Effect.mapError(failed("keep the check logs")));
-          const environment = Object.fromEntries(
-            Object.entries(process.env).filter(([name]) => !SECRET_ENV.test(name)),
+          const results = yield* runCommands(
+            definition.checks[check] ?? [],
+            worktree,
+            path.join(factoryHome, "logs", p.taskId, runId),
+            step.replaceAll(":", "-"),
           );
-          const windows = (yield* HostProcess.Platform) === "win32";
-          const results: Array<CheckCommandResult> = [];
-          for (const command of commands) {
-            const started = yield* Clock.currentTimeMillis;
-            const output = yield* runner
-              .run({
-                command: windows ? "cmd" : "sh",
-                args: windows ? ["/c", command.run] : ["-c", command.run],
-                cwd: command.cwd === null ? worktree : path.join(worktree, command.cwd),
-                env: { ...environment, ...command.env },
-                extendEnv: false,
-                timeout: `${secondsOf(command.timeout, 600)} seconds`,
-                timeoutBehavior: "timedOutResult",
-                outputMode: "truncate",
-              })
-              .pipe(Effect.mapError(failed(`run the check command ${command.name}`)));
-            const text = `${output.stdout}${output.stderr.length === 0 ? "" : `\n${output.stderr}`}`;
-            const logPath = path.join(logs, `${step.replaceAll(":", "-")}-${command.name}.log`);
-            yield* fileSystem
-              .writeFileString(logPath, text)
-              .pipe(Effect.mapError(failed("keep a check log")));
-            results.push({
-              name: command.name,
-              required: command.required,
-              exitCode: output.timedOut ? null : Number(output.code ?? 1),
-              durationMs: (yield* Clock.currentTimeMillis) - started,
-              logPath,
-              tail: text.slice(-TAIL_CHARS),
-            });
-          }
           const passed = results.every((result) => !result.required || result.exitCode === 0);
           return { outcome: passed ? ("pass" as const) : ("fail" as const), commands: results };
         },
       ),
+      baselineChecks: Effect.fn("FactoryStepPort.baselineChecks")(
+        function* (p, runId, worktree, check, definition, baseBranch) {
+          const git = (args: ReadonlyArray<string>, cwd = worktree) =>
+            runner
+              .run({ command: "git", args, cwd })
+              .pipe(Effect.mapError(failed(`run git ${args[0]}`)));
+          const found = yield* git(["merge-base", "HEAD", baseBranch]);
+          const commit = found.stdout.trim();
+          if (Number(found.code ?? 1) !== 0 || commit.length === 0) {
+            return yield* new FactoryStepError({
+              operation: "find the base commit",
+              detail: found.stderr.trim() || `no common commit with ${baseBranch}`,
+            });
+          }
+          // Once per base commit, command set and check, whichever task asks first.
+          const cached = path.join(
+            factoryHome,
+            "baselines",
+            p.projectId,
+            // `v2`: results kept before a base failure could count as unknown are not reused.
+            `v2-${commit}-${definition.commandsHash.slice(0, 16)}-${check}.json`,
+          );
+          const kept = yield* fileSystem.readFileString(cached).pipe(Effect.option);
+          const parsed = Option.flatMap(kept, decodeJson);
+          if (Option.isSome(parsed)) return parsed.value as BaselineRun;
+          // A checkout of its own: the task's worktree is never moved off its branch.
+          const folder = path.join(factoryHome, "baselines", "worktrees", `${runId}-${check}`);
+          yield* fileSystem
+            .remove(folder, { recursive: true })
+            .pipe(Effect.orElseSucceed(() => undefined));
+          yield* git(["worktree", "prune"]);
+          const added = yield* git(["worktree", "add", "--detach", folder, commit]);
+          if (Number(added.code ?? 1) !== 0) {
+            return yield* new FactoryStepError({
+              operation: "check out the base commit",
+              detail: added.stderr.trim(),
+            });
+          }
+          const commands = yield* runCommands(
+            definition.checks[check] ?? [],
+            folder,
+            path.join(factoryHome, "logs", p.taskId, runId),
+            `baseline-${commit.slice(0, 12)}`,
+          ).pipe(
+            Effect.ensuring(git(["worktree", "remove", "--force", folder]).pipe(Effect.ignore)),
+          );
+          const run: BaselineRun = { commit, commands };
+          yield* fileSystem.makeDirectory(path.dirname(cached), { recursive: true }).pipe(
+            Effect.andThen(encodeJson(run)),
+            Effect.flatMap((text) => fileSystem.writeFileString(cached, text)),
+            Effect.mapError(failed("keep the base run")),
+          );
+          return run;
+        },
+      ),
+      followUp: Effect.fn("FactoryStepPort.followUp")(function* (p, input) {
+        const project = yield* store
+          .getProject(ProjectId.make(p.projectId))
+          .pipe(Effect.mapError(failed("read the project")));
+        const task = yield* store
+          .getTask(FactoryTaskId.make(p.taskId))
+          .pipe(Effect.mapError(failed("read the task")));
+        if (Option.isNone(project) || Option.isNone(task)) {
+          return yield* new FactoryStepError({
+            operation: "add a follow-up task",
+            detail: "the project or task is gone",
+          });
+        }
+        const title = `Fix the check "${input.name}", which fails on ${task.value.baseBranch}`;
+        const tasks = yield* store
+          .listBoardTasks(ProjectId.make(p.projectId))
+          .pipe(Effect.mapError(failed("read the board")));
+        const open = tasks.find(
+          (entry) =>
+            entry.title === title && entry.state !== "archived" && entry.finishedAt === null,
+        );
+        const keyOf = (number: number) => `${project.value.taskPrefix}-${number}`;
+        if (open !== undefined) return keyOf(open.number);
+        const requestId = `factory:follow-up:${p.projectId}:${input.name}:${input.baseCommit}`;
+        const created = yield* store
+          .createTask(
+            {
+              projectId: ProjectId.make(p.projectId),
+              title,
+              description: [
+                `The check command "${input.name}" fails on ${task.value.baseBranch} (commit ${input.baseCommit.slice(0, 12)}), before any task changes it. Make it pass.`,
+                "",
+                "Last lines of its output:",
+                "",
+                "```",
+                input.tail.trimEnd().split("\n").slice(-30).join("\n"),
+                "```",
+              ].join("\n"),
+              criteria: [{ id: "AC1", text: `The check command "${input.name}" passes.` }],
+              priority: "normal",
+              labels: [],
+              attachments: [],
+              repository: task.value.repository,
+              baseBranch: task.value.baseBranch,
+              state: "backlog",
+            },
+            () => ({
+              kind: "task.created",
+              actor: "factory",
+              data: { title, criteriaIssued: 1, from: keyOf(task.value.number) },
+              dedupeKey: `run:${requestId}`,
+            }),
+            { requestId, method: "factory.follow-up", sessionId: "factory", payload: input },
+            (row) => ({ number: row.number }),
+          )
+          .pipe(Effect.mapError(failed("add a follow-up task")));
+        return keyOf(created.task.number);
+      }),
       approval: Effect.fn("FactoryStepPort.approval")(function* (runId, question) {
         const row = yield* runs
           .approval(runId, question)

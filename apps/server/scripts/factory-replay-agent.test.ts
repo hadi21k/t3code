@@ -160,3 +160,23 @@ describe("factory replay agent", () => {
     assert.isFalse(isFixerBrief("You are the Build stage of this task."));
   });
 });
+
+describe("a stage unsure what to do (D39)", () => {
+  it("asks with no owner-only reason, then decides once told the question is not the owner's", () => {
+    const brief = "Task: [replay:unsure:Build]\n\nYou are the Build stage of this task.";
+    const asked = scriptedResult(brief);
+    assert.equal(asked.outcome, "blocked");
+    assert.isUndefined(asked.ownerReason);
+    const told = scriptedResult(
+      `${brief}\n\n## Sent back\n\nYou asked: which way?\n\nThis is not the owner's to answer. Decide it yourself.`,
+    );
+    assert.equal(told.outcome, "pass");
+    assert.deepStrictEqual(told.decisions, [
+      "Replay decision: took the reading that fits the task.",
+    ]);
+    assert.equal(
+      scriptedResult("[replay:blocked] You are the Build stage").ownerReason,
+      "business-rule",
+    );
+  });
+});

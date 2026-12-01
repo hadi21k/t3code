@@ -6,6 +6,7 @@ import {
 import { useGT } from "gt-react";
 
 import { useEnvironmentScopeDenied } from "~/state/session";
+import { Input } from "../ui/input";
 import { NumberField, NumberFieldGroup, NumberFieldInput } from "../ui/number-field";
 import { commitNumberFieldOnEnter } from "./commitNumberFieldOnEnter";
 import { ScopedSwitch } from "./ScopedSwitch";
@@ -25,6 +26,7 @@ export function FactorySettingsRows() {
       <SoftwareFactoryRow />
       <SealedInstanceRow />
       <MaxConcurrentRunsRow />
+      <CommitAuthorRow />
     </>
   );
 }
@@ -158,6 +160,67 @@ function MaxConcurrentRunsRow() {
               />
             </NumberFieldGroup>
           </NumberField>
+        </div>
+      }
+    />
+  );
+}
+
+/**
+ * Who the factory's commits are by (D39). The server fills it from the forge login on the first
+ * run; until then, or with no login, the row is empty.
+ */
+function CommitAuthorRow() {
+  const searchableSetting = useSearchableSetting();
+  const settings = useScopedSettings();
+  const updateSettings = useUpdateScopedSettings();
+  const mixed = useScopedSettingsMixed(["factoryCommitName", "factoryCommitEmail"]);
+  const gt = useGT();
+  const { spansSeveral } = useSingleServerTarget();
+  const field = (
+    key: "factoryCommitName" | "factoryCommitEmail",
+    label: string,
+    placeholder: string,
+  ) => (
+    <Input
+      key={`${key}:${mixed}:${settings[key]}`}
+      size="sm"
+      aria-label={label}
+      autoCapitalize="none"
+      spellCheck={false}
+      placeholder={mixed ? gt("Mixed") : placeholder}
+      defaultValue={mixed ? "" : settings[key]}
+      onBlur={(event) => {
+        const value = event.target.value.trim();
+        if (mixed || value !== settings[key]) updateSettings({ [key]: value });
+      }}
+    />
+  );
+  return (
+    <SettingsRow
+      serverScoped
+      {...searchableSetting("factory-commit-author")}
+      settingKeys={["factoryCommitName", "factoryCommitEmail"]}
+      managed={
+        spansSeveral
+          ? gt("Each server sets its own commit author. Select one environment to change this.")
+          : undefined
+      }
+      description={gt(
+        "The name and email on the factory's commits. Filled from the GitHub sign-in on the first task when left empty.",
+      )}
+      resetAction={
+        mixed || settings.factoryCommitName !== "" || settings.factoryCommitEmail !== "" ? (
+          <SettingResetButton
+            ariaLabel={gt("Reset factory commit author to default")}
+            onClick={() => updateSettings({ factoryCommitName: "", factoryCommitEmail: "" })}
+          />
+        ) : null
+      }
+      control={
+        <div className="flex w-72 flex-col gap-1.5">
+          {field("factoryCommitName", gt("Commit author name"), gt("Name"))}
+          {field("factoryCommitEmail", gt("Commit author email"), gt("Email"))}
         </div>
       }
     />

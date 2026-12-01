@@ -19,6 +19,8 @@ export const AgentStageResult = Schema.Struct({
   question: Schema.NullOr(Schema.String),
   /** Why only the owner can answer a blocked result (D37). */
   ownerReason: Schema.optional(Schema.NullOr(FactoryOwnerReason)),
+  /** Judgement calls the agent made on its own, for the pull request (D39). */
+  decisions: Schema.optional(Schema.Array(Schema.String)),
 });
 export type AgentStageResult = typeof AgentStageResult.Type;
 
@@ -30,6 +32,7 @@ export const FixerResult = Schema.Struct({
   summary: Schema.String,
   ownerReason: Schema.NullOr(FactoryOwnerReason),
   question: Schema.NullOr(Schema.String),
+  decisions: Schema.optional(Schema.Array(Schema.String)),
 });
 export type FixerResult = typeof FixerResult.Type;
 
@@ -40,16 +43,29 @@ const OWNER_REASON_TEXT = [
   `- "visible-action": an action other people would see (a message, a release, a change to a shared system).`,
 ].join("\n");
 
+/** What run version 4 does with a question that names none (D39). */
+const GATE_TEXT = `A question without one of these never reaches the owner: it comes back to you to decide.`;
+
+/** The run's answer to a stop that names no owner-only reason (D39). */
+const DECIDE_YOURSELF =
+  "Decide it yourself and record the decision: pick the reading that best fits the task, the repository and its docs, do the work, and list what you decided in `decisions`. The owner reviews every decision in the pull request.";
+
+const DECISIONS_TEXT = `List every judgement call you made on your own in \`decisions\`, one plain sentence each: a criterion you waived and why, the reading you took of a vague criterion, a fix outside the task you kept. They are listed in the pull request under "Decisions made".`;
+
 /** Why work came back to a stage: the result, gate reason or pull request comments behind it. */
 export type SendBack =
   | { readonly kind: "result"; readonly record: StageRecord }
   | { readonly kind: "gate"; readonly stage: string; readonly comment: string }
   | { readonly kind: "answer"; readonly question: string; readonly answer: string }
+  /** A stop for the owner that named no owner-only reason (D39), and what the fixer found. */
+  | { readonly kind: "decide"; readonly question: string; readonly found?: string }
   | {
       readonly kind: "review";
       readonly round: number;
       readonly comments: ReadonlyArray<ReviewComment>;
     };
+
+const lastLines = (text: string, count: number) => text.trimEnd().split("\n").slice(-count);
 
 const section = (heading: string, body: string) => `## ${heading}\n\n${body.trim()}\n`;
 
@@ -73,6 +89,14 @@ const sendBackText = (sendBack: SendBack) => {
       return `The owner requested changes at ${sendBack.stage}:\n\n${sendBack.comment}`;
     case "answer":
       return `You asked: ${sendBack.question}\n\nThe owner answered: ${sendBack.answer}`;
+    case "decide":
+      return [
+        `You asked: ${sendBack.question}`,
+        `This is not the owner's to answer. ${DECIDE_YOURSELF}`,
+        ...(sendBack.found === undefined
+          ? []
+          : [`The fixer looked into it and found: ${sendBack.found}`]),
+      ].join("\n\n");
     case "review":
       return [
         `New review comments on the pull request (round ${sendBack.round}). Fix what they ask; the fix is pushed to the same pull request.`,
@@ -101,6 +125,8 @@ export function buildBrief(input: {
   readonly instanceNote?: string | null;
   /** The stage runs in plan mode, unattended (#46). */
   readonly readOnly?: boolean;
+  /** The run refuses stops with no owner-only reason and records decisions (D39). */
+  readonly ownerGate?: boolean;
   /** The task's files, by where they are stored on the instance. */
   readonly files?: ReadonlyArray<{
     readonly name: string;
@@ -159,6 +185,7 @@ export function buildBrief(input: {
             ]
           : []),
         OWNER_REASON_TEXT,
+        ...(input.ownerGate === true ? [GATE_TEXT, DECISIONS_TEXT] : []),
         stage.criteria === "required"
           ? `Give a verdict with evidence for every acceptance criterion (${setup.criteria.map((c) => c.id).join(", ") || "none"}).`
           : "Give verdicts for the acceptance criteria you checked.",
@@ -177,6 +204,9 @@ export function fixerBrief(input: {
   readonly stage: { readonly title: string; readonly kind: string };
   readonly failures: ReadonlyArray<StageRecord>;
   readonly instanceNote: string | null;
+  /** A question that was not the owner's to answer (D39), and who asked it. */
+  readonly refusedQuestion?: { readonly text: string; readonly from: string } | null;
+  readonly ownerGate?: boolean;
   readonly files?: ReadonlyArray<{
     readonly name: string;
     readonly mimeType: string;
@@ -206,6 +236,14 @@ export function fixerBrief(input: {
         .map((record) => `### Try ${record.iteration}\n\n${recordText(record)}`)
         .join("\n\n"),
     ),
+    ...(input.refusedQuestion === undefined || input.refusedQuestion === null
+      ? []
+      : [
+          section(
+            "A question that is not the owner's",
+            `${input.refusedQuestion.from} asked: ${input.refusedQuestion.text}\n\nThis is not the owner's to answer. ${DECIDE_YOURSELF}`,
+          ),
+        ]),
     section(
       "Your job",
       [
@@ -215,6 +253,7 @@ export function fixerBrief(input: {
         '3. Check that the failing command now passes, then return outcome "fixed" with the cause in one line.',
         `Return outcome "owner" only when the cause is the owner's alone, with the exact question.`,
         OWNER_REASON_TEXT,
+        ...(input.ownerGate === true ? [GATE_TEXT, DECISIONS_TEXT] : []),
         `Return outcome "failed" when you could not find or fix the cause, and say what you tried.`,
         "Never merge a pull request and never push to a main branch.",
       ].join("\n"),
@@ -222,11 +261,27 @@ export function fixerBrief(input: {
   ].join("\n");
 }
 
+/** A check that already failed on the base commit, as the pull request lists it (D39). */
+export interface PreExistingCheck {
+  readonly name: string;
+  readonly baseCommit: string;
+  readonly tail: string;
+  readonly followUp: string | null;
+}
+
+/** The brief of a stage turn continued after the machine cut the last one short (D39). */
+export const machineResumeBrief = (cause: string) =>
+  `Your last turn on this task was cut short by the machine (${cause}). The work so far is in the current folder. Carry on from where you stopped, then return your result.`;
+
 /** The pull request body built from the task (factory-format 3.6). */
 export function pullRequestBody(input: {
   readonly setup: RunSetup;
   readonly latest: { readonly [stage: string]: StageRecord };
+  readonly decisions?: ReadonlyArray<{ readonly stage: string; readonly text: string }>;
+  readonly preExisting?: ReadonlyArray<PreExistingCheck>;
 }): string {
+  const decisions = input.decisions ?? [];
+  const preExisting = input.preExisting ?? [];
   const verdicts = new Map<string, string>();
   for (const record of Object.values(input.latest)) {
     for (const criterion of record.criteria) verdicts.set(criterion.id, criterion.verdict);
@@ -245,6 +300,26 @@ export function pullRequestBody(input: {
     "## Stages",
     ...summaries,
     "",
+    ...(decisions.length === 0
+      ? []
+      : [
+          "## Decisions made",
+          ...decisions.map((decision) => `- **${decision.stage}**: ${decision.text}`),
+          "",
+        ]),
+    ...(preExisting.length === 0
+      ? []
+      : [
+          "## Checks already failing on the base",
+          "These fail on the base commit too, so they did not fail this task.",
+          ...preExisting.flatMap((check) => [
+            `- \`${check.name}\` fails on ${check.baseCommit.slice(0, 12)}${check.followUp === null ? "" : `; follow-up task ${check.followUp}`}`,
+            ...(check.tail.trim().length === 0
+              ? []
+              : ["  ```", ...lastLines(check.tail, 15).map((line) => `  ${line}`), "  ```"]),
+          ]),
+          "",
+        ]),
     `Opened by the Software Factory for task ${input.setup.key}.`,
   ].join("\n");
 }

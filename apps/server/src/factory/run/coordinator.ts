@@ -169,7 +169,7 @@ export function checkMove(input: {
         _tag: "Refused",
         rule: "not-owners-question",
         detail:
-          "the owner is asked only for a sign-in, a business rule nobody wrote down or an action other people would see; choose a stage instead",
+          "the owner is asked only for a sign-in, a business rule nobody wrote down or an action other people would see; decide it yourself and choose a stage",
       };
     }
     return { _tag: "Ask", question, ownerReason: move.ownerReason ?? "business-rule" };

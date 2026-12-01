@@ -247,15 +247,19 @@ export function FactoryNeedsYou({
       ? gt("A gate this project or task added")
       : question.kind === "commands"
         ? gt("New check commands to approve")
-        : question.kind === "budget"
-          ? gt("Retries spent")
-          : question.ownerReason === "sign-in"
-            ? gt("A sign-in, secret or setting only you hold")
-            : question.ownerReason === "visible-action"
-              ? gt("An action other people will see")
-              : question.ownerReason === "business-rule"
-                ? gt("A business rule nobody wrote down")
-                : null;
+        : question.reason === "machine-failed"
+          ? gt("The machine kept failing")
+          : question.reason === "owner-stopped"
+            ? gt("You stopped it")
+            : question.kind === "budget"
+              ? gt("Retries spent")
+              : question.ownerReason === "sign-in"
+                ? gt("A sign-in, secret or setting only you hold")
+                : question.ownerReason === "visible-action"
+                  ? gt("An action other people will see")
+                  : question.ownerReason === "business-rule"
+                    ? gt("A business rule nobody wrote down")
+                    : null;
   const error = missing === null ? undefined : missingText[missing];
   return (
     <section

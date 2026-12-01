@@ -64,6 +64,13 @@ export interface RunSetup {
   readonly context: ReadonlyArray<{ readonly path: string; readonly text: string }>;
   /** How long a pull request is left between looks (D26). */
   readonly lookEvery: string;
+  /** Who the task's commits are by (D39). Absent in setups journaled before it. */
+  readonly commitIdentity?: CommitIdentity | null;
+}
+
+export interface CommitIdentity {
+  readonly name: string;
+  readonly email: string;
 }
 
 /** How one agent stage's new thread starts, worked out from the frozen definition. */
@@ -122,6 +129,12 @@ export interface CheckCommandResult {
 
 export interface CheckRun {
   readonly outcome: "pass" | "fail";
+  readonly commands: ReadonlyArray<CheckCommandResult>;
+}
+
+/** The project's checks as they ran on the commit the task started from (D39). */
+export interface BaselineRun {
+  readonly commit: string;
   readonly commands: ReadonlyArray<CheckCommandResult>;
 }
 
@@ -200,6 +213,8 @@ export class FactoryStepPort extends Context.Service<
      * again after that, so a retried or later stage works in the same folder.
      */
     readonly prepareWorktree: (p: FactoryRunPayload, setup: RunSetup) => Op<string>;
+    /** Makes the worktree's commits by `identity`, or by a fallback when git has none (D39). */
+    readonly identify: (worktree: string, identity: CommitIdentity | null) => Op<void>;
     readonly recordStage: (
       p: FactoryRunPayload,
       runId: string,
@@ -214,6 +229,23 @@ export class FactoryStepPort extends Context.Service<
       check: string,
       definition: FrozenDefinition,
     ) => Op<CheckRun>;
+    /**
+     * The check's commands on the commit the worktree's branch started from, run once per
+     * commit and command set and kept for later runs (D39).
+     */
+    readonly baselineChecks: (
+      p: FactoryRunPayload,
+      runId: string,
+      worktree: string,
+      check: string,
+      definition: FrozenDefinition,
+      baseBranch: string,
+    ) => Op<BaselineRun>;
+    /** The Backlog task that fixes a check failing on the base, made once; its key. */
+    readonly followUp: (
+      p: FactoryRunPayload,
+      input: { readonly name: string; readonly baseCommit: string; readonly tail: string },
+    ) => Op<string>;
     readonly approval: (runId: string, question: string) => Op<ApprovalRecord | null>;
     readonly openPullRequest: (
       p: FactoryRunPayload,

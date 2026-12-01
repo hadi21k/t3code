@@ -1,4 +1,5 @@
 import {
+  type FactoryOwnerStops,
   type FactoryCard,
   type FactoryColumn,
   type FactoryDefinitionVersion,
@@ -81,6 +82,7 @@ export function factoryProjectStateOf(input: {
   readonly project: FactoryProjectRow;
   readonly current: FactoryVersionRow | null;
   readonly instance: FactoryInstanceState;
+  readonly ownerStops?: FactoryOwnerStops;
 }): FactoryProjectState {
   const content = input.current?.content ?? null;
   const requested: RuntimeMode = content?.maxRuntimeMode ?? "auto";
@@ -102,6 +104,7 @@ export function factoryProjectStateOf(input: {
       backlogToReady: content?.backlogToReady ?? false,
       running: 0,
     },
+    ...(input.ownerStops === undefined ? {} : { ownerStops: input.ownerStops }),
     permissionCap: factoryInstanceCap(input.instance),
     permissionRequested: requested,
     instance: {

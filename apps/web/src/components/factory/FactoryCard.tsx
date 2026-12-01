@@ -15,7 +15,7 @@ import { useClientSettings } from "~/hooks/useSettings";
 import { cn } from "~/lib/utils";
 import { formatUpcomingTimestamp } from "~/timestampFormat";
 
-import { FACTORY_PRIORITIES } from "./factoryBoard.logic";
+import { FACTORY_PRIORITIES, FACTORY_STOP_REASON_WORDS } from "./factoryBoard.logic";
 
 /** Three bars, as the issue lists show priority; the label carries it, never the colour alone. */
 function FactoryPriorityBars({ priority }: { readonly priority: FactoryCardData["priority"] }) {
@@ -176,6 +176,11 @@ export function FactoryCard({
         <div className="flex items-center gap-1.5 text-primary text-xs">
           <span aria-hidden className="size-1.5 rounded-full bg-current" />
           {card.stageLabel}
+        </div>
+      )}
+      {card.attention?.reason === undefined ? null : (
+        <div className="text-muted-foreground text-xs">
+          {gt("Why: {reason}", { reason: m(FACTORY_STOP_REASON_WORDS[card.attention.reason]) })}
         </div>
       )}
       {card.waitingUntil === null ? null : (

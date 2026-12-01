@@ -146,6 +146,8 @@ export const layer = Layer.effect(
           return {
             number: data.number,
             url: data.url,
+            ...(match?.[2] === undefined ? {} : { repository: match[2] }),
+            ...(match?.[1] === undefined ? {} : { host: match[1] }),
             title: Option.match(detail, {
               onNone: () => `${row.value.taskPrefix}-${task.value.number} ${task.value.title}`,
               onSome: (found) => found.title,
@@ -173,6 +175,7 @@ export const layer = Layer.effect(
           files,
           patch: (patch ?? "").slice(0, PATCH_LIMIT),
           truncated: (patch ?? "").length > PATCH_LIMIT,
+          worktreePath: hasWorktree ? worktree : null,
           pullRequest,
         };
       }),

@@ -49,7 +49,12 @@ export interface StageResult {
   readonly criteria: ReadonlyArray<{ id: string; verdict: string; evidence: string }>;
   readonly findings: ReadonlyArray<string>;
   readonly question: string | null;
+  readonly ownerReason?: "business-rule";
+  readonly decisions?: ReadonlyArray<string>;
 }
+
+/** The run's answer to a question that was not the owner's (D39). */
+const TOLD_TO_DECIDE = "This is not the owner's to answer.";
 
 const record = (value: unknown): Record<string, unknown> | undefined =>
   typeof value === "object" && value !== null && !Array.isArray(value)
@@ -104,7 +109,11 @@ export function scriptedResult(
     match[1]!.trim().toLowerCase(),
   );
   const fails = stage !== undefined && failStages.includes(stage.toLowerCase());
-  const blocked = !fails && text.includes("[replay:blocked]");
+  // `[replay:unsure]` asks with no owner-only reason; told to decide, it decides and records it.
+  const decided = text.includes(TOLD_TO_DECIDE);
+  const unsure =
+    !fails && !decided && stage !== undefined && text.includes(`[replay:unsure:${stage}]`);
+  const blocked = (!fails && text.includes("[replay:blocked]")) || unsure;
   const verdict = fails ? "fail" : blocked ? "not-verified" : "pass";
   const summary = [
     fails
@@ -120,6 +129,8 @@ export function scriptedResult(
     criteria: ids.map((id) => ({ id, verdict, evidence: `Replay agent marked ${id} ${verdict}.` })),
     findings: fails ? [`Replay finding: the ${stage} stage was told to fail.`] : [],
     question: blocked ? "Replay question: which way should this go?" : null,
+    ...(blocked && !unsure ? { ownerReason: "business-rule" as const } : {}),
+    ...(decided ? { decisions: ["Replay decision: took the reading that fits the task."] } : {}),
   };
 }
 

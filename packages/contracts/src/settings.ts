@@ -1418,6 +1418,7 @@ const WorkflowSkippedRunsKept = Schema.Int.check(
 );
 
 export const DEFAULT_FACTORY_MAX_CONCURRENT_RUNS = 1;
+const FactoryCommitText = Schema.String.check(Schema.isMaxLength(200));
 export const MAX_FACTORY_MAX_CONCURRENT_RUNS = 16;
 const FactoryMaxConcurrentRuns = Schema.Int.check(
   Schema.isBetween({ minimum: 1, maximum: MAX_FACTORY_MAX_CONCURRENT_RUNS }),
@@ -1575,6 +1576,9 @@ export const ServerSettings = Schema.Struct({
   factoryMaxConcurrentRuns: FactoryMaxConcurrentRuns.pipe(
     Schema.withDecodingDefault(Effect.succeed(DEFAULT_FACTORY_MAX_CONCURRENT_RUNS)),
   ),
+  /** The author of factory agents' commits. Empty: filled from the forge login on the first run. */
+  factoryCommitName: FactoryCommitText.pipe(Schema.withDecodingDefault(Effect.succeed(""))),
+  factoryCommitEmail: FactoryCommitText.pipe(Schema.withDecodingDefault(Effect.succeed(""))),
   /** Beta: Claude and Codex predict the next prompt after completed turns. Codex follows a change at once; open Claude threads after they restart. */
   promptSuggestionsEnabled: Schema.Boolean.pipe(Schema.withDecodingDefault(Effect.succeed(false))),
   sidebarAutoSettleKeepPullRequests: Schema.Boolean.pipe(
@@ -2021,6 +2025,8 @@ export const ServerSettingsPatch = Schema.Struct({
   factoryEnabled: Schema.optionalKey(Schema.Boolean),
   factorySealedInstance: Schema.optionalKey(Schema.Boolean),
   factoryMaxConcurrentRuns: Schema.optionalKey(FactoryMaxConcurrentRuns),
+  factoryCommitName: Schema.optionalKey(FactoryCommitText),
+  factoryCommitEmail: Schema.optionalKey(FactoryCommitText),
   promptSuggestionsEnabled: Schema.optionalKey(Schema.Boolean),
   backgroundActivity: Schema.optionalKey(
     Schema.Struct({
