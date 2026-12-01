@@ -29,21 +29,44 @@ Everything the instance keeps is on one volume mounted at `/data`; the image hol
 | `/data/home` (`HOME`)      | Provider logins (`.claude`, `.codex`), Git and SSH config for the projects' remotes                                   |
 | `/data/projects`           | The project clones                                                                                                    |
 
-The container runs as the unprivileged `node` user and mounts nothing else from the machine.
+The container runs as the unprivileged `node` user and mounts nothing else from the machine, apart from the socket of its own Docker engine (below).
 
 ## First start
 
+The instance runs as two containers: `t3code`, the server, and `t3code-docker`, a Docker engine of its own, so agents and project checks can run `docker` and `docker compose` without reaching the machine's Docker. The server shares the engine container's network, so a port a project's container publishes answers on `localhost` inside the server, as on a laptop.
+
 ```sh
+docker network create t3code-net
 docker volume create t3code-data
-docker run -d --name t3code --restart unless-stopped \
+docker run -d --name t3code-docker --restart unless-stopped --privileged \
+  --network t3code-net \
   -p 127.0.0.1:3773:3773 \
+  -v t3code-docker-lib:/var/lib/docker \
+  -v t3code-docker-run:/var/run/t3-docker \
   -v t3code-data:/data \
+  docker:29.8.1-dind dockerd --host unix:///var/run/t3-docker/docker.sock --group 1000
+docker run -d --name t3code --restart unless-stopped \
+  --network container:t3code-docker \
+  -v t3code-data:/data \
+  -v t3code-docker-run:/var/run/t3-docker \
   ghcr.io/hadi21k/t3code-server:sha-<commit>
 ```
 
-`-p 127.0.0.1:3773:3773` publishes the port on the machine's loopback only. Never publish it on `0.0.0.0` or a public address. Use Docker Engine 28 or later: older engines let other hosts on the same network route to ports published on loopback ([Docker Engine v28 networking changes](https://www.docker.com/blog/docker-engine-28-hardening-container-networking-by-default/)).
+- `-p 127.0.0.1:3773:3773` sits on the engine container, since the server uses its network. It publishes the port on the machine's loopback only. Never publish it on `0.0.0.0` or a public address. Use Docker Engine 28 or later: older engines let other hosts on the same network route to ports published on loopback ([Docker Engine v28 networking changes](https://www.docker.com/blog/docker-engine-28-hardening-container-networking-by-default/)).
+- The engine listens only on its socket, readable by the server's user (group 1000). The command starts with `dockerd` so the image's entrypoint adds no TCP listener; `docker exec t3code-docker netstat -ltn` lists no port 2375 or 2376.
+- The engine mounts the same `t3code-data` volume at `/data`, so a project's `docker run -v /data/projects/<name>:...` or a Compose bind mount finds the same files the server sees.
+- Its images, containers and build cache live on `t3code-docker-lib`, which holds nothing the instance needs: removing it only costs pulling and building again.
+- If `t3code-docker` is restarted on its own, restart `t3code` after it, since the server joined the engine's network when it started.
+
+**What the engine can do.** It runs `--privileged`, which Docker inside a container requires. Anyone who can run `docker` on the instance, including its agents, can start a privileged container and through it act as root on the machine. The server's own container stays unprivileged, and the engine sees none of the machine's other containers, but the instance is only as contained as the machine it runs on: give it a machine of its own, or one whose other work you accept it could reach.
+
+To run without Docker, start only `t3code`, with `-p 127.0.0.1:3773:3773` in place of `--network container:t3code-docker` and without the socket volume; `docker` commands then report that no engine answers.
 
 On a new volume the instance starts sealed (Settings → Labs → **This instance is sealed** is on). Keep it on only while the container holds nothing but its own projects and the credentials they need.
+
+## Browser
+
+The image carries the libraries and fonts T3's browser needs, which `t3 browser setup` would install on a host; the browser itself downloads to `/data/t3/tools` on first use. Chrome's own sandbox needs user namespaces that container runtimes and hardened hosts block, so the image sets `T3CODE_SERVER_BROWSER_SANDBOX=0` and the unprivileged server container is the browser's sandbox. `docker exec t3code t3 browser setup` still reports the host's sandbox block and asks for root; the server's browser does not need it with that setting, and the command's report of missing libraries or fonts is the part that matters.
 
 ## Reaching it privately
 
@@ -100,12 +123,13 @@ docker stop t3code
 docker run --rm -v t3code-data:/data -v "$PWD":/backup busybox tar czf /backup/t3code-data.tgz /data
 docker rm t3code
 docker run -d --name t3code --restart unless-stopped \
-  -p 127.0.0.1:3773:3773 \
+  --network container:t3code-docker \
   -v t3code-data:/data \
+  -v t3code-docker-run:/var/run/t3-docker \
   ghcr.io/hadi21k/t3code-server:sha-<new-commit>
 ```
 
-The volume carries the database, settings, projects, worktrees and logs across. Runs interrupted by the restart resume as after any server restart.
+The volume carries the database, settings, projects, worktrees and logs across. Runs interrupted by the restart resume as after any server restart. The engine container keeps running; containers a project started in it stay up. An instance started before it had an engine container moves to one by creating `t3code-net` and `t3code-docker` as in "First start" before the last command, once `t3code` is removed (it holds port 3773 until then).
 
 To go back, empty the volume before restoring the copy (files the newer build wrote, such as the database's write-ahead log, must not survive next to the older database), then run the previous tag:
 
@@ -114,9 +138,12 @@ docker stop t3code && docker rm t3code
 docker run --rm -v t3code-data:/data -v "$PWD":/backup busybox \
   sh -c 'rm -rf /data/* /data/.[!.]* && tar xzf /backup/t3code-data.tgz -C /'
 docker run -d --name t3code --restart unless-stopped \
-  -p 127.0.0.1:3773:3773 \
+  --network container:t3code-docker \
   -v t3code-data:/data \
+  -v t3code-docker-run:/var/run/t3-docker \
   ghcr.io/hadi21k/t3code-server:sha-<previous-commit>
 ```
+
+A tag from before the engine container has no `docker` command; it runs the same way and simply has no Docker.
 
 Name each copy after the tag it came from when keeping more than one.

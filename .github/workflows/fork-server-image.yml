@@ -1,5 +1,5 @@
 # Builds the server image (packaging/server/Dockerfile) from each commit of main and pushes it to
-# this fork's private container package. The server pulls a tag; it never builds. See
+# this fork's container package. The server pulls a tag; it never builds. See
 # docs/operations/fork-server.md.
 name: Fork server image
 
@@ -14,8 +14,9 @@ permissions:
 
 jobs:
   image:
-    # Only the fork publishes this image, and only from main, so `:main` is always main.
-    if: github.repository == 'hadi21k/t3code' && github.ref == 'refs/heads/main'
+    # Only the fork publishes this image: every push to main, and a manual run on a branch to try
+    # its image before merging (it gets only its `sha-` tag; the last step keeps `:main` on main).
+    if: github.repository == 'hadi21k/t3code' && (github.ref == 'refs/heads/main' || github.event_name == 'workflow_dispatch')
     runs-on: ubuntu-24.04
     timeout-minutes: 60
     env:
