@@ -4,7 +4,7 @@ import * as Effect from "effect/Effect";
 import * as Path from "effect/Path";
 
 import { serversOf, skillsOf, stageLaunchOf } from "./agentProfile.ts";
-import { holdsSlot } from "./FactoryRuns.ts";
+import { holdsSlot, refusedMergeOf } from "./FactoryRuns.ts";
 import { resolveStage } from "./coordinator.ts";
 import { lowerMode } from "./factoryTask.ts";
 import { checkFactoryDefinition } from "../FactoryDefinition.ts";
@@ -56,6 +56,34 @@ const files = Object.fromEntries(
 );
 
 describe("factory run rules", () => {
+  it("recognizes the merge guard's refusal from a command item or a command tool item, and nothing else", () => {
+    const base = { id: "item-1", threadId: "thread-1" } as const;
+    const refusal = "Merging is refused here: this thread may push its own branch ...";
+    const of = (item: Record<string, unknown>) =>
+      refusedMergeOf({ ...base, ...item } as unknown as Parameters<typeof refusedMergeOf>[0]);
+    assert.isTrue(of({ type: "command_execution", input: "gh pr merge 3", output: refusal }));
+    assert.isTrue(
+      of({
+        type: "dynamic_tool",
+        toolName: "Monitor",
+        input: { command: "gh pr merge 3" },
+        output: refusal,
+      }),
+    );
+    // A search that prints the guard's text is not an attempt.
+    assert.isFalse(
+      of({ type: "command_execution", input: "rg 'Merging is refused'", output: refusal }),
+    );
+    assert.isFalse(
+      of({
+        type: "dynamic_tool",
+        toolName: "Read",
+        input: { command: "gh pr merge 3" },
+        output: refusal,
+      }),
+    );
+  });
+
   it.each([
     ["a question before any stage started: none", [], null, null],
     [
@@ -235,6 +263,8 @@ describe("factory run rules", () => {
     assert.deepEqual(launch.toolOverrides, { mcpServers: { docs: false, tickets: false } });
     assert.equal(launch.interactionMode, "default");
     assert.includeMembers([...(launch.agentProfile.deniedTools ?? [])], ["Edit", "Write", "Bash"]);
+    // Only reading tools, whatever the agent file lists: Monitor would run a command.
+    assert.deepEqual(launch.agentProfile.tools, ["Read", "Glob", "Grep", "ToolSearch"]);
   });
 
   const overlay = (input: Partial<RunOverlayInput>) =>

@@ -165,6 +165,27 @@ describe("factory starter", () => {
     expect(commands?.map((command) => command.name)).toEqual(["install", "tests"]);
   });
 
+  it.each([
+    {
+      name: "long-form ports",
+      service: "    ports:\n      - target: 5432\n        published: 5436\n",
+      port: 5436,
+    },
+    { name: "the host's network", service: "    network_mode: host\n", port: 5432 },
+  ])("reads a compose Postgres published through $name", ({ service, port }) => {
+    const commands = starterCheckCommands({
+      packageJson: integration,
+      rootFiles: new Set(["compose.yaml"]),
+      texts: new Map([["compose.yaml", `services:\n  db:\n    image: postgres:17\n${service}`]]),
+      services: true,
+      key: "shop",
+    });
+    expect(commands?.[3]?.env).toEqual({
+      DATABASE_URL: `postgresql://postgres:postgres@localhost:${port}/postgres`,
+    });
+    expect(commands?.[2]?.run).toContain("pg_isready -q -h 127.0.0.1");
+  });
+
   it("leaves integration tests out where the instance cannot start services, or nothing shows a database", () => {
     const texts = new Map([[".env.example", "DATABASE_URL=postgresql://localhost/shop\n"]]);
     const unsealed = starterCheckCommands({

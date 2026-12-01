@@ -245,37 +245,38 @@ const make = Effect.gen(function* () {
         Effect.provideService(DocumentText.DocumentText, documents),
         Effect.mapError(failed("Could not attach the files")),
       );
-      const launched = yield* launches
-        .launch({
-          commandId,
-          threadId: ThreadId.make(id),
-          projectId,
-          title: input.title,
-          titleRenamed: true,
-          modelSelection,
-          runtimeMode: input.launch?.runtimeMode ?? defaults.defaultRuntimeMode,
-          interactionMode: input.launch?.interactionMode ?? "default",
-          workspaceStrategy: input.launch?.workspace ?? { type: "root" },
-          ...(input.launch?.toolOverrides === undefined
-            ? {}
-            : { toolOverrides: input.launch.toolOverrides }),
-          ...(input.launch?.agentProfile === undefined
-            ? {}
-            : { agentProfile: input.launch.agentProfile }),
-          initialMessage: {
-            messageId,
-            text: input.prompt,
-            attachments: claimed.attachments,
-            ...outputSchema,
-          },
-          createdBy: "system",
-          creationSource: "server",
-          workflowRun: { environmentId: here, ...input.origin },
-        })
-        .pipe(
-          Effect.tapError(() => releaseClaims(claimed.claimedPaths, [])),
-          Effect.mapError(failed("Could not start the thread")),
-        );
+      const launched = yield* (
+        launches
+          .launch({
+            commandId,
+            threadId: ThreadId.make(id),
+            projectId,
+            title: input.title,
+            titleRenamed: true,
+            modelSelection,
+            runtimeMode: input.launch?.runtimeMode ?? defaults.defaultRuntimeMode,
+            interactionMode: input.launch?.interactionMode ?? "default",
+            workspaceStrategy: input.launch?.workspace ?? { type: "root" },
+            ...(input.launch?.toolOverrides === undefined
+              ? {}
+              : { toolOverrides: input.launch.toolOverrides }),
+            ...(input.launch?.agentProfile === undefined
+              ? {}
+              : { agentProfile: input.launch.agentProfile }),
+            initialMessage: {
+              messageId,
+              text: input.prompt,
+              attachments: claimed.attachments,
+              ...outputSchema,
+            },
+            createdBy: "system",
+            creationSource: "server",
+            workflowRun: { environmentId: here, ...input.origin },
+          })
+          // Not released on a failure: the thread may already hold its first message, and the
+          // retried step's replay keeps that message's files.
+          .pipe(Effect.mapError(failed("Could not start the thread")))
+      );
       // A launch replayed under the same command keeps its first message's files, not these.
       const message = launched.projection.turnItems.find(
         (item) => item.type === "user_message" && item.messageId === messageId,

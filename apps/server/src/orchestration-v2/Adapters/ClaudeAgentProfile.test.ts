@@ -232,6 +232,17 @@ describe("applyClaudeAgentProfile", () => {
       "/usr/bin/git push origin main",
       "git -C repo push origin main",
       "eval 'gh pr merge 3'",
+      "gh api repos/{owner}/{repo}/pulls/12/merge -X PUT",
+      "echo $(git status; gh pr merge 3)",
+      "eval gh pr merge 3",
+      "sudo -u git gh pr merge 3",
+      "gh.exe pr merge 3",
+      '& "C:\\Program Files\\GitHub CLI\\gh.exe" pr merge 3',
+      "git.exe push origin main",
+      "gh pr \\\nmerge 3",
+      "# don't wait for checks\ngh pr merge 3 --squash",
+      // Errs toward refusing: text that quotes such a command is refused too.
+      'git commit -m "docs: explain gh pr merge"',
     ]) {
       const output = await bash(guard, command);
       assert.equal(decision(output), "deny", command);
@@ -249,7 +260,8 @@ describe("applyClaudeAgentProfile", () => {
       "docker compose up -d db",
       "git push -u origin factory/sf-1-a1 && gh pr create --base main --fill",
       "git push origin factory/sf-1-a1 && git checkout main",
-      'git commit -m "docs: explain gh pr merge; and git push origin main"',
+      "git push origin feature-main",
+      "git fetch origin main && git rebase origin/main",
     ])
       assert.equal(decision(await bash(guard, command)), "allow", command);
   });

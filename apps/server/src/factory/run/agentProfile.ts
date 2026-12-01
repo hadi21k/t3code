@@ -18,7 +18,8 @@ const COORDINATOR_DENIED = [
   "Monitor",
   "PowerShell",
 ];
-const COORDINATOR_TOOLS = ["Read", "Glob", "Grep"];
+/** ToolSearch loads deferred MCP tools, its result tool among them; it reads nothing itself. */
+const COORDINATOR_TOOLS = ["Read", "Glob", "Grep", "ToolSearch"];
 
 const unique = (values: ReadonlyArray<string>) => [...new Set(values)];
 

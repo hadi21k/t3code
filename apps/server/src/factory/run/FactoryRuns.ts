@@ -3,6 +3,7 @@ import {
   FactoryRequestError,
   FactoryTaskId,
   type OrchestrationV2DomainEvent,
+  type OrchestrationV2TurnItem,
   ProjectId,
   RuntimeRequestId,
   ThreadId,
@@ -17,6 +18,7 @@ import * as Semaphore from "effect/Semaphore";
 import * as Stream from "effect/Stream";
 
 import {
+  COMMAND_TOOLS,
   isMergeCommand,
   MERGE_REFUSED,
 } from "../../orchestration-v2/Adapters/ClaudeAgentProfile.ts";
@@ -46,6 +48,29 @@ const WRITE_REQUESTS = new Set(["file-change", "command"]);
 
 const READ_ONLY_FEEDBACK =
   "This stage is read-only. Do not change files; report what should change in your result.";
+
+const textOf = (value: unknown): string =>
+  typeof value === "string" ? value : value === undefined ? "" : JSON.stringify(value);
+
+/**
+ * Whether a turn item is the merge guard's own refusal: a merge command whose output opens with
+ * its reason. Bash comes as a command item; Monitor and PowerShell as tool items. The cheap test
+ * comes first: this runs on every update of every thread.
+ */
+export const refusedMergeOf = (item: OrchestrationV2TurnItem): boolean => {
+  const [command, output] =
+    item.type === "command_execution"
+      ? [item.input, textOf(item.output)]
+      : item.type === "dynamic_tool" && item.toolName !== null && COMMAND_TOOLS.has(item.toolName)
+        ? [
+            textOf((item.input as { readonly command?: unknown } | null)?.command),
+            textOf(item.output),
+          ]
+        : [null, ""];
+  return (
+    command !== null && output.slice(0, 400).includes(MERGE_REFUSED) && isMergeCommand(command)
+  );
+};
 
 /** A run holds a slot while an agent, a check or a pull request push of it works (tech-spec 8.1). */
 export const holdsSlot = (run: { readonly status: string; readonly detail: string | null }) =>
@@ -504,12 +529,7 @@ const make = Effect.gen(function* () {
   const onDomainEvent = (event: OrchestrationV2DomainEvent) =>
     event.type === "runtime-request.updated"
       ? guard(event.threadId, event.payload.id)
-      : event.type === "turn-item.updated" &&
-          event.payload.type === "command_execution" &&
-          // The guard's own refusal: a merge command whose output opens with its reason. The
-          // cheap test first: this runs on every command update of every thread.
-          (event.payload.output ?? "").slice(0, 200).includes(MERGE_REFUSED) &&
-          isMergeCommand(event.payload.input)
+      : event.type === "turn-item.updated" && refusedMergeOf(event.payload)
         ? recordMergeRefusal(event.payload.threadId, event.payload.id)
         : Effect.void;
 
