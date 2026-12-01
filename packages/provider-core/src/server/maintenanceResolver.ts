@@ -362,6 +362,19 @@ export function npmGlobalPrefixFromCommandPath(
   return packageIndex === 0 ? "/" : slashPath.slice(0, packageIndex);
 }
 
+/**
+ * The folder an update rewrites: for a package under `node_modules`, the folder holding the
+ * package (its scope folder for a scoped package), since the updater replaces the package's own
+ * folder; otherwise the executable's folder.
+ */
+export function installFolderOf(realCommandPath: string): string {
+  const slashPath = realCommandPath.replaceAll("\\", "/");
+  const inPackage = /^(.*\/node_modules(?:\/@[^/]+)?)\/[^/@][^/]*\//.exec(slashPath);
+  if (inPackage) return inPackage[1]!;
+  const end = slashPath.lastIndexOf("/");
+  return end <= 0 ? "/" : slashPath.slice(0, end);
+}
+
 const HOMEBREW_KEG_PATTERN = /^(.*)\/(cellar|caskroom)\/([^/]+)\/[^/]+\//i;
 
 export interface HomebrewOwnership {
@@ -1411,13 +1424,29 @@ export const resolveProviderMaintenanceCapabilitiesEffect = Effect.fn(
     if (!realCommandPath) {
       return yield* resolver.resolve(null);
     }
-    return yield* resolver.resolve({
+    const capabilities = yield* resolver.resolve({
       binaryPath,
       resolvedCommandPath,
       realCommandPath,
       env,
       platform: yield* HostProcess.Platform,
     });
+    if (capabilities.update === null) return capabilities;
+    // Installed by another user, an image build or onto a read-only mount: its updater would fail.
+    const folder = installFolderOf(realCommandPath);
+    const writable = yield* fileSystem.access(folder, { writable: true }).pipe(
+      Effect.as(true),
+      // A folder that is gone is left to the updater, which reports that itself.
+      Effect.catchReason("PlatformError", "NotFound", () => Effect.succeed(true)),
+      Effect.orElseSucceed(() => false),
+    );
+    if (writable) return capabilities;
+    return {
+      ...capabilities,
+      update: null,
+      installPath: realCommandPath,
+      readOnlyInstallFolder: folder,
+    } satisfies ProviderMaintenanceCapabilities;
   },
   (effect, _resolver, options) =>
     Effect.flatMap(effect, (capabilities) =>
@@ -1438,7 +1467,13 @@ export const makeCachedProviderMaintenanceResolution = Effect.fn(
     options?.fresh ? Cache.invalidate(cache, undefined).pipe(Effect.andThen(cached)) : cached;
 });
 
-function manualUpdateMessage(latestVersion: string, installPath: string | undefined): string {
+function manualUpdateMessage(
+  latestVersion: string,
+  capabilities: ProviderMaintenanceCapabilities,
+): string {
+  const { installPath, readOnlyInstallFolder } = capabilities;
+  if (readOnlyInstallFolder)
+    return `Version ${latestVersion} is out. This server can't write to ${readOnlyInstallFolder}, so this install updates only with whatever installed it, such as a new server image.`;
   return installPath
     ? `Version ${latestVersion} is out. T3 Code runs ${installPath}; update it with the app or tool that installed it.`
     : `Version ${latestVersion} is out. Update it with the app or tool that installed it.`;
@@ -1465,7 +1500,7 @@ function deriveVersionAdvisory(input: {
       status: "behind_latest",
       message:
         input.capabilities.update === null
-          ? manualUpdateMessage(input.latestVersion, input.capabilities.installPath)
+          ? manualUpdateMessage(input.latestVersion, input.capabilities)
           : PROVIDER_UPDATE_ACTION_TOAST_MESSAGE,
     };
   }

@@ -24,6 +24,7 @@ import {
   makeTargetedProviderUpdateAction,
   enrichProviderSnapshotWithVersionAdvisory,
   homebrewOwnershipFromCommandPath,
+  installFolderOf,
   invalidateLatestProviderVersion,
   makeCachedProviderMaintenanceResolution,
   makeManualOnlyProviderMaintenanceCapabilities,
@@ -1706,6 +1707,86 @@ it.layer(
       }),
     { skip: !symlinksSupported || windowsHost },
   );
+
+  it.effect(
+    "offers no update for an npm-global install whose folder the server cannot write",
+    () =>
+      Effect.gen(function* () {
+        const tempDir = yield* makeTempDir("t3-npm-read-only");
+        const npmBinDir = NodePath.join(tempDir, "npm-bin");
+        writeExecutable(NodePath.join(npmBinDir, "npm"));
+        const link = linkIntoPackage(tempDir, "package-tool", [
+          "lib",
+          "node_modules",
+          "@example",
+          "package-tool",
+        ]);
+        const scopeDir = NodePath.join(tempDir, "lib", "node_modules", "@example");
+        const resolve = resolveProviderMaintenanceCapabilitiesEffect(packageToolUpdate, {
+          binaryPath: link,
+          env: { PATH: npmBinDir },
+        }).pipe(
+          Effect.provideService(HostProcess.Environment, { PATH: "" }),
+          Effect.provideService(
+            ChildProcessSpawner.ChildProcessSpawner,
+            stdoutSpawner((_command, args) =>
+              JSON.stringify(
+                args[0] === "outdated"
+                  ? { "@example/package-tool": { current: "1.0.0", latest: "1.1.0" } }
+                  : { dependencies: { "@example/package-tool": { version: "1.0.0" } } },
+              ),
+            ),
+          ),
+        );
+
+        expect((yield* resolve).update?.executable).toBe("npm");
+        NodeFS.chmodSync(scopeDir, 0o555);
+        yield* Effect.addFinalizer(() => Effect.sync(() => NodeFS.chmodSync(scopeDir, 0o755)));
+        const capabilities = yield* resolve;
+        expect(capabilities).toMatchObject({ update: null, readOnlyInstallFolder: scopeDir });
+
+        const provider = yield* enrichProviderSnapshotWithVersionAdvisory(
+          installedPackageToolProvider,
+          capabilities,
+        ).pipe(
+          Effect.provideServiceEffect(
+            ProviderLatestVersions.ProviderLatestVersions,
+            ProviderLatestVersions.make([]),
+          ),
+          Effect.provideService(
+            HttpClient.HttpClient,
+            HttpClient.make(() => Effect.die("npm answers for its own install")),
+          ),
+        );
+        expect(provider.versionAdvisory).toMatchObject({
+          status: "behind_latest",
+          currentVersion: "1.0.0",
+          latestVersion: "1.1.0",
+          canUpdate: false,
+          canInstallVersion: false,
+          updateCommand: null,
+          message: `Version 1.1.0 is out. This server can't write to ${scopeDir}, so this install updates only with whatever installed it, such as a new server image.`,
+        });
+      }),
+    // Permissions do not bind root, and Windows folders have no write bit to clear.
+    { skip: !symlinksSupported || windowsHost || process.getuid?.() === 0 },
+  );
+
+  it("finds the folder an update rewrites", () => {
+    expect(installFolderOf("/usr/local/lib/node_modules/@scope/tool/bin/tool.exe")).toBe(
+      "/usr/local/lib/node_modules/@scope",
+    );
+    expect(installFolderOf("/usr/lib/node_modules/tool/bin/tool.js")).toBe("/usr/lib/node_modules");
+    expect(installFolderOf("/a/node_modules/@s/b/node_modules/tool/cli.js")).toBe(
+      "/a/node_modules/@s/b/node_modules",
+    );
+    expect(installFolderOf("/home/me/.local/share/tool/versions/2.1.0")).toBe(
+      "/home/me/.local/share/tool/versions",
+    );
+    expect(installFolderOf("C:\\Users\\me\\AppData\\Roaming\\npm\\node_modules\\tool\\x.js")).toBe(
+      "C:/Users/me/AppData/Roaming/npm/node_modules",
+    );
+  });
 
   it.effect(
     "asks npm about every provider package installed into the same global prefix",
