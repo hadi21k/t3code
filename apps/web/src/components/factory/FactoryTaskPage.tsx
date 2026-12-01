@@ -12,6 +12,7 @@ import {
 import { Link, useNavigate, useParams, useSearch } from "@tanstack/react-router";
 import { ExternalLinkIcon, FactoryIcon, MessageSquareTextIcon } from "lucide-react";
 import { msg, T, useGT, useMessages, Var } from "gt-react";
+import { useEffect, useEffectEvent } from "react";
 
 import { WorkspaceBreadcrumbText } from "~/components/WorkspaceBreadcrumb";
 import { Badge } from "~/components/ui/badge";
@@ -32,6 +33,7 @@ import { useClientSettings } from "~/hooks/useSettings";
 import { m } from "~/i18n/messages";
 import { cn } from "~/lib/utils";
 import { factory } from "~/state/factory";
+import { factoryTaskPanelRef } from "~/rightPanelStore";
 import { useEnvironmentQuery } from "~/state/query";
 import { useAtomCommand } from "~/state/use-atom-command";
 import { formatDayAwareTimestamp } from "~/timestampFormat";
@@ -52,12 +54,17 @@ import {
   useFactoryRunControls,
 } from "./FactoryNeedsYou";
 import { FactoryPage, useFactoryPageTarget } from "./FactoryPage";
-import { FactoryTaskThreadPanel, openFactoryStageThread } from "./FactoryTaskThreadPanel";
-import { FactoryTaskChanges, FactoryTaskPullRequest } from "./FactoryTaskChanges";
+import {
+  FactoryTaskThreadPanel,
+  openFactoryStageThread,
+  openFactoryTaskChanges,
+  openFactoryTaskPullRequest,
+} from "./FactoryTaskThreadPanel";
+import { FactoryTaskWork, useFactoryTaskChanges } from "./FactoryTaskChanges";
 import { FactoryTaskAttachments } from "./FactoryTaskFiles";
 import { factoryFailureToast } from "./factoryToast";
 
-export const FACTORY_TASK_TABS = ["overview", "activity", "changes", "pr"] as const;
+export const FACTORY_TASK_TABS = ["overview", "activity"] as const;
 export type FactoryTaskTab = (typeof FACTORY_TASK_TABS)[number];
 
 const TONE_CLASS: Record<FactoryTimelineEntry["tone"], string> = {
@@ -195,6 +202,18 @@ function FactoryTask({
     reportFailure: false,
   });
   const controls = useFactoryRunControls(environmentId, page.data?.task ?? null, offline);
+  const changes = useFactoryTaskChanges(
+    environmentId,
+    projectId,
+    number,
+    (page.data?.task.attempt ?? 0) > 0,
+  );
+  const cardUpdatedAt = page.data?.task.card.updatedAt ?? null;
+  const rereadChanges = useEffectEvent(() => changes.refresh());
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- the run moves the task's branch and pull request, which git and the forge hold, not the board
+  useEffect(() => {
+    if (cardUpdatedAt !== null) rereadChanges();
+  }, [cardUpdatedAt]);
   const crumb = (
     <WorkspaceBreadcrumbText className="font-mono">
       {page.data?.task.card.key ?? `#${number}`}
@@ -357,8 +376,6 @@ function FactoryTask({
   const tabLabels: Record<FactoryTaskTab, string> = {
     overview: gt("Overview", { $context: "task page tab" }),
     activity: gt("Activity", { $context: "task page tab" }),
-    changes: gt("Changes", { $context: "task page tab, code changes" }),
-    pr: gt("Pull request", { $context: "task page tab" }),
   };
   const pickTab = (next: FactoryTaskTab) =>
     void navigate({
@@ -397,6 +414,27 @@ function FactoryTask({
     [gt("Instance", { $context: "the server that runs the factory" }), task.instanceLabel],
   ];
 
+  const worktreePath = changes.data?.worktreePath ?? null;
+  const checkout =
+    worktreePath === null
+      ? null
+      : {
+          environmentId,
+          projectId,
+          worktreePath,
+          panelRef: factoryTaskPanelRef(environmentId, projectKey, number),
+        };
+  const taskPullRequest = changes.data?.pullRequest ?? null;
+  const pullRequestTarget =
+    taskPullRequest?.repository === undefined
+      ? null
+      : {
+          projectId,
+          repository: taskPullRequest.repository,
+          ...(taskPullRequest.host === undefined ? {} : { host: taskPullRequest.host }),
+          number: taskPullRequest.number,
+        };
+
   return (
     <FactoryPage
       target={target}
@@ -408,6 +446,8 @@ function FactoryTask({
           projectKey={projectKey}
           number={number}
           titleOf={stageThreadTitle}
+          checkout={checkout}
+          pullRequest={pullRequestTarget}
         />
       }
     >
@@ -525,6 +565,25 @@ function FactoryTask({
           ) : null}
           {tab === "overview" ? (
             <>
+              <FactoryTaskWork
+                query={changes}
+                onOpenChanges={
+                  checkout === null
+                    ? null
+                    : () => openFactoryTaskChanges(environmentId, projectKey, number)
+                }
+                onOpenPullRequest={
+                  pullRequestTarget === null
+                    ? null
+                    : () =>
+                        openFactoryTaskPullRequest(
+                          environmentId,
+                          projectKey,
+                          number,
+                          pullRequestTarget,
+                        )
+                }
+              />
               <section className="flex flex-col gap-2">
                 <h2 className="font-semibold">
                   <T>Description</T>
@@ -737,19 +796,7 @@ function FactoryTask({
                 ))}
               </ol>
             </>
-          ) : tab === "changes" ? (
-            <FactoryTaskChanges
-              environmentId={environmentId}
-              projectId={projectId}
-              number={number}
-            />
-          ) : (
-            <FactoryTaskPullRequest
-              environmentId={environmentId}
-              projectId={projectId}
-              number={number}
-            />
-          )}
+          ) : null}
         </section>
         <aside
           aria-label={gt("Details")}

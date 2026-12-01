@@ -10,6 +10,8 @@ import { safeErrorLogAttributes } from "@t3tools/client-runtime/errors";
 import { scopeThreadRef } from "@t3tools/client-runtime/environment";
 import {
   CHECKPOINT_DIFF_TRUNCATED_MARKER,
+  type EnvironmentId,
+  type ProjectId,
   type ReviewBranchCommitsResult,
   type ScopedThreadRef,
   type RunId,
@@ -228,11 +230,23 @@ function DiffFileHeaderSuffix({
   );
 }
 
+/**
+ * A checkout to diff that is not a chat thread, such as a factory task's worktree: its branch
+ * against its base, with no turns. `panelRef` keys the panel's remembered choices.
+ */
+export interface DiffPanelCheckout {
+  readonly environmentId: EnvironmentId;
+  readonly projectId: ProjectId;
+  readonly worktreePath: string;
+  readonly panelRef: ScopedThreadRef;
+}
+
 interface DiffPanelProps {
   mode?: DiffPanelMode;
   composerDraftTarget: ScopedThreadRef | DraftId;
   workspaceMutationId: string | null;
   visible: boolean;
+  checkout?: DiffPanelCheckout;
 }
 
 export default function DiffPanel({
@@ -240,6 +254,7 @@ export default function DiffPanel({
   composerDraftTarget,
   workspaceMutationId,
   visible,
+  checkout,
 }: DiffPanelProps) {
   const gt = useGT();
   const messages = useMessages();
@@ -266,7 +281,8 @@ export default function DiffPanel({
   // The open commit menu keeps the list it opened with, so rows do not move under the pointer.
   const [openCommitMenu, setOpenCommitMenu] = useState<ReviewBranchCommitsResult | null>(null);
 
-  const routeThreadRef = useThreadRouteRef();
+  const routedThreadRef = useThreadRouteRef();
+  const routeThreadRef = checkout === undefined ? routedThreadRef : null;
   const activeThreadId = routeThreadRef?.threadId ?? null;
   const serverThread = useQuietThreadShell(routeThreadRef);
   // A new thread has no server thread yet; its draft names the checkout to diff.
@@ -275,8 +291,9 @@ export default function DiffPanel({
       ? store.getDraftSession(composerDraftTarget)
       : null,
   );
-  const activeThread = serverThread ?? draftThread;
+  const activeThread = checkout ?? serverThread ?? draftThread;
   const panelThreadRef =
+    checkout?.panelRef ??
     routeThreadRef ??
     (draftThread ? scopeThreadRef(draftThread.environmentId, draftThread.threadId) : null);
   const fileAccess = useFilesystemReadAccess(activeThread?.environmentId ?? null, messages);

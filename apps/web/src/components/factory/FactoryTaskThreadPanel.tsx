@@ -1,8 +1,10 @@
 import { useAtomValue } from "@effect/atom-react";
-import type { EnvironmentId, ThreadId } from "@t3tools/contracts";
-import { use, useEffect, useEffectEvent, useRef } from "react";
+import type { EnvironmentId, ProjectId, ThreadId } from "@t3tools/contracts";
+import { lazy, Suspense, use, useEffect, useEffectEvent, useRef } from "react";
 
 import { ChatRightPanel } from "~/components/chat/ChatRightPanel";
+import type { DiffPanelCheckout } from "~/components/DiffPanel";
+import { PullRequestDetailPanel } from "~/components/pullRequest/PullRequestDetailPanel";
 import type { RightPanelTabsHandle } from "~/components/RightPanelTabs";
 import { isCommandPaletteOpen } from "~/commandPaletteBus";
 import { isElectron } from "~/env";
@@ -23,6 +25,8 @@ import { primaryServerKeybindingsAtom } from "~/state/server";
 import { FactoryPageLayout } from "./FactoryPage";
 import { FactoryStageThread } from "./FactoryStageThread";
 
+const DiffPanel = lazy(() => import("~/components/DiffPanel"));
+
 const EMPTY_SET: ReadonlySet<string> = new Set();
 const EMPTY_RECORD = {} as const;
 const EMPTY_MAP = new Map<string, string>();
@@ -40,6 +44,38 @@ function getShortcutContext() {
   };
 }
 
+/** Opens the task's changes in its task page's right panel, as T3 Code's diff panel. */
+export function openFactoryTaskChanges(
+  environmentId: EnvironmentId,
+  projectKey: string,
+  number: number,
+) {
+  const ref = factoryTaskPanelRef(environmentId, projectKey, number);
+  const panels = useRightPanelStore.getState();
+  panels.open(ref, "diff");
+  panels.show(ref);
+}
+
+export interface FactoryTaskPullRequestTarget {
+  readonly projectId: string;
+  readonly repository: string;
+  readonly host?: string;
+  readonly number: number;
+}
+
+/** Opens the task's pull request in its task page's right panel, as any pull request opens. */
+export function openFactoryTaskPullRequest(
+  environmentId: EnvironmentId,
+  projectKey: string,
+  number: number,
+  pullRequest: FactoryTaskPullRequestTarget,
+) {
+  const ref = factoryTaskPanelRef(environmentId, projectKey, number);
+  const panels = useRightPanelStore.getState();
+  panels.openPullRequest(ref, pullRequest);
+  panels.show(ref);
+}
+
 /** Opens a stage's thread in its task page's right panel, as a chat opens a side thread. */
 export function openFactoryStageThread(
   environmentId: EnvironmentId,
@@ -54,19 +90,25 @@ export function openFactoryStageThread(
 }
 
 /**
- * A factory task's stage threads in T3 Code's right panel: tabs beside the task page on a wide
- * window and a sheet on a narrow one, so the task and a thread read side by side.
+ * A factory task's stage threads, changes and pull request in T3 Code's right panel: tabs beside
+ * the task page on a wide window and a sheet on a narrow one, so the task reads beside them.
  */
 export function FactoryTaskThreadPanel({
   environmentId,
   projectKey,
   number,
   titleOf,
+  checkout,
+  pullRequest,
 }: {
   readonly environmentId: EnvironmentId;
   readonly projectKey: string;
   readonly number: number;
   readonly titleOf: (threadId: ThreadId) => string | null;
+  /** The task's worktree for its changes; null before it has one. */
+  readonly checkout: DiffPanelCheckout | null;
+  /** The task's pull request on its forge; null before it has one. */
+  readonly pullRequest: FactoryTaskPullRequestTarget | null;
 }) {
   const layout = use(FactoryPageLayout);
   const ref = factoryTaskPanelRef(environmentId, projectKey, number);
@@ -75,7 +117,12 @@ export function FactoryTaskThreadPanel({
   const selected = useRightPanelStore((store) =>
     selectSelectedRightPanelSurface(store.byThreadKey, ref),
   );
-  const surface = selected?.kind === "thread" ? selected : null;
+  const surface =
+    selected?.kind === "thread" ||
+    selected?.kind === "pull-request" ||
+    (selected?.kind === "diff" && checkout !== null)
+      ? selected
+      : null;
   const sheet = useMediaQuery(RIGHT_PANEL_INLINE_LAYOUT_MEDIA_QUERY);
   const { active: animated, durationMs } = usePanelAnimationSettings();
   const presence = usePanelPresence(
@@ -146,16 +193,20 @@ export function FactoryTaskThreadPanel({
       onAddBrowser={none}
       onAddBrowserInProfile={none}
       onAddTerminal={none}
-      onAddDiff={none}
+      onAddDiff={() => openFactoryTaskChanges(environmentId, projectKey, number)}
       onAddFiles={none}
-      onAddPullRequest={none}
+      onAddPullRequest={() => {
+        if (pullRequest !== null) {
+          openFactoryTaskPullRequest(environmentId, projectKey, number, pullRequest);
+        }
+      }}
       onAddPullRequests={none}
       onAddDevice={none}
       browserAvailable={false}
       terminalAvailable={false}
-      diffAvailable={false}
+      diffAvailable={checkout !== null}
       filesAvailable={false}
-      pullRequestAvailable={false}
+      pullRequestAvailable={pullRequest !== null}
       pullRequestsAvailable={false}
       deviceAvailable={false}
     >
@@ -165,6 +216,35 @@ export function FactoryTaskThreadPanel({
           environmentId={environmentId}
           threadId={rendered.threadId}
           title={titleOf(rendered.threadId)}
+        />
+      ) : rendered.kind === "diff" && checkout !== null ? (
+        <Suspense fallback={null}>
+          <DiffPanel
+            mode="embedded"
+            composerDraftTarget={ref}
+            workspaceMutationId={null}
+            visible={state.isOpen}
+            checkout={checkout}
+          />
+        </Suspense>
+      ) : rendered.kind === "pull-request" ? (
+        <PullRequestDetailPanel
+          key={rendered.id}
+          environmentId={environmentId}
+          shortcutsEnabled={state.isOpen}
+          getShortcutContext={getShortcutContext}
+          reference={{
+            projectId: rendered.projectId as ProjectId,
+            ...(rendered.host === undefined ? {} : { host: rendered.host }),
+            repository: rendered.repository,
+            number: rendered.number,
+          }}
+          initialTab={rendered.detailTab ?? "summary"}
+          onTabChange={(tab) => store().setPullRequestDetailTab(ref, rendered.id, tab)}
+          revealUrl={rendered.revealUrl}
+          onRevealSettled={(revealUrl) =>
+            store().settlePullRequestReveal(ref, rendered.id, revealUrl)
+          }
         />
       ) : null}
     </ChatRightPanel>

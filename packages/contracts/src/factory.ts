@@ -596,10 +596,15 @@ export const FactoryTaskChangesResult = Schema.Struct({
   ),
   patch: Schema.String,
   truncated: Schema.Boolean,
+  /** The task's worktree while it exists, for T3 Code's diff panel. Absent from older servers. */
+  worktreePath: Schema.optionalKey(Schema.NullOr(Schema.String)),
   pullRequest: Schema.NullOr(
     Schema.Struct({
       number: PositiveInt,
       url: Schema.String,
+      /** `owner/name` on its forge, for T3 Code's pull request panel. Absent from older servers. */
+      repository: Schema.optionalKey(Schema.String),
+      host: Schema.optionalKey(Schema.String),
       title: Schema.String,
       state: Schema.Literals(["open", "closed", "merged"]),
       checks: Schema.Array(Schema.Struct({ name: Schema.String, status: PullRequestCheckStatus })),
