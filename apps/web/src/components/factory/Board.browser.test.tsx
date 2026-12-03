@@ -160,6 +160,12 @@ describe("FactoryBoard", () => {
         criteria: { passed: 1, total: 1 },
       },
       { ...card(4, "done"), stageLabel: "Merged", criteria: { passed: 1, total: 1 } },
+      {
+        ...card(5, "needs-you"),
+        title: "Show the cart total with tax",
+        stageLabel: "Waiting for your approval",
+        criteria: { passed: 1, total: 1 },
+      },
     ]);
     await using screen = await render(board());
     const link = screen.getByRole("link", { name: title });
@@ -167,17 +173,23 @@ describe("FactoryBoard", () => {
     const element = link.element() as HTMLElement;
     const lineHeight = Number.parseFloat(getComputedStyle(element).lineHeight);
     expect(element.getBoundingClientRect().height).toBeLessThanOrEqual(lineHeight * 2 + 1);
-    for (const key of ["SH-3", "SH-4"]) {
+    for (const key of ["SH-3", "SH-4", "SH-5"]) {
       const cardElement = screen.getByTestId(`factory-card-${key}`).element();
-      const count = cardElement.querySelector('[aria-label$="acceptance criteria passed"]');
       const keyText = [...cardElement.querySelectorAll("span")].find(
         (node) => node.textContent === key,
       );
-      // The count shares the meta line with the key, at its end, on every card.
-      expect(count?.getBoundingClientRect().top).toBeCloseTo(
-        keyText?.getBoundingClientRect().top ?? -1,
-        -1,
-      );
+      const keyMiddle = (node: Element | null | undefined) => {
+        const box = node?.getBoundingClientRect();
+        return box === undefined ? -1 : box.top + box.height / 2;
+      };
+      // The count sits on the key's line on every card; state badges sit under the title, whole.
+      const count = cardElement.querySelector('[aria-label$="acceptance criteria passed"]');
+      expect(Math.abs(keyMiddle(count) - keyMiddle(keyText))).toBeLessThan(4);
+      const titleBottom = cardElement.querySelector("a")?.getBoundingClientRect().bottom ?? 0;
+      const badges = [...cardElement.querySelectorAll('[data-slot="badge"]')];
+      expect(badges.length).toBeGreaterThan(0);
+      for (const badge of badges)
+        expect(badge.getBoundingClientRect().top).toBeGreaterThanOrEqual(titleBottom - 1);
     }
   });
 

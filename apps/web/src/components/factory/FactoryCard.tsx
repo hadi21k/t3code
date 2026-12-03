@@ -223,10 +223,12 @@ export function FactoryCard({
         ) : null}
       </div>
       <div className="flex items-start gap-2 text-muted-foreground text-xs">
+        {/* Under the title, never beside it; a state too long for a narrow column goes on. */}
         <div className="flex min-w-0 flex-1 flex-wrap items-center gap-x-2 gap-y-1">
-          <span className="tabular-nums">{card.key}</span>
+          <span className="shrink-0 tabular-nums">{card.key}</span>
           <FactoryPriorityBars priority={card.priority} />
-          {card.failed ? (
+          {/* A failed run's own state ("Rejected") already says so in red with its X. */}
+          {card.failed && card.stageLabel === null ? (
             <Badge variant="error" size="sm">
               <XIcon aria-hidden />
               <T context="task marker: the run failed">Failed</T>
