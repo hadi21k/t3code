@@ -80,3 +80,18 @@ export function factoryQuestionSource(
   const last = stages.at(-1);
   return last !== undefined && last.threadId !== null ? last : null;
 }
+
+/**
+ * The environment a task runs on, by the name T3 Code gives it (the one Settings shows and the
+ * owner can rename), never the server's own host label. Null with one environment: T3 Code shows
+ * no environment where there is nothing to choose between.
+ */
+export function factoryTaskEnvironmentName(
+  environmentId: string,
+  environments: ReadonlyArray<{ readonly environmentId: string; readonly label: string }>,
+): string | null {
+  if (environments.length <= 1) return null;
+  return (
+    environments.find((environment) => environment.environmentId === environmentId)?.label ?? null
+  );
+}

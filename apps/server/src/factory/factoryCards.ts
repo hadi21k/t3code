@@ -65,7 +65,6 @@ const factoryVersionSummary = (version: FactoryVersionRow): FactoryDefinitionVer
 });
 
 export interface FactoryInstanceState {
-  readonly label: string;
   readonly sealed: boolean;
   readonly maxConcurrentRuns: number;
 }
@@ -106,7 +105,6 @@ export function factoryProjectStateOf(input: {
     permissionCap: factoryInstanceCap(input.instance),
     permissionRequested: requested,
     instance: {
-      label: input.instance.label,
       sealed: input.instance.sealed,
       maxConcurrentRuns: input.instance.maxConcurrentRuns,
       running: 0,
@@ -119,7 +117,6 @@ export function factoryTaskDetailOf(input: {
   readonly task: FactoryTaskRow;
   readonly prefix: string;
   readonly definition: FactoryVersionRow | null;
-  readonly instanceLabel: string;
 }): FactoryTaskDetail {
   const { task } = input;
   return {
@@ -147,7 +144,6 @@ export function factoryTaskDetailOf(input: {
     definition: input.definition === null ? null : factoryVersionSummary(input.definition),
     attempt: task.attempt,
     runId: task.runId,
-    instanceLabel: input.instanceLabel,
     createdAt: task.createdAt,
     startedAt: task.startedAt,
     finishedAt: task.finishedAt,
