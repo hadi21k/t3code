@@ -183,6 +183,12 @@ export function createFactoryAtoms<R, E>(
       tag: FACTORY_WS_METHODS.definitionRead,
       staleTimeMs: 0,
     }),
+    /** The board's reports from the run record, read when the reports page opens. */
+    reports: createEnvironmentRpcQueryAtomFamily(runtime, {
+      label: "environment-data:factory:reports",
+      tag: FACTORY_WS_METHODS.reports,
+      staleTimeMs: 0,
+    }),
     // Read when the History section opens, never polled.
     definitionHistory: createEnvironmentRpcQueryAtomFamily(runtime, {
       label: "environment-data:factory:definition-history",

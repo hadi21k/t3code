@@ -31,7 +31,7 @@ import * as FactoryRunView from "./run/FactoryRunView.ts";
 import { OWNER_ASK_EVENTS, ownerStopsOf } from "./run/runView.ts";
 
 /** The window of the board's owner-stop count (D39). */
-const OWNER_STOP_DAYS = 30;
+export const OWNER_STOP_DAYS = 30;
 /** Past this many missed events a board gets a fresh snapshot instead of a replay. */
 const REPLAY_LIMIT = 500;
 

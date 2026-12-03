@@ -35,6 +35,7 @@ export const FACTORY_WS_METHODS = {
   taskResume: "factory.task.resume",
   taskChanges: "factory.task.changes",
   approvalAnswer: "factory.approval.answer",
+  reports: "factory.reports",
 } as const;
 
 /** A brand keeps a task id from being passed where a run id is meant. */
@@ -140,6 +141,84 @@ export const FactoryOwnerStops = Schema.Struct({
   reasons: Schema.Array(Schema.Struct({ reason: FactoryStopReason, count: PositiveInt })),
 });
 export type FactoryOwnerStops = typeof FactoryOwnerStops.Type;
+
+/** What a recorded wait waited on (D40): the owner, a run slot, the pull request, the machine. */
+export const FACTORY_WAIT_KINDS = ["owner", "queue", "pull-request", "machine"] as const;
+export const FactoryWaitKind = Schema.Literals(FACTORY_WAIT_KINDS);
+export type FactoryWaitKind = typeof FactoryWaitKind.Type;
+
+/** Why the machine cut a stage short and it was retried on its own (D39, D40). */
+export const FACTORY_RETRY_CAUSES = ["died", "not-started", "cancelled"] as const;
+export const FactoryRetryCause = Schema.Literals(FACTORY_RETRY_CAUSES);
+export type FactoryRetryCause = typeof FactoryRetryCause.Type;
+
+/** How a task's run ended short of its pull request, for the board's failure report. */
+export const FACTORY_FAILURE_REASONS = [
+  ...FACTORY_STOP_REASONS,
+  "rejected",
+  "pr-closed",
+  "cancelled",
+  /** The run stopped itself for a reason of the workflow, such as no stage to go to next. */
+  "other",
+] as const;
+export const FactoryFailureReason = Schema.Literals(FACTORY_FAILURE_REASONS);
+export type FactoryFailureReason = typeof FactoryFailureReason.Type;
+
+/** The run record's stage key for coordinator turns; no stage name can take it. */
+export const FACTORY_COORDINATOR_STAGE = "@coordinator";
+
+/** The windows the reports read, as the Usage page offers them: the past 24 hours to 90 days. */
+export const FACTORY_REPORT_DAYS = [1, 7, 30, 90] as const;
+export type FactoryReportDays = (typeof FACTORY_REPORT_DAYS)[number];
+
+export const FactoryReportsInput = Schema.Struct({
+  projectId: ProjectId,
+  /** Days back from now; 30 when left out. */
+  days: Schema.optional(Schema.Literals(FACTORY_REPORT_DAYS)),
+});
+export type FactoryReportsInput = typeof FactoryReportsInput.Type;
+
+/** The board's reports over its window, read from the run record (D40). */
+export const FactoryReports = Schema.Struct({
+  days: PositiveInt,
+  /** Task runs that ended in the window; every figure below is over them. */
+  runs: NonNegativeInt,
+  time: Schema.Struct({
+    stages: Schema.Array(
+      Schema.Struct({
+        stage: Schema.String,
+        /** The stage's title in the project's setup; for FACTORY_COORDINATOR_STAGE, its key (clients name it). */
+        title: Schema.String,
+        ms: NonNegativeInt,
+        count: NonNegativeInt,
+      }),
+    ),
+    waits: Schema.Array(
+      Schema.Struct({ kind: FactoryWaitKind, ms: NonNegativeInt, count: NonNegativeInt }),
+    ),
+  }),
+  cost: Schema.Struct({
+    usd: Schema.Finite,
+    /** Stage runs whose cost Claude has not written yet; their tokens are counted. */
+    pending: NonNegativeInt,
+    tokens: NonNegativeInt,
+    stages: Schema.Array(
+      Schema.Struct({
+        stage: Schema.String,
+        title: Schema.String,
+        usd: Schema.Finite,
+        tokens: NonNegativeInt,
+      }),
+    ),
+    models: Schema.Array(Schema.Struct({ model: Schema.String, usd: Schema.Finite })),
+  }),
+  failures: Schema.Array(Schema.Struct({ reason: FactoryFailureReason, count: PositiveInt })),
+  /** Task runs that needed no send-back and no stop for the owner. */
+  firstPass: NonNegativeInt,
+  /** The volume that holds the instance's data; null where it cannot be read. */
+  disk: Schema.NullOr(Schema.Struct({ freeBytes: Schema.Finite, totalBytes: Schema.Finite })),
+});
+export type FactoryReports = typeof FactoryReports.Type;
 
 /** Why a task waits in Needs you, or is marked failed. */
 export const FactoryAttentionKind = Schema.Literals([
@@ -935,5 +1014,11 @@ export const FactoryDefinitionImportRpc = Rpc.make(FACTORY_WS_METHODS.definition
 export const FactoryProjectEnableRpc = Rpc.make(FACTORY_WS_METHODS.projectEnable, {
   payload: FactoryProjectEnableInput,
   success: FactoryCommandAck,
+  error: FactoryError,
+});
+
+export const FactoryReportsRpc = Rpc.make(FACTORY_WS_METHODS.reports, {
+  payload: FactoryReportsInput,
+  success: FactoryReports,
   error: FactoryError,
 });

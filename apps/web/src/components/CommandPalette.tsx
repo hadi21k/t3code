@@ -64,6 +64,7 @@ import { useLocation, useNavigate, useRouter } from "@tanstack/react-router";
 import {
   ArrowLeftIcon,
   BugIcon,
+  ChartColumnIcon,
   ChartNoAxesColumnIcon,
   CheckIcon,
   ChevronRightIcon,
@@ -834,11 +835,12 @@ function OpenCommandPaletteDialog(props: {
   const canTriage =
     useAtomValue(serverEnvironment.prepareTriage.permissionAtom(triageEnvironmentId)) &&
     supportsTriage(triageEnvironmentId);
-  const openFactory = useFactoryLink(
+  const factoryOnScreen =
     currentProjectEnvironmentId === null || currentProjectId === null
       ? null
-      : { environmentId: currentProjectEnvironmentId, projectId: currentProjectId },
-  );
+      : { environmentId: currentProjectEnvironmentId, projectId: currentProjectId };
+  const openFactory = useFactoryLink(factoryOnScreen);
+  const openFactoryReports = useFactoryLink(factoryOnScreen, "reports");
   const currentProject = resolveCommandPaletteProject(
     projectByKey,
     currentProjectEnvironmentId,
@@ -1861,6 +1863,17 @@ function OpenCommandPaletteDialog(props: {
       title: gt("Open factory"),
       icon: <SquareKanbanIcon className={ITEM_ICON_CLASS} />,
       run: openFactory,
+    });
+  }
+
+  if (openFactoryReports !== null) {
+    actionItems.push({
+      kind: "action",
+      value: "action:factory-reports",
+      searchTerms: ["factory", "reports", "cost", "time", "first pass", "analytics"],
+      title: gt("Open factory reports"),
+      icon: <ChartColumnIcon className={ITEM_ICON_CLASS} />,
+      run: openFactoryReports,
     });
   }
 

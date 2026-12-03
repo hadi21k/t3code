@@ -12,6 +12,8 @@ import * as FactoryOutbound from "../containers/FactoryOutbound.ts";
 import * as TaskContainers from "../containers/TaskContainers.ts";
 import * as FactoryStore from "../FactoryStore.ts";
 import * as FactoryTaskFiles from "../FactoryTaskFiles.ts";
+import * as FactoryFileStore from "../record/FactoryFileStore.ts";
+import * as FactoryRunRecord from "../record/FactoryRunRecord.ts";
 import * as FactoryForge from "./FactoryForge.ts";
 import * as FactoryRunStore from "./FactoryRunStore.ts";
 import { FactoryStepPort } from "./FactoryStepPort.ts";
@@ -51,6 +53,7 @@ export const FactoryBuiltIns = Layer.effect(
     Port.layer.pipe(
       Layer.provide(FactoryTaskFiles.layer),
       Layer.provide(TaskContainers.layer.pipe(Layer.provide(FactoryOutbound.layer))),
+      Layer.provide(FactoryRunRecord.layer.pipe(Layer.provide(FactoryFileStore.layer))),
     ),
   ),
   Layer.provide(forgeLayer),
