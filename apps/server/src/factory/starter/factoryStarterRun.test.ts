@@ -21,6 +21,7 @@ const prepared: StarterPrepared = {
     },
   ],
   guides: ["README.md"],
+  keepDraft: false,
   tools: ["node", "python3"],
   docker: true,
   model: { instanceId: "claudeAgent", model: "claude-haiku-5-5" },

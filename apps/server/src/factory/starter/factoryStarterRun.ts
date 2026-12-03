@@ -45,6 +45,11 @@ export interface StarterPrepared {
   readonly texts: ReadonlyArray<readonly [string, string]>;
   /** The checks the project's files name, before an agent looks. */
   readonly drafted: ReadonlyArray<StarterCandidate>;
+  /**
+   * The draft stands as it is: a JavaScript project's package.json scripts, which the starter
+   * has always offered (D55). The agent then only picks the files every brief carries.
+   */
+  readonly keepDraft: boolean;
   /** Root files fit for every brief: agent guides, the README, contributing notes. */
   readonly guides: ReadonlyArray<string>;
   /** The programs this instance has, and whether it has Docker for the rest (D37). */
@@ -237,7 +242,8 @@ export const factoryStarter = (port: FactoryStarterPort["Service"]) =>
           // An agent that could not answer leaves the draft from the files standing.
           if (drafted.outcome === "done") {
             const fromAgent = candidatesOf(drafted.value);
-            if (fromAgent.length > 0 || prepared.drafted.length === 0) candidates = fromAgent;
+            if (!prepared.keepDraft && (fromAgent.length > 0 || prepared.drafted.length === 0))
+              candidates = fromAgent;
             const named = drafted.value.context.filter((file) => prepared.guides.includes(file));
             if (named.length > 0) context = named;
           }

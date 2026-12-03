@@ -6164,6 +6164,8 @@
   "1bfe898a2fb950f4": "When the coordinator should run or skip it",
   "0112a3b6905f0df8": "No checks yet",
   "7528bea882a7a574": "The project has no CI workflow and no build or test files to take checks from, so tasks build, review and open a pull request without running any. Add a check stage and its commands with Edit the setup as text.",
+  "b8d887fc9556a7db": "The project names the checks below, but each one failed on its base branch when the starter tried it, so none is offered. Fix them in the project, then add a check stage and its commands with Edit the setup as text.",
+  "fa27d9198bea5e97": "Failed on the base branch",
   "474a427ab617587d": "Remove {check}? Tasks no longer run it.",
   "69814412ec447883": "Checks: {name}",
   "6ee9e7c61a54b1f6": "Time limit: {timeout}",

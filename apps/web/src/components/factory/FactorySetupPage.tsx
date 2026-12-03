@@ -430,7 +430,12 @@ function FactorySetup({
               }
             />
             <FactoryWorkflowSection files={data.files} readOnly={readOnly} save={save} />
-            <FactoryChecksSection files={data.files} readOnly={readOnly} save={save} />
+            <FactoryChecksSection
+              files={data.files}
+              readOnly={readOnly}
+              save={save}
+              failedOnBase={data.starter?.failed ?? []}
+            />
             <FactoryAgentsPanel
               environmentId={environmentId}
               projectId={projectId}

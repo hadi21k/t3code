@@ -246,6 +246,7 @@ export class FactoryStore extends Context.Service<
         readonly state: "drafting" | "done" | "failed";
         readonly reason: string | null;
         readonly startedAt: string;
+        readonly failed: ReadonlyArray<{ readonly name: string; readonly source: string }>;
       }>,
       FactoryStoreError
     >;
@@ -258,6 +259,10 @@ export class FactoryStore extends Context.Service<
       projectId: ProjectId,
       change:
         | { readonly kind: "run"; readonly runId: string }
+        | {
+            readonly kind: "tried";
+            readonly failed: ReadonlyArray<{ readonly name: string; readonly source: string }>;
+          }
         | {
             readonly kind: "ended";
             readonly state: "done" | "failed";
@@ -509,6 +514,12 @@ const setupFilesKey = (filesHash: string) => `setup:${filesHash}`;
 const nowIso = Effect.map(DateTime.now, DateTime.formatIso);
 const jsonText = (value: unknown): string => JSON.stringify(value) ?? "null";
 const decodeSource = Schema.decodeUnknownOption(Schema.fromJsonString(FactoryKnowledgeSource));
+const decodeFailedList = Schema.decodeUnknownOption(
+  Schema.fromJsonString(
+    Schema.Array(Schema.Struct({ name: Schema.String, source: Schema.String })),
+  ),
+);
+const decodeFailed = (text: string) => Option.getOrElse(decodeFailedList(text), () => []);
 /** A source the store cannot read is shown as the owner's: the entry is kept either way. */
 const decodeKnowledgeSource = (text: string): FactoryKnowledgeSource =>
   Option.getOrElse(decodeSource(text), () => ({ kind: "owner" as const }));
@@ -800,13 +811,15 @@ const make = Effect.gen(function* () {
           readonly state: "drafting" | "done" | "failed";
           readonly reason: string | null;
           readonly started_at: string;
-        }>`SELECT run_id, state, reason, started_at FROM factory_starters WHERE project_id = ${projectId}`.pipe(
+          readonly failed_json: string;
+        }>`SELECT run_id, state, reason, started_at, failed_json FROM factory_starters WHERE project_id = ${projectId}`.pipe(
           Effect.map((rows) =>
             Option.map(Option.fromNullishOr(rows[0]), (row) => ({
               runId: row.run_id,
               state: row.state,
               reason: row.reason,
               startedAt: row.started_at,
+              failed: decodeFailed(row.failed_json),
             })),
           ),
         ),
@@ -822,7 +835,7 @@ const make = Effect.gen(function* () {
             INSERT INTO factory_starters (project_id, state, started_at)
             VALUES (${projectId}, 'drafting', ${at})
             ON CONFLICT (project_id) DO UPDATE SET run_id = NULL, state = 'drafting',
-              reason = NULL, started_at = excluded.started_at, ended_at = NULL
+              reason = NULL, failed_json = '[]', started_at = excluded.started_at, ended_at = NULL
             WHERE factory_starters.state <> 'drafting'
             RETURNING project_id
           `;
@@ -838,6 +851,8 @@ const make = Effect.gen(function* () {
           const at = yield* nowIso;
           if (change.kind === "run")
             yield* sql`UPDATE factory_starters SET run_id = ${change.runId} WHERE project_id = ${projectId}`;
+          else if (change.kind === "tried")
+            yield* sql`UPDATE factory_starters SET failed_json = ${jsonText(change.failed)} WHERE project_id = ${projectId}`;
           else
             yield* sql`
               UPDATE factory_starters SET state = ${change.state}, reason = ${change.reason},

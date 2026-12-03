@@ -19,7 +19,14 @@ import {
 import { FactoryStore } from "../FactoryStore.ts";
 import { FactoryStepError } from "../run/FactoryStepPort.ts";
 import { SECRET_ENV } from "../run/port.ts";
-import { BUILD_FILES, CI_FILES, draftChecks, runnableOn, WORKFLOWS_FOLDER } from "./draftChecks.ts";
+import {
+  BUILD_FILES,
+  CI_FILES,
+  draftChecks,
+  inDocker,
+  runnableOn,
+  WORKFLOWS_FOLDER,
+} from "./draftChecks.ts";
 import { FactoryStarterPort, type StarterCandidate } from "./factoryStarterRun.ts";
 
 /** Root files fit for every agent's brief, when the project has them. */
@@ -238,6 +245,7 @@ export const layer = Layer.effect(
           texts,
           drafted,
           guides: GUIDES.filter((file) => names.has(file)),
+          keepDraft: scripts !== null,
           tools: tools.filter((tool) => tool !== "docker"),
           docker: tools.includes("docker"),
           model: capable ? DRAFTING_MODEL : null,
@@ -270,17 +278,31 @@ export const layer = Layer.effect(
             });
             continue;
           }
-          const output = yield* containers.run({
-            command: runnable.run,
-            cwd: prepared.folder,
-            env: { ...environment, ...check.env },
-            timeoutSeconds: secondsOf(check.timeout),
-          });
+          const attempt = (run: string) =>
+            containers.run({
+              command: run,
+              cwd: prepared.folder,
+              env: { ...environment, ...check.env },
+              timeoutSeconds: secondsOf(check.timeout),
+            });
+          let run = runnable.run;
+          let output = yield* attempt(run);
+          // The instance has the program but not what the project needs from it (a version, a
+          // package manager it may install into): the tool's image has both (D37).
+          if (
+            (output.timedOut || Number(output.code ?? 1) !== 0) &&
+            !runnable.inDocker &&
+            prepared.docker &&
+            check.image !== null
+          ) {
+            run = inDocker(check.image, check.run);
+            output = yield* attempt(run);
+          }
           const code = output.timedOut ? null : Number(output.code ?? 1);
           results.push({
             name: check.name,
             passed: code === 0,
-            run: runnable.run,
+            run,
             why:
               code === null
                 ? `It did not finish within ${check.timeout}.`
@@ -314,6 +336,15 @@ export const layer = Layer.effect(
             { services: sealed, checks: input.checks, context: input.context },
           )
           .pipe(Effect.mapError(failed("store the starter setup")));
+        yield* store
+          .setStarter(ProjectId.make(p.projectId), {
+            kind: "tried",
+            failed: input.checks.failed.map((check) => ({
+              name: check.name,
+              source: check.source,
+            })),
+          })
+          .pipe(Effect.mapError(failed("record the draft")));
       }),
       finish: Effect.fn("FactoryStarterPort.finish")(function* (p, end) {
         const projectId = ProjectId.make(p.projectId);

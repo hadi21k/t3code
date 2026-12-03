@@ -854,11 +854,15 @@ export const FactoryDefinitionReadResult = Schema.Struct({
   revision: NonNegativeInt,
   /** Null until the project has a setup. */
   effective: Schema.NullOr(FactoryEffectiveSetup),
-  /** A starter being drafted for a project with no setup, or the last draft that failed (D55). */
+  /**
+   * The project's last starter draft (D55): drafting, done, or failed before it stored a setup,
+   * with the checks the project named that failed on its base branch.
+   */
   starter: Schema.optionalKey(
     Schema.Struct({
-      state: Schema.Literals(["drafting", "failed"]),
+      state: Schema.Literals(["drafting", "done", "failed"]),
       startedAt: Schema.String,
+      failed: Schema.Array(Schema.Struct({ name: Schema.String, source: Schema.String })),
     }),
   ),
   /** What this project's agents keep for the agents after them (D55). Absent from older servers. */

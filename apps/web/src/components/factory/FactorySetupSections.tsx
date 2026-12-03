@@ -655,20 +655,40 @@ function StageDialog({
 
 type CheckEditing = { readonly path: string; readonly index: number | null };
 
-export function FactoryChecksSection(props: SectionProps) {
+export function FactoryChecksSection(
+  props: SectionProps & {
+    /** Checks the project names that failed on its base branch when the starter tried them. */
+    readonly failedOnBase?: ReadonlyArray<{ readonly name: string; readonly source: string }>;
+  },
+) {
   const gt = useGT();
   const apply = useApplyEdits(props);
   const [editing, setEditing] = useState<CheckEditing | null>(null);
   const checkFiles = props.files.filter((file) => factoryChecksNameOf(file.path) !== null);
+  const failedOnBase = props.failedOnBase ?? [];
   if (checkFiles.length === 0)
     return (
       <SettingsSection title={gt("Checks")}>
         <SettingsRow
           title={gt("No checks yet")}
-          description={gt(
-            "The project has no CI workflow and no build or test files to take checks from, so tasks build, review and open a pull request without running any. Add a check stage and its commands with Edit the setup as text.",
-          )}
+          description={
+            failedOnBase.length === 0
+              ? gt(
+                  "The project has no CI workflow and no build or test files to take checks from, so tasks build, review and open a pull request without running any. Add a check stage and its commands with Edit the setup as text.",
+                )
+              : gt(
+                  "The project names the checks below, but each one failed on its base branch when the starter tried it, so none is offered. Fix them in the project, then add a check stage and its commands with Edit the setup as text.",
+                )
+          }
         />
+        {failedOnBase.map((check) => (
+          <SettingsRow
+            key={check.name}
+            title={check.name}
+            description={check.source}
+            status={gt("Failed on the base branch")}
+          />
+        ))}
       </SettingsSection>
     );
   const disabled = props.readOnly;

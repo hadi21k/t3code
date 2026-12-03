@@ -489,6 +489,8 @@ const step007FactoryAnyProject = Effect.gen(function* () {
       run_id TEXT,
       state TEXT NOT NULL CHECK (state IN ('drafting', 'done', 'failed')),
       reason TEXT,
+      -- The checks the project named that failed on its base branch, by name and source.
+      failed_json TEXT NOT NULL DEFAULT '[]' CHECK (json_valid(failed_json)),
       started_at TEXT NOT NULL,
       ended_at TEXT
     ) WITHOUT ROWID

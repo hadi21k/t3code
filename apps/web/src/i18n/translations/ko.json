@@ -6140,6 +6140,8 @@
   "1bfe898a2fb950f4": "코디네이터가 이것을 실행하거나 건너뛰어야 하는 경우",
   "0112a3b6905f0df8": "No checks yet",
   "7528bea882a7a574": "The project has no CI workflow and no build or test files to take checks from, so tasks build, review and open a pull request without running any. Add a check stage and its commands with Edit the setup as text.",
+  "b8d887fc9556a7db": "The project names the checks below, but each one failed on its base branch when the starter tried it, so none is offered. Fix them in the project, then add a check stage and its commands with Edit the setup as text.",
+  "fa27d9198bea5e97": "Failed on the base branch",
   "474a427ab617587d": "{check}을(를) 제거할까요? 작업에서 더 이상 실행하지 않습니다.",
   "69814412ec447883": "검사: {name}",
   "6ee9e7c61a54b1f6": "시간 제한: {timeout}",

@@ -435,11 +435,15 @@ const make = Effect.gen(function* () {
       return {
         ...read,
         knowledge,
-        ...(read.current === null &&
-        Option.isSome(starter) &&
-        (starter.value.state === "drafting" || starter.value.state === "failed")
-          ? { starter: { state: starter.value.state, startedAt: starter.value.startedAt } }
-          : {}),
+        ...(Option.isNone(starter)
+          ? {}
+          : {
+              starter: {
+                state: starter.value.state,
+                startedAt: starter.value.startedAt,
+                failed: starter.value.failed,
+              },
+            }),
       };
     }),
     reports: Effect.fn("FactoryRpc.reports")(function* (input) {
