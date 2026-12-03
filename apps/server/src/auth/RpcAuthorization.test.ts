@@ -333,8 +333,7 @@ it.effect("saves factory setup files only for a client that may operate terminal
           written: true,
           problems: [],
           current: null,
-          diskHash: "hash",
-          uncommitted: [],
+          setupHash: "hash",
         }),
       ),
     );
@@ -346,7 +345,7 @@ it.effect("saves factory setup files only for a client that may operate terminal
       client[FACTORY_WS_METHODS.definitionSave]({
         requestId: FactoryRequestId.make("request-save"),
         projectId: ProjectId.make("web"),
-        baseDiskHash: "hash",
+        baseSetupHash: "hash",
         changes: [{ path: "agents/builder.md", content: "---\ndescription: x\n---\n\nx\n" }],
       });
 

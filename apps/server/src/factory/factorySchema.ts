@@ -9,8 +9,8 @@ import * as SqlClient from "effect/sql/SqlClient";
 const step001Factory = Effect.gen(function* () {
   const sql = yield* SqlClient.SqlClient;
 
-  // One row per project with a factory on this instance. The shared definition lives in the
-  // repository's `.factory/` folder; only the instance's own settings are kept here. No reference
+  // One row per project with a factory on this instance, with its settings and current setup
+  // version (the setup's versions have tables of their own). No reference
   // to projection_projects: projects are soft-deleted and their bindings outlive them.
   yield* sql`
     CREATE TABLE factory_projects (
@@ -225,11 +225,32 @@ const step003FactoryTaskAttachments = Effect.gen(function* () {
   `;
 });
 
+const step004FactoryStoredSetup = Effect.gen(function* () {
+  const sql = yield* SqlClient.SqlClient;
+  // The setup is the application's own (D50): each time a version becomes current, who made it so
+  // and how. The newest row is the current version; its files are in factory_definition_files.
+  yield* sql`
+    CREATE TABLE factory_setup_versions (
+      project_id TEXT NOT NULL REFERENCES factory_projects(project_id) ON DELETE CASCADE,
+      number INTEGER NOT NULL CHECK (number >= 1),
+      hash TEXT NOT NULL,
+      kind TEXT NOT NULL CHECK (kind IN ('import', 'starter', 'save', 'restore', 'file')),
+      actor TEXT NOT NULL CHECK (actor IN ('owner', 'factory')),
+      actor_session TEXT,
+      restored_from INTEGER,
+      created_at TEXT NOT NULL,
+      PRIMARY KEY (project_id, number),
+      FOREIGN KEY (project_id, hash) REFERENCES factory_definition_versions(project_id, hash)
+    ) WITHOUT ROWID
+  `;
+});
+
 /** Applied in order, each in its own transaction; a name is never reused or renamed. */
 const factorySchemaSteps = [
   ["001_Factory", step001Factory],
   ["002_FactoryRuns", step002FactoryRuns],
   ["003_FactoryTaskAttachments", step003FactoryTaskAttachments],
+  ["004_FactoryStoredSetup", step004FactoryStoredSetup],
 ] as const;
 
 /** Creates and fills the factory's ledger, applying the steps a database has not recorded. */

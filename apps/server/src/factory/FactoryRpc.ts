@@ -8,10 +8,15 @@ import {
   type FactoryBoardStreamItem,
   type FactoryBoardSubscribeInput,
   type FactoryCommandAck,
+  type FactoryDefinitionHistoryResult,
+  type FactoryDefinitionImportInput,
   type FactoryDefinitionReadResult,
+  type FactoryDefinitionRestoreInput,
   type FactoryDefinitionSaveInput,
   type FactoryDefinitionSaveResult,
   type FactoryDefinitionStarterInput,
+  type FactoryDefinitionVersionInput,
+  type FactoryDefinitionVersionResult,
   type FactoryProjectEnableInput,
   type FactoryProjectUpdateInput,
   FactoryRequestError,
@@ -87,6 +92,20 @@ export class FactoryRpc extends Context.Service<
     ) => Effect.Effect<FactoryDefinitionSaveResult, FactoryRequestError>;
     readonly createStarter: (
       input: FactoryDefinitionStarterInput,
+      session: FactoryTasks.FactorySession,
+    ) => Effect.Effect<FactoryDefinitionSaveResult, FactoryRequestError>;
+    readonly definitionHistory: (input: {
+      readonly projectId: ProjectId;
+    }) => Effect.Effect<FactoryDefinitionHistoryResult, FactoryRequestError>;
+    readonly definitionVersion: (
+      input: FactoryDefinitionVersionInput,
+    ) => Effect.Effect<FactoryDefinitionVersionResult, FactoryRequestError>;
+    readonly restoreDefinition: (
+      input: FactoryDefinitionRestoreInput,
+      session: FactoryTasks.FactorySession,
+    ) => Effect.Effect<FactoryDefinitionSaveResult, FactoryRequestError>;
+    readonly importDefinition: (
+      input: FactoryDefinitionImportInput,
       session: FactoryTasks.FactorySession,
     ) => Effect.Effect<FactoryDefinitionSaveResult, FactoryRequestError>;
     readonly enableProject: (
@@ -267,13 +286,24 @@ const make = Effect.gen(function* () {
     });
   };
 
-  /** A write to the definition folder, allowed while the factory is on for the project. */
+  /** Its setup is read only while the factory is on for the project, as the board is shown. */
+  const readableSetup = Effect.fn("FactoryRpc.readableSetup")(function* (projectId: ProjectId) {
+    yield* open();
+    const location = yield* locationOf(projectId);
+    const row = yield* orDieOnStore(store.getProject(projectId));
+    if (Option.isNone(row) || !row.value.enabled)
+      return yield* factoryProjectUnavailable(Option.isSome(row));
+    return location;
+  });
+
+  /** A write to the stored setup, allowed while the factory is on for the project. */
   const writeDefinition = Effect.fn("FactoryRpc.writeDefinition")(function* (
     method: string,
     input: { readonly requestId: string; readonly projectId: ProjectId },
     session: FactoryTasks.FactorySession,
     write: (
       location: FactoryDefinitions.FactoryProjectLocation,
+      author: FactoryStore.FactorySetupAuthor,
       afterWrite: FactoryDefinitions.FactorySaveHook,
     ) => Effect.Effect<
       Omit<FactoryDefinitionSaveResult, "sequence" | "replayed">,
@@ -295,7 +325,7 @@ const make = Effect.gen(function* () {
       input.requestId,
       input,
       // Only a write is kept: a refused write changed nothing, so its retry checks again.
-      write(location, (saved) =>
+      write(location, { actor: "owner", sessionId: session.sessionId }, (saved) =>
         store.recordReceipt({
           projectId: input.projectId,
           receipt,
@@ -372,17 +402,15 @@ const make = Effect.gen(function* () {
       return yield* once(input.requestId, input, tasks.move(projectOf, input, session));
     }),
     readDefinition: Effect.fn("FactoryRpc.readDefinition")(function* (input) {
-      yield* open();
-      const location = yield* locationOf(input.projectId);
-      const row = yield* orDieOnStore(store.getProject(input.projectId));
-      // Its setup is edited only while the factory is on for the project, as the board is shown.
-      if (Option.isNone(row) || !row.value.enabled)
-        return yield* factoryProjectUnavailable(Option.isSome(row));
+      const location = yield* readableSetup(input.projectId);
       return yield* orDieOnStore(definitions.read(location));
     }),
     saveDefinition: Effect.fn("FactoryRpc.saveDefinition")(function* (input, session) {
-      return yield* writeDefinition("factory.definition.save", input, session, (location, kept) =>
-        definitions.save(location, input, kept),
+      return yield* writeDefinition(
+        "factory.definition.save",
+        input,
+        session,
+        (location, author, kept) => definitions.save(location, input, author, kept),
       );
     }),
     createStarter: Effect.fn("FactoryRpc.createStarter")(function* (input, session) {
@@ -390,15 +418,39 @@ const make = Effect.gen(function* () {
         "factory.definition.starter",
         input,
         session,
-        (location, afterWrite) =>
+        (location, author, afterWrite) =>
           settings.getSettings.pipe(
             Effect.orDie,
             Effect.flatMap((current) =>
-              definitions.createStarter(location, afterWrite, {
+              definitions.createStarter(location, author, afterWrite, {
                 services: current.factorySealedInstance,
               }),
             ),
           ),
+      );
+    }),
+    definitionHistory: Effect.fn("FactoryRpc.definitionHistory")(function* (input) {
+      const location = yield* readableSetup(input.projectId);
+      return yield* orDieOnStore(definitions.history(location));
+    }),
+    definitionVersion: Effect.fn("FactoryRpc.definitionVersion")(function* (input) {
+      const location = yield* readableSetup(input.projectId);
+      return yield* orDieOnStore(definitions.version(location, input.number));
+    }),
+    restoreDefinition: Effect.fn("FactoryRpc.restoreDefinition")(function* (input, session) {
+      return yield* writeDefinition(
+        "factory.definition.restore",
+        input,
+        session,
+        (location, author, kept) => definitions.restore(location, input, author, kept),
+      );
+    }),
+    importDefinition: Effect.fn("FactoryRpc.importDefinition")(function* (input, session) {
+      return yield* writeDefinition(
+        "factory.definition.import",
+        input,
+        session,
+        (location, author, kept) => definitions.importFiles(location, input, author, kept),
       );
     }),
     enableProject: Effect.fn("FactoryRpc.enableProject")(function* (input, session) {

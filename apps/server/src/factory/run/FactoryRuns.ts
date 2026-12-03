@@ -150,9 +150,10 @@ const make = Effect.gen(function* () {
       folder: project.value.folder,
     };
     const read = yield* definitions.read(location);
+    // The task pins the stored setup's current version as it stands at its start.
     const pinned = read.current?.hash;
-    // The folder is read again just before a start; a version it no longer matches waits.
-    if (pinned === undefined || read.diskHash !== pinned) return false;
+    if (pinned === undefined || read.problems.some((problem) => problem.severity === "error"))
+      return false;
     const encoder = new TextEncoder();
     const files = read.files.map((file) => ({
       path: file.path,

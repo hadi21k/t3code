@@ -2466,6 +2466,12 @@ export const layerWsRpc = (
           factory.saveDefinition(input, factorySession),
         [FACTORY_WS_METHODS.definitionStarter]: (input) =>
           factory.createStarter(input, factorySession),
+        [FACTORY_WS_METHODS.definitionHistory]: (input) => factory.definitionHistory(input),
+        [FACTORY_WS_METHODS.definitionVersion]: (input) => factory.definitionVersion(input),
+        [FACTORY_WS_METHODS.definitionRestore]: (input) =>
+          factory.restoreDefinition(input, factorySession),
+        [FACTORY_WS_METHODS.definitionImport]: (input) =>
+          factory.importDefinition(input, factorySession),
         [FACTORY_WS_METHODS.projectEnable]: (input) => factory.enableProject(input, factorySession),
         [FACTORY_WS_METHODS.taskArchive]: (input) => factory.archiveTask(input, factorySession),
         [FACTORY_WS_METHODS.projectUpdate]: (input) => factory.updateProject(input, factorySession),
