@@ -1,6 +1,4 @@
 import { useAtomValue } from "@effect/atom-react";
-import { parseDiffFromFile } from "@pierre/diffs";
-import { FileDiff } from "@pierre/diffs/react";
 import type {
   EnvironmentId,
   FactoryDefinitionFile,
@@ -9,7 +7,7 @@ import type {
 } from "@t3tools/contracts";
 import { squashAtomCommandFailure } from "@t3tools/client-runtime/state/runtime";
 import { msg, T, useGT, useMessages, Var } from "gt-react";
-import { DownloadIcon, HistoryIcon, UploadIcon } from "lucide-react";
+import { DownloadIcon, RefreshCwIcon, UploadIcon } from "lucide-react";
 import { useRef, useState } from "react";
 
 import { RelativeTime } from "~/components/RelativeTime";
@@ -19,14 +17,18 @@ import { Button } from "~/components/ui/button";
 import { Skeleton } from "~/components/ui/skeleton";
 import { Spinner } from "~/components/ui/spinner";
 import { toastManager } from "~/components/ui/toast";
-import { useRenderedAppearance } from "~/hooks/useTheme";
-import { resolveDiffThemeName } from "~/lib/diffRendering";
-import { PREFERRED_HIGHLIGHTER } from "~/lib/syntaxHighlighting";
+import { cn } from "~/lib/utils";
 import { factory } from "~/state/factory";
-import { useEnvironmentQuery } from "~/state/query";
 import { useAtomCommand } from "~/state/use-atom-command";
 
-import { factoryFailureMessage, newFactoryRequestId } from "./factoryBoard.logic";
+import { newFactoryRequestId } from "./factoryBoard.logic";
+import { useFactoryQuery } from "./factoryFailure";
+import {
+  factoryProblemArea,
+  factoryProblemText,
+  factorySetupFileLabel,
+  setupVersionNumber,
+} from "./factorySetup.logic";
 import {
   factorySetupChanges,
   factorySetupExportFileName,
@@ -35,11 +37,9 @@ import {
 } from "./factorySetupFile.logic";
 import { factoryFailureToast } from "./factoryToast";
 
-const DIFFS_AT_ONCE = 5;
-
 /** How a version became current; an import or a kept version is the factory's, the rest the owner's. */
 const HOW = {
-  import: msg("Imported by the factory from the project's {folder} folder"),
+  import: msg("Imported by the factory from the project's repository"),
   kept: msg("Kept by the factory from the version tasks last ran with"),
   starter: msg("Starter setup made by you"),
   save: msg("Saved by you"),
@@ -54,6 +54,7 @@ export function FactorySetupImportButton({
   baseSetupHash,
   disabled,
   size = "sm",
+  variant = "outline",
   onImported,
 }: {
   readonly environmentId: EnvironmentId;
@@ -61,9 +62,12 @@ export function FactorySetupImportButton({
   readonly baseSetupHash: string;
   readonly disabled: boolean;
   readonly size?: "xs" | "sm";
+  /** In a section header it is a quiet action, as T3 Code's other section actions. */
+  readonly variant?: "outline" | "ghost-muted";
   readonly onImported: () => void;
 }) {
   const gt = useGT();
+  const resolve = useMessages();
   const allowed = useAtomValue(factory.importDefinition.permissionAtom(environmentId));
   const importDefinition = useAtomCommand(factory.importDefinition, {
     label: "factory import setup",
@@ -88,21 +92,24 @@ export function FactorySetupImportButton({
     });
     setBusy(false);
     if (result._tag === "Failure") {
-      factoryFailureToast(gt("Could not import the setup"), factoryFailureMessage(result));
+      factoryFailureToast(gt("Could not import the setup"), result);
       return;
     }
     if (!result.value.written) {
       const first = result.value.problems.find((problem) => problem.severity === "error");
-      factoryFailureToast(gt("The setup in that file does not load"), first?.message ?? "");
+      factoryFailureToast(
+        gt("Could not import the setup"),
+        first === undefined
+          ? gt("The setup in that file does not work.")
+          : `${factoryProblemArea(first, resolve)}: ${factoryProblemText(first, resolve)}`,
+      );
       return;
     }
     toastManager.add({
       type: "success",
       title: gt("Setup imported"),
       description: result.value.current
-        ? gt("Version {ordinal} is now in use for new tasks.", {
-            ordinal: result.value.current.ordinal,
-          })
+        ? gt("New tasks start with the imported setup.")
         : undefined,
     });
     onImported();
@@ -124,7 +131,7 @@ export function FactorySetupImportButton({
         }}
       />
       <Button
-        variant="outline"
+        variant={variant}
         size={size}
         disabled={disabled || !allowed || busy}
         onClick={() => input.current?.click()}
@@ -156,7 +163,7 @@ export function FactorySetupHistory({
 }) {
   const gt = useGT();
   const m = useMessages();
-  const history = useEnvironmentQuery(
+  const history = useFactoryQuery(
     factory.definitionHistory({ environmentId, input: { projectId } }),
   );
   const canRestore = useAtomValue(factory.restoreDefinition.permissionAtom(environmentId));
@@ -190,18 +197,18 @@ export function FactorySetupHistory({
     if (result._tag === "Failure") {
       const failed = squashAtomCommandFailure(result) as { readonly reason?: string } | null;
       factoryFailureToast(
-        gt("Could not return to version {ordinal}", { ordinal: entry.version.ordinal }),
+        gt("Could not return to version {number}", { number: entry.number }),
         failed?.reason === "save-conflict"
           ? gt("The setup changed since this page loaded it. Reload, then try again.")
-          : factoryFailureMessage(result),
+          : result,
       );
       if (failed?.reason === "save-conflict") changed();
       return;
     }
     toastManager.add({
       type: "success",
-      title: gt("Version {ordinal} is now in use for new tasks.", {
-        ordinal: entry.version.ordinal,
+      title: gt("New tasks start with the setup of version {number}.", {
+        number: entry.number,
       }),
       description: gt("Tasks already started keep the version they started with."),
     });
@@ -220,14 +227,18 @@ export function FactorySetupHistory({
   };
 
   return (
-    <div className="flex flex-col gap-6">
+    <>
       <SettingsSection
         title={gt("Versions")}
-        icon={<HistoryIcon className="size-4 text-muted-foreground" />}
         headerAction={
-          <div className="flex items-center gap-2">
-            <Button variant="outline" size="sm" disabled={files.length === 0} onClick={exportSetup}>
-              <DownloadIcon />
+          <div className="flex items-center gap-1">
+            <Button
+              variant="ghost-muted"
+              size="xs"
+              disabled={files.length === 0}
+              onClick={exportSetup}
+            >
+              <DownloadIcon className="size-3" />
               <T>Export</T>
             </Button>
             <FactorySetupImportButton
@@ -235,6 +246,8 @@ export function FactorySetupHistory({
               projectId={projectId}
               baseSetupHash={setupHash}
               disabled={readOnly}
+              size="xs"
+              variant="ghost-muted"
               onImported={changed}
             />
           </div>
@@ -249,14 +262,15 @@ export function FactorySetupHistory({
                   <T>Loading the versions…</T>
                 </span>
               ) : (
-                <T>The versions could not be read.</T>
+                <T>Could not load the versions</T>
               )
             }
             description={history.error ?? undefined}
             control={
               history.error === null ? null : (
                 <Button size="xs" variant="outline" onClick={history.refresh}>
-                  <T>Try again</T>
+                  <RefreshCwIcon className={cn(history.isPending && "animate-spin")} />
+                  <T>Retry</T>
                 </Button>
               )
             }
@@ -265,11 +279,10 @@ export function FactorySetupHistory({
           entries.map((entry) => (
             <SettingsRow
               key={entry.number}
-              className={entry.number === shown?.number ? "bg-accent/50" : undefined}
               title={
                 <span className="inline-flex items-center gap-2">
                   <T>
-                    Version <Var>{entry.version.ordinal}</Var>
+                    Version <Var>{entry.number}</Var>
                   </T>
                   {entry === current ? (
                     <Badge variant="success">
@@ -278,16 +291,21 @@ export function FactorySetupHistory({
                   ) : null}
                 </span>
               }
+              status={(() => {
+                const first = firstWithSetup(entries, entry);
+                return first === entry.number
+                  ? undefined
+                  : gt("The same setup as version {number}.", { number: first });
+              })()}
               description={
                 <span>
-                  {m(HOW[entry.kind], { folder: ".factory" })} ·{" "}
-                  <RelativeTime timestamp={entry.at} />
+                  {m(HOW[entry.kind])} · <RelativeTime timestamp={entry.at} />
                 </span>
               }
               control={
                 <div className="flex shrink-0 items-center gap-2">
                   <Button
-                    variant={entry.number === shown?.number ? "secondary" : "ghost"}
+                    variant={entry.number === shown?.number ? "secondary" : "ghost-muted"}
                     size="sm"
                     aria-pressed={entry.number === shown?.number}
                     onClick={() => setChosen(entry.number)}
@@ -319,8 +337,38 @@ export function FactorySetupHistory({
           entry={shown}
         />
       )}
-    </div>
+    </>
   );
+}
+
+/**
+ * The first version that had this version's setup. Every save is a version of its own; one that
+ * brings back an earlier setup (a switch flipped back, a return) says which.
+ */
+function firstWithSetup(
+  entries: ReadonlyArray<FactorySetupHistoryEntry>,
+  entry: Pick<FactorySetupHistoryEntry, "number" | "version">,
+): number {
+  return setupVersionNumber(entries, entry.version) ?? entry.number;
+}
+
+/** A version's changed files as the parts of the setup they belong to, one row per part. */
+function changesByPart(
+  changes: ReadonlyArray<{
+    readonly path: string;
+    readonly before: string | null;
+    readonly after: string | null;
+  }>,
+  labelOf: (path: string) => string,
+): ReadonlyArray<{ readonly label: string; readonly kind: "added" | "removed" | "changed" }> {
+  const parts = new Map<string, "added" | "removed" | "changed">();
+  for (const change of changes) {
+    const label = labelOf(change.path);
+    const kind = change.before === null ? "added" : change.after === null ? "removed" : "changed";
+    const seen = parts.get(label);
+    parts.set(label, seen === undefined || seen === kind ? kind : "changed");
+  }
+  return [...parts].map(([label, kind]) => ({ label, kind }));
 }
 
 function FactorySetupVersionChanges({
@@ -333,68 +381,54 @@ function FactorySetupVersionChanges({
   readonly entry: FactorySetupHistoryEntry;
 }) {
   const gt = useGT();
-  const resolvedTheme = useRenderedAppearance();
-  const version = useEnvironmentQuery(
+  const resolve = useMessages();
+  const version = useFactoryQuery(
     factory.definitionVersion({ environmentId, input: { projectId, number: entry.number } }),
   );
-  // A first version adds every file; diffs are drawn a few at a time so a large setup stays light.
-  const [shown, setShown] = useState(DIFFS_AT_ONCE);
   const data = version.data;
   const changes = data === null ? [] : factorySetupChanges(data.previousFiles, data.files);
-  const more = Math.min(DIFFS_AT_ONCE, changes.length - shown);
-  const title = gt("Changes in version {ordinal}", { ordinal: entry.version.ordinal });
+  const title = gt("Changes in version {number}", { number: entry.number });
   return (
-    <SettingsSection title={title} variant="plain">
+    <SettingsSection title={title}>
       {data === null ? (
         version.error === null ? (
-          <div role="status" className="flex flex-col gap-2">
+          <div role="status" className="px-3 py-3 sm:px-4">
             <span className="sr-only">
               <T>Reading the changes…</T>
             </span>
-            <Skeleton className="h-24 w-full" />
+            <Skeleton className="h-10 w-full" />
           </div>
         ) : (
-          <p className="text-destructive-foreground text-sm">{version.error}</p>
+          <SettingsRow
+            title={gt("Could not load the changes")}
+            description={version.error}
+            control={
+              <Button size="xs" variant="outline" onClick={version.refresh}>
+                <RefreshCwIcon className={cn(version.isPending && "animate-spin")} />
+                <T>Retry</T>
+              </Button>
+            }
+          />
         )
       ) : changes.length === 0 ? (
-        <p className="text-muted-foreground text-sm">
-          <T>The same files as the version before it.</T>
-        </p>
+        <SettingsRow
+          title={gt("No changes")}
+          description={gt("The same as the version before it.")}
+        />
       ) : (
-        <div className="flex flex-col gap-3">
-          {changes.slice(0, shown).map((change) => (
-            <div
-              key={change.path}
-              className="overflow-auto rounded-lg border text-xs"
-              aria-label={gt("Changes to {path}", { path: change.path })}
-            >
-              <FileDiff
-                fileDiff={parseDiffFromFile(
-                  { name: change.path, contents: change.before ?? "" },
-                  { name: change.path, contents: change.after ?? "" },
-                )}
-                options={{
-                  diffStyle: "unified",
-                  theme: resolveDiffThemeName(resolvedTheme),
-                  overflow: "wrap",
-                  preferredHighlighter: PREFERRED_HIGHLIGHTER,
-                }}
-              />
-            </div>
-          ))}
-          {more > 0 ? (
-            <Button
-              variant="outline"
-              size="sm"
-              className="self-start"
-              onClick={() => setShown((count) => count + DIFFS_AT_ONCE)}
-            >
-              {gt("{count, plural, =1 {Show the next file} other {Show the next {count} files}}", {
-                count: more,
-              })}
-            </Button>
-          ) : null}
-        </div>
+        changesByPart(changes, (path) => factorySetupFileLabel(path, resolve)).map((part) => (
+          <SettingsRow
+            key={part.label}
+            title={part.label}
+            description={
+              part.kind === "added"
+                ? gt("Added in this version")
+                : part.kind === "removed"
+                  ? gt("Removed in this version")
+                  : gt("Changed in this version")
+            }
+          />
+        ))
       )}
     </SettingsSection>
   );

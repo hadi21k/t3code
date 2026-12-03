@@ -106,3 +106,10 @@ apps/web/src/components/ReopenClosedViewShortcut.tsx
 
 # Factory task changes in the right panel: the diff panel takes a checkout that is not a chat thread
 apps/web/src/components/DiffPanel.tsx
+
+# Factory forms use the scheduled task dialog's labelled field instead of a copy of it
+apps/web/src/components/settings/ScheduledTasksSettings.tsx
+
+# The factory setup is a Settings page, listed in the sidebar only while the factory is on
+# (its path, label and scope live in settingsSearch.ts, listed above)
+apps/web/src/components/settings/SettingsSidebarNav.tsx

@@ -6,7 +6,6 @@ import type {
   FactoryPriority,
   ProjectId,
 } from "@t3tools/contracts";
-import { squashAtomCommandFailure } from "@t3tools/client-runtime/state/runtime";
 import { FactoryRequestId } from "@t3tools/contracts";
 import { msg } from "gt-react";
 
@@ -14,14 +13,6 @@ import { randomUUID } from "~/lib/utils";
 
 /** One id per user action; a retry of that same action reuses it, so it never applies twice. */
 export const newFactoryRequestId = () => FactoryRequestId.make(randomUUID());
-
-/** What a failed factory command says: the server's own sentence when it sent one. */
-export function factoryFailureMessage(result: Parameters<typeof squashAtomCommandFailure>[0]) {
-  const failure = squashAtomCommandFailure(result);
-  return typeof failure === "object" && failure !== null && "message" in failure
-    ? String(failure.message)
-    : String(failure);
-}
 
 export const FACTORY_COLUMNS: ReadonlyArray<{
   readonly id: FactoryColumn;

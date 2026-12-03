@@ -15,13 +15,25 @@ import {
   readFactoryAgent,
   writeFactoryAgent,
 } from "@t3tools/shared/factoryAgentFile";
-import { T, useGT, useMessages, Var } from "gt-react";
-import { PlusIcon, TriangleAlertIcon } from "lucide-react";
-import { useState, type ReactNode } from "react";
+import { T, useGT, useMessages } from "gt-react";
+import { PlusIcon } from "lucide-react";
+import { type ReactNode, useState } from "react";
 
+import { SettingsRow, SettingsSection } from "~/components/settings/settingsLayout";
+import { Field } from "~/components/settings/ScheduledTasksSettings";
 import { Badge } from "~/components/ui/badge";
 import { Button } from "~/components/ui/button";
 import { Checkbox } from "~/components/ui/checkbox";
+import {
+  Dialog,
+  DialogClose,
+  DialogDescription,
+  DialogFooter,
+  DialogHeader,
+  DialogPanel,
+  DialogPopup,
+  DialogTitle,
+} from "~/components/ui/dialog";
 import { Input } from "~/components/ui/input";
 import { Label } from "~/components/ui/label";
 import {
@@ -36,7 +48,6 @@ import { Switch } from "~/components/ui/switch";
 import { Textarea } from "~/components/ui/textarea";
 import { toastManager } from "~/components/ui/toast";
 import { requestConfirmDialog } from "~/confirmDialog";
-import { cn } from "~/lib/utils";
 import { useServerConfigs } from "~/state/entities";
 
 import {
@@ -45,111 +56,131 @@ import {
   type FactoryAgentSummary,
   factoryAgentsOf,
   modeLabel,
+  factoryProblemArea,
+  factoryProblemText,
   splitFactoryAgentProblems,
 } from "./factorySetup.logic";
-import { FactoryModelPicker } from "./FactoryModelPicker";
+import { FactoryModelPicker, useFactoryModelName } from "./FactoryModelPicker";
 import { type FactorySave, FactoryProblemList } from "./FactoryProblemList";
+import { FactoryRowMenu, FieldProblem } from "./FactorySetupControls";
+import { factoryFailureToast } from "./factoryToast";
 import { useUnsavedChangesGuard } from "./useUnsavedChangesGuard";
 
-const NEW_AGENT = "\0new";
+/** The dialog's subject: an agent by name, or a new one. */
+type Editing = { readonly kind: "agent"; readonly name: string } | { readonly kind: "new" };
 
+/** The project's agents as settings rows; one agent is edited in a dialog, as Settings does. */
 export function FactoryAgentsPanel({
   environmentId,
   projectId,
   files,
   readOnly,
   save,
-  chosen,
-  onChoose,
-  refreshing,
 }: {
   readonly environmentId: EnvironmentId;
   readonly projectId: ProjectId;
   readonly files: ReadonlyArray<FactoryDefinitionFile>;
   readonly readOnly: boolean;
   readonly save: FactorySave;
-  /** Held by the page, so a save that reloads the files keeps the same agent open. */
-  readonly chosen: string | null;
-  readonly onChoose: (name: string | null) => void;
-  /** A save was written and its files are not here yet; the editor waits for them. */
-  readonly refreshing: boolean;
 }) {
   const gt = useGT();
   const agents = factoryAgentsOf(files);
   const uses = factoryAgentUses(files);
-  const selected =
-    chosen === NEW_AGENT || agents.some((entry) => entry.name === chosen)
-      ? (chosen ?? NEW_AGENT)
-      : (agents[0]?.name ?? NEW_AGENT);
-  const setSelected = onChoose;
-  const agent = agents.find((entry) => entry.name === selected) ?? null;
+  const [editing, setEditing] = useState<Editing | null>(null);
+  const modelName = useFactoryModelName(environmentId, projectId);
   const instanceServers = Object.keys(
     useServerConfigs().get(environmentId)?.settings.mcpServers ?? {},
   );
+  const agent =
+    editing?.kind === "agent"
+      ? (agents.find((entry) => entry.name === editing.name) ?? null)
+      : null;
+  const resolve = useMessages();
+  const removeAgent = async (entry: FactoryAgentSummary) => {
+    // The fixer's role comes from its own name, so nothing else holds it.
+    const heldBy = (uses.get(entry.name) ?? []).filter((use) => use.kind !== "fixer");
+    if (heldBy.length > 0) return refuseAgentInUse(gt, entry.name, heldBy, "remove");
+    const message = gt("Remove {agent}? Stages can no longer run it.", { agent: entry.name });
+    const confirmed =
+      (await requestConfirmDialog(message, { variant: "destructive" })) ?? window.confirm(message);
+    if (!confirmed) return;
+    const outcome = await save([{ path: entry.path, content: null }]);
+    if (outcome.kind !== "invalid") return;
+    const first = outcome.problems.find((problem) => problem.severity === "error");
+    factoryFailureToast(
+      gt("Could not remove {agent}", { agent: entry.name }),
+      first === undefined
+        ? gt("The setup would not work without it.")
+        : `${factoryProblemArea(first, resolve)}: ${factoryProblemText(first, resolve)}`,
+    );
+  };
 
   return (
-    <div className="grid gap-4 md:grid-cols-[17rem_minmax(0,1fr)]">
-      <section aria-label={gt("Agents")} className="flex flex-col gap-2">
-        <ul className="divide-y rounded-lg border">
-          {agents.map((entry) => (
-            <li key={entry.name}>
-              <button
-                type="button"
-                aria-current={entry.name === selected ? "true" : undefined}
-                onClick={() => setSelected(entry.name)}
-                className={cn(
-                  "flex w-full flex-col items-start gap-0.5 px-3 py-2.5 text-start text-sm hover:bg-accent/50 focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring",
-                  entry.name === selected && "bg-accent",
-                )}
-              >
-                <span className="flex w-full items-center gap-2">
-                  <span className="font-mono text-sm">{entry.name}</span>
-                  {entry.model === null ? null : (
-                    <span className="ms-auto truncate text-muted-foreground text-xs">
-                      {entry.model}
-                    </span>
-                  )}
-                </span>
-                <span className="line-clamp-2 text-muted-foreground text-xs">
-                  {entry.description}
-                </span>
-                <UseLine uses={uses.get(entry.name) ?? []} />
-              </button>
-            </li>
-          ))}
-        </ul>
+    <SettingsSection
+      title={gt("Agents")}
+      headerAction={
         <Button
-          variant="outline"
-          size="sm"
+          size="xs"
+          variant="ghost-muted"
           disabled={readOnly}
-          onClick={() => setSelected(NEW_AGENT)}
-          className="self-start"
+          onClick={() => setEditing({ kind: "new" })}
         >
-          <PlusIcon />
-          <T>Add agent</T>
+          <PlusIcon className="size-3" />
+          <T>New agent</T>
         </Button>
-      </section>
-      {refreshing ? (
-        <div role="status" className="flex items-center gap-2 p-4 text-muted-foreground text-sm">
-          <Spinner size="sm" />
-          <T>Loading the saved files…</T>
-        </div>
+      }
+    >
+      {agents.length === 0 ? (
+        <SettingsRow
+          title={gt("No agents")}
+          description={gt("Add the agents the workflow's stages run.")}
+        />
       ) : (
-        <AgentEditor
-          key={selected}
-          agent={selected === NEW_AGENT ? null : agent}
+        agents.map((entry) => (
+          <SettingsRow
+            key={entry.name}
+            title={entry.name}
+            description={entry.description}
+            status={<UseLine uses={uses.get(entry.name) ?? []} />}
+            control={
+              <>
+                {entry.model === null ? null : (
+                  <span className="truncate text-muted-foreground text-xs">
+                    {modelName(
+                      readFactoryAgent(entry.content).model ?? {
+                        instanceId: "",
+                        model: entry.model,
+                      },
+                    )}
+                  </span>
+                )}
+                <FactoryRowMenu
+                  label={gt("Actions for {agent}", { agent: entry.name })}
+                  readOnly={readOnly}
+                  onEdit={() => setEditing({ kind: "agent", name: entry.name })}
+                  onRemove={() => void removeAgent(entry)}
+                />
+              </>
+            }
+          />
+        ))
+      )}
+      {editing === null || (editing.kind === "agent" && agent === null) ? null : (
+        <AgentDialog
+          key={editing.kind === "new" ? "\0new" : editing.name}
+          agent={agent}
           agents={agents}
-          uses={selected === NEW_AGENT ? [] : (uses.get(selected) ?? [])}
+          uses={agent === null ? [] : (uses.get(agent.name) ?? [])}
           skills={factorySkillNames(files)}
           instanceServers={instanceServers}
           environmentId={environmentId}
           projectId={projectId}
           readOnly={readOnly}
           save={save}
-          onSaved={setSelected}
+          onClose={() => setEditing(null)}
         />
       )}
-    </div>
+    </SettingsSection>
   );
 }
 
@@ -167,18 +198,11 @@ const labelsOfUses = (uses: ReadonlyArray<FactoryAgentUse>, gt: ReturnType<typeo
 
 function UseLine({ uses }: { readonly uses: ReadonlyArray<FactoryAgentUse> }) {
   const gt = useGT();
-  if (uses.length === 0)
-    return (
-      <span className="text-muted-foreground/70 text-xs">
-        <T>Not used by any stage</T>
-      </span>
-    );
-  return (
-    <span className="text-muted-foreground text-xs">{labelsOfUses(uses, gt).join(" · ")}</span>
-  );
+  if (uses.length === 0) return <T>Not used by any stage</T>;
+  return <>{labelsOfUses(uses, gt).join(" · ")}</>;
 }
 
-function AgentEditor({
+function AgentDialog({
   agent,
   agents,
   uses,
@@ -188,7 +212,7 @@ function AgentEditor({
   projectId,
   readOnly,
   save,
-  onSaved,
+  onClose,
 }: {
   readonly agent: FactoryAgentSummary | null;
   readonly agents: ReadonlyArray<FactoryAgentSummary>;
@@ -199,7 +223,7 @@ function AgentEditor({
   readonly projectId: ProjectId;
   readonly readOnly: boolean;
   readonly save: FactorySave;
-  readonly onSaved: (name: string | null) => void;
+  readonly onClose: () => void;
 }) {
   const gt = useGT();
   const resolve = useMessages();
@@ -212,7 +236,7 @@ function AgentEditor({
   const [newServer, setNewServer] = useState("");
   const [busy, setBusy] = useState(false);
   const path = factoryAgentPath(name);
-  const { byField, other } = splitFactoryAgentProblems(problems, path);
+  const { byField, other } = splitFactoryAgentProblems(problems, path, resolve);
   const edit = (patch: Partial<FactoryAgentDraft>) =>
     setDraft((current) => ({ ...current, ...patch }));
   const toggle = (list: ReadonlyArray<string>, item: string, on: boolean) =>
@@ -226,18 +250,7 @@ function AgentEditor({
     !busy && (name !== (agent?.name ?? "") || JSON.stringify(draft) !== JSON.stringify(loaded)),
   );
 
-  const refuseInUse = (action: "remove" | "rename") => {
-    toastManager.add({
-      type: "error",
-      title:
-        action === "remove"
-          ? gt("{agent} is still in use, so it can't be removed.", { agent: agent?.name ?? "" })
-          : gt("{agent} is still in use, so it can't be renamed.", { agent: agent?.name ?? "" }),
-      description: gt("Used by: {uses}. Point them at another agent first.", {
-        uses: labelsOfUses(heldBy, gt).join(", "),
-      }),
-    });
-  };
+  const refuseInUse = (action: "rename") => refuseAgentInUse(gt, agent?.name ?? "", heldBy, action);
 
   const submit = async () => {
     if (!FACTORY_AGENT_NAME.test(name)) {
@@ -262,27 +275,11 @@ function AgentEditor({
     ]);
     setBusy(false);
     if (outcome.kind === "invalid") setProblems(outcome.problems);
-    else if (outcome.kind === "written") onSaved(name);
-  };
-
-  const remove = async () => {
-    if (agent === null) return;
-    if (heldBy.length > 0) return refuseInUse("remove");
-    const message = gt("Remove {agent}? Its file is removed from the setup.", {
-      agent: agent.name,
-    });
-    const confirmed =
-      (await requestConfirmDialog(message, { variant: "destructive" })) ?? window.confirm(message);
-    if (!confirmed) return;
-    setBusy(true);
-    const outcome = await save([{ path: agent.path, content: null }]);
-    setBusy(false);
-    if (outcome.kind === "invalid") setProblems(outcome.problems);
-    else if (outcome.kind === "written") onSaved(null);
+    else if (outcome.kind === "written") onClose();
   };
 
   const others = agents.filter((entry) => entry.name !== agent?.name);
-  // Names the file lists but the setup lacks stay visible, so they can be unticked.
+  // Names the agent lists but the setup lacks stay visible, so they can be unticked.
   const skillOptions = [...new Set([...skills, ...draft.skills])];
   const helperOptions = [...new Set([...others.map((entry) => entry.name), ...draft.canLaunch])];
   const servers = [...new Set([...instanceServers, ...draft.mcpServers])].toSorted();
@@ -294,372 +291,308 @@ function AgentEditor({
   );
 
   return (
-    <form
-      aria-label={isNew ? gt("New agent") : gt("Agent {name}", { name: agent.name })}
-      className="flex min-w-0 flex-col gap-4 rounded-xl border bg-card p-4 text-sm"
-      onSubmit={(event) => {
-        event.preventDefault();
-        void submit();
+    <Dialog
+      open
+      // A stray click outside would discard the unsaved draft; Escape and Cancel still close it.
+      disablePointerDismissal
+      onOpenChange={(open) => {
+        if (!open && !busy) onClose();
       }}
     >
-      <div className="flex flex-wrap items-start justify-between gap-2">
-        <div>
-          <h2 className="font-semibold text-base">
-            {isNew ? <T>New agent</T> : <span className="font-mono">{agent.name}</span>}
-          </h2>
-          <p className="text-muted-foreground text-xs">
-            <T>
-              Saved as{" "}
-              <code className="font-mono">
-                <Var>{path}</Var>
-              </code>
-            </T>
-          </p>
-        </div>
-        {isNew ? null : (
-          <Button
-            type="button"
-            variant="ghost-destructive"
-            size="sm"
-            disabled={readOnly || busy}
-            onClick={() => void remove()}
+      <DialogPopup className="max-w-2xl">
+        <DialogHeader>
+          <DialogTitle>
+            {isNew ? <T>New agent</T> : gt("Edit {agent}", { agent: agent.name })}
+          </DialogTitle>
+          <DialogDescription>
+            <T>An agent runs a stage of the workflow in its own thread.</T>
+          </DialogDescription>
+        </DialogHeader>
+        <DialogPanel>
+          <form
+            id="factory-agent-form"
+            aria-label={isNew ? gt("New agent") : gt("Agent {name}", { name: agent.name })}
+            onSubmit={(event) => {
+              event.preventDefault();
+              void submit();
+            }}
           >
-            <T>Remove agent</T>
-          </Button>
-        )}
-      </div>
-      {other.length > 0 ? <FactoryProblemList problems={other} /> : null}
-
-      <div className="grid gap-4 lg:grid-cols-2">
-        <Field
-          id="agent-name"
-          label={gt("Name")}
-          problems={nameProblem === null ? [] : [nameProblem]}
-        >
-          <Input
-            id="agent-name"
-            font="mono"
-            value={name}
-            readOnly={readOnly}
-            placeholder="reviewer"
-            aria-invalid={nameProblem !== null || undefined}
-            aria-describedby={nameProblem === null ? undefined : "agent-name-problem"}
-            onChange={(event) => setName(event.target.value)}
-          />
-        </Field>
-        <Field
-          id="agent-description"
-          label={gt("Role")}
-          hint={gt("One line")}
-          problems={byField.get("description")}
-        >
-          <Input
-            id="agent-description"
-            value={draft.description}
-            readOnly={readOnly}
-            placeholder={gt("Reviews the change against the task")}
-            aria-invalid={byField.has("description") || undefined}
-            aria-describedby={byField.has("description") ? "agent-description-problem" : undefined}
-            onChange={(event) => edit({ description: event.target.value })}
-          />
-        </Field>
-        <Field id="agent-model" label={gt("Model")} problems={byField.get("model")}>
-          {/* The picker's trigger takes no id, so the label and the problem attach to its group. */}
-          <div
-            id="agent-model"
-            role="group"
-            aria-labelledby="agent-model-label"
-            aria-describedby={byField.has("model") ? "agent-model-problem" : undefined}
-          >
-            <FactoryModelPicker
-              environmentId={environmentId}
-              projectId={projectId}
-              value={draft.model}
-              emptyLabel={gt("The project's default")}
-              resetLabel={gt("Use the project default")}
-              ariaLabel={gt("Model")}
-              readOnly={readOnly}
-              onChange={(model) => edit({ model })}
-            />
-          </div>
-        </Field>
-        <Field
-          id="agent-runtime"
-          label={gt("Permission asked for")}
-          hint={gt("May be capped here")}
-          problems={byField.get("runtimeMode")}
-        >
-          <Select
-            value={draft.runtimeMode}
-            disabled={readOnly}
-            onValueChange={(value) => edit({ runtimeMode: value ?? "" })}
-          >
-            <SelectTrigger
-              id="agent-runtime"
-              size="sm"
-              aria-invalid={byField.has("runtimeMode") || undefined}
-            >
-              <SelectValue>
-                {draft.runtimeMode === ""
-                  ? gt("The project's default")
-                  : modeLabel(draft.runtimeMode, resolve)}
-              </SelectValue>
-            </SelectTrigger>
-            <SelectPopup>
-              <SelectItem value="">{gt("The project's default")}</SelectItem>
-              {FACTORY_RUNTIME_MODES.map((mode) => (
-                <SelectItem key={mode.id} value={mode.id}>
-                  {resolve(mode.label)}
-                </SelectItem>
-              ))}
-            </SelectPopup>
-          </Select>
-        </Field>
-        <Field
-          id="agent-timeout"
-          label={gt("Time limit")}
-          hint={gt("Per attempt")}
-          problems={byField.get("timeout")}
-        >
-          <Input
-            id="agent-timeout"
-            value={draft.timeout}
-            readOnly={readOnly}
-            placeholder={gt("20 minutes")}
-            aria-invalid={byField.has("timeout") || undefined}
-            aria-describedby={byField.has("timeout") ? "agent-timeout-problem" : undefined}
-            onChange={(event) => edit({ timeout: event.target.value })}
-          />
-        </Field>
-        <div className="flex items-center gap-2 self-end pb-1.5">
-          <Switch
-            id="agent-plan"
-            checked={draft.interactionMode === "plan"}
-            disabled={readOnly}
-            onCheckedChange={(checked) => edit({ interactionMode: checked ? "plan" : "" })}
-          />
-          <Label htmlFor="agent-plan">
-            <T>Plan mode: read only, never edits</T>
-          </Label>
-        </div>
-      </div>
-
-      <Field
-        id="agent-instructions"
-        label={gt("Instructions")}
-        hint={gt("Markdown. The agent's own system instructions.")}
-        problems={byField.get("instructions")}
-      >
-        <Textarea
-          id="agent-instructions"
-          rows={10}
-          value={draft.instructions}
-          readOnly={readOnly}
-          aria-invalid={byField.has("instructions") || undefined}
-          aria-describedby={byField.has("instructions") ? "agent-instructions-problem" : undefined}
-          onChange={(event) => edit({ instructions: event.target.value })}
-        />
-      </Field>
-
-      <div className="grid gap-4 lg:grid-cols-2">
-        <CheckList
-          id="agent-disallowed-tools"
-          label={gt("Tools it may not use")}
-          hint={
-            draft.disallowedTools.length === 0
-              ? gt("None picked: every tool this instance has")
-              : undefined
-          }
-          options={[...FACTORY_BUILT_IN_TOOLS, ...extraRemoved]}
-          picked={draft.disallowedTools}
-          readOnly={readOnly}
-          problems={byField.get("disallowedTools")}
-          onToggle={(item, on) =>
-            edit({ disallowedTools: toggle(draft.disallowedTools, item, on) })
-          }
-        />
-        {draft.tools.length === 0 ? null : (
-          <CheckList
-            id="agent-tools"
-            label={gt("Only these tools")}
-            hint={gt("Untick them all to give it every tool this instance has")}
-            options={[...FACTORY_BUILT_IN_TOOLS, ...extraTools]}
-            picked={draft.tools}
-            readOnly={readOnly}
-            problems={byField.get("tools")}
-            onToggle={(item, on) => edit({ tools: toggle(draft.tools, item, on) })}
-          />
-        )}
-        <CheckList
-          id="agent-skills"
-          label={gt("Skills")}
-          hint={skills.length === 0 ? gt("No skills in the setup yet") : undefined}
-          options={skillOptions}
-          warn={(skill) => (skills.includes(skill) ? null : gt("Not among the setup's skills"))}
-          picked={draft.skills}
-          readOnly={readOnly}
-          problems={byField.get("skills")}
-          onToggle={(item, on) => edit({ skills: toggle(draft.skills, item, on) })}
-        />
-        <CheckList
-          id="agent-mcp"
-          label={gt("MCP servers")}
-          hint={gt("Servers set up on this instance; the files only name them")}
-          options={servers}
-          picked={draft.mcpServers}
-          readOnly={readOnly}
-          problems={byField.get("mcpServers")}
-          warn={(server) =>
-            instanceServers.includes(server) ? null : gt("Not set up on this instance")
-          }
-          onToggle={(item, on) => edit({ mcpServers: toggle(draft.mcpServers, item, on) })}
-          footer={
-            readOnly ? null : (
-              <div className="flex gap-2 pt-1">
-                <Input
-                  size="sm"
-                  aria-label={gt("Add an MCP server by name")}
-                  font="mono"
-                  value={newServer}
-                  placeholder="docs"
-                  onChange={(event) => setNewServer(event.target.value)}
-                />
-                <Button
-                  type="button"
-                  size="sm"
-                  variant="outline"
-                  disabled={newServer.trim() === "" || draft.mcpServers.includes(newServer.trim())}
-                  onClick={() => {
-                    edit({ mcpServers: [...draft.mcpServers, newServer.trim()] });
-                    setNewServer("");
-                  }}
+            <fieldset disabled={readOnly || busy} className="space-y-5">
+              {other.length > 0 ? <FactoryProblemList problems={other} /> : null}
+              <div className="grid gap-5 sm:grid-cols-2">
+                <Field label={gt("Name")} htmlFor="agent-name">
+                  <Input
+                    id="agent-name"
+                    value={name}
+                    placeholder="reviewer"
+                    aria-invalid={nameProblem !== null || undefined}
+                    onChange={(event) => setName(event.target.value)}
+                  />
+                  <FieldProblem problems={nameProblem === null ? [] : [nameProblem]} />
+                </Field>
+                <Field label={gt("Role")} hint={gt("One line")} htmlFor="agent-description">
+                  <Input
+                    id="agent-description"
+                    value={draft.description}
+                    placeholder={gt("Reviews the change against the task")}
+                    aria-invalid={byField.has("description") || undefined}
+                    onChange={(event) => edit({ description: event.target.value })}
+                  />
+                  <FieldProblem problems={byField.get("description")} />
+                </Field>
+                <Field label={gt("Model")}>
+                  <FactoryModelPicker
+                    environmentId={environmentId}
+                    projectId={projectId}
+                    value={draft.model}
+                    emptyLabel={gt("The project's default")}
+                    resetLabel={gt("Use the project default")}
+                    ariaLabel={gt("Model")}
+                    readOnly={readOnly}
+                    onChange={(model) => edit({ model })}
+                  />
+                  <FieldProblem problems={byField.get("model")} />
+                </Field>
+                <Field
+                  label={gt("Permission asked for")}
+                  hint={gt("May be capped here")}
+                  htmlFor="agent-runtime"
                 >
-                  <T>Add</T>
-                </Button>
+                  <Select
+                    value={draft.runtimeMode}
+                    onValueChange={(value) => edit({ runtimeMode: value ?? "" })}
+                  >
+                    <SelectTrigger
+                      id="agent-runtime"
+                      size="sm"
+                      aria-invalid={byField.has("runtimeMode") || undefined}
+                    >
+                      <SelectValue>
+                        {draft.runtimeMode === ""
+                          ? gt("The project's default")
+                          : modeLabel(draft.runtimeMode, resolve)}
+                      </SelectValue>
+                    </SelectTrigger>
+                    <SelectPopup>
+                      <SelectItem value="">{gt("The project's default")}</SelectItem>
+                      {FACTORY_RUNTIME_MODES.map((mode) => (
+                        <SelectItem key={mode.id} value={mode.id}>
+                          {resolve(mode.label)}
+                        </SelectItem>
+                      ))}
+                    </SelectPopup>
+                  </Select>
+                  <FieldProblem problems={byField.get("runtimeMode")} />
+                </Field>
+                <Field label={gt("Time limit")} hint={gt("Per attempt")} htmlFor="agent-timeout">
+                  <Input
+                    id="agent-timeout"
+                    value={draft.timeout}
+                    placeholder={gt("20 minutes")}
+                    aria-invalid={byField.has("timeout") || undefined}
+                    onChange={(event) => edit({ timeout: event.target.value })}
+                  />
+                  <FieldProblem problems={byField.get("timeout")} />
+                </Field>
+                <div className="flex items-center gap-2 self-end pb-1.5">
+                  <Switch
+                    id="agent-plan"
+                    checked={draft.interactionMode === "plan"}
+                    onCheckedChange={(checked) => edit({ interactionMode: checked ? "plan" : "" })}
+                  />
+                  <Label htmlFor="agent-plan">
+                    <T>Plan mode: read only, never edits</T>
+                  </Label>
+                </div>
               </div>
-            )
-          }
-        />
-        <CheckList
-          id="agent-helpers"
-          label={gt("Helpers it may launch")}
-          hint={others.length === 0 ? gt("No other agents yet") : gt("None by default")}
-          options={helperOptions}
-          warn={(helper) =>
-            helper === agent?.name
-              ? gt("Can't launch itself")
-              : agents.some((entry) => entry.name === helper)
-                ? null
-                : gt("No such agent")
-          }
-          picked={draft.canLaunch}
-          readOnly={readOnly}
-          problems={byField.get("canLaunch")}
-          onToggle={(item, on) => edit({ canLaunch: toggle(draft.canLaunch, item, on) })}
-        />
-      </div>
 
-      <p className="rounded-lg bg-muted/60 px-3 py-2 text-muted-foreground text-xs">
-        {gt(
-          "Its thread gets {tools, plural, =0 {{removed, plural, =0 {every tool this instance has} one {every tool but one} other {every tool but {removed}}}} one {only {tools} tool} other {only {tools} tools}}, {skills, plural, =0 {no skills of its own} one {{skills} skill} other {{skills} skills}}, {servers, plural, =0 {no MCP servers of its own} one {{servers} MCP server} other {{servers} MCP servers}} and may launch {helpers, plural, =0 {no helpers} one {{helpers} helper} other {{helpers} helpers}}.",
-          {
-            tools: draft.tools.length,
-            removed: draft.disallowedTools.length,
-            skills: draft.skills.length,
-            servers: draft.mcpServers.length,
-            helpers: draft.canLaunch.length,
-          },
-        )}
-      </p>
+              <Field
+                label={gt("Instructions")}
+                hint={gt("Markdown. The agent's own system instructions.")}
+                htmlFor="agent-instructions"
+              >
+                <Textarea
+                  id="agent-instructions"
+                  rows={10}
+                  value={draft.instructions}
+                  aria-invalid={byField.has("instructions") || undefined}
+                  onChange={(event) => edit({ instructions: event.target.value })}
+                />
+                <FieldProblem problems={byField.get("instructions")} />
+              </Field>
 
-      <div className="flex justify-end gap-2">
-        <Button type="submit" size="sm" disabled={readOnly || busy}>
-          {busy ? <Spinner size="sm" /> : null}
-          {isNew ? <T>Add agent</T> : <T>Save</T>}
-        </Button>
-      </div>
-    </form>
+              <CheckList
+                label={gt("Tools it may not use")}
+                hint={
+                  draft.disallowedTools.length === 0
+                    ? gt("None picked: every tool this instance has")
+                    : undefined
+                }
+                options={[...FACTORY_BUILT_IN_TOOLS, ...extraRemoved]}
+                picked={draft.disallowedTools}
+                problems={byField.get("disallowedTools")}
+                onToggle={(item, on) =>
+                  edit({ disallowedTools: toggle(draft.disallowedTools, item, on) })
+                }
+              />
+              {draft.tools.length === 0 ? null : (
+                <CheckList
+                  label={gt("Only these tools")}
+                  hint={gt("Untick them all to give it every tool this instance has")}
+                  options={[...FACTORY_BUILT_IN_TOOLS, ...extraTools]}
+                  picked={draft.tools}
+                  problems={byField.get("tools")}
+                  onToggle={(item, on) => edit({ tools: toggle(draft.tools, item, on) })}
+                />
+              )}
+              <CheckList
+                label={gt("Skills")}
+                hint={skills.length === 0 ? gt("No skills in the setup yet") : undefined}
+                options={skillOptions}
+                warn={(skill) =>
+                  skills.includes(skill) ? null : gt("Not among the setup's skills")
+                }
+                picked={draft.skills}
+                problems={byField.get("skills")}
+                onToggle={(item, on) => edit({ skills: toggle(draft.skills, item, on) })}
+              />
+              <CheckList
+                label={gt("MCP servers")}
+                hint={gt("Servers set up on this instance")}
+                options={servers}
+                picked={draft.mcpServers}
+                problems={byField.get("mcpServers")}
+                warn={(server) =>
+                  instanceServers.includes(server) ? null : gt("Not set up on this instance")
+                }
+                onToggle={(item, on) => edit({ mcpServers: toggle(draft.mcpServers, item, on) })}
+                footer={
+                  <div className="flex gap-2 pt-1">
+                    <Input
+                      size="sm"
+                      aria-label={gt("Add an MCP server by name")}
+                      value={newServer}
+                      placeholder="docs"
+                      onChange={(event) => setNewServer(event.target.value)}
+                    />
+                    <Button
+                      type="button"
+                      size="sm"
+                      variant="outline"
+                      disabled={
+                        newServer.trim() === "" || draft.mcpServers.includes(newServer.trim())
+                      }
+                      onClick={() => {
+                        edit({ mcpServers: [...draft.mcpServers, newServer.trim()] });
+                        setNewServer("");
+                      }}
+                    >
+                      <T>Add</T>
+                    </Button>
+                  </div>
+                }
+              />
+              <CheckList
+                label={gt("Helpers it may launch")}
+                hint={others.length === 0 ? gt("No other agents yet") : gt("None by default")}
+                options={helperOptions}
+                warn={(helper) =>
+                  helper === agent?.name
+                    ? gt("Can't launch itself")
+                    : agents.some((entry) => entry.name === helper)
+                      ? null
+                      : gt("No such agent")
+                }
+                picked={draft.canLaunch}
+                problems={byField.get("canLaunch")}
+                onToggle={(item, on) => edit({ canLaunch: toggle(draft.canLaunch, item, on) })}
+              />
+
+              <p className="text-muted-foreground text-xs">
+                {gt(
+                  "Its thread gets {tools, plural, =0 {{removed, plural, =0 {every tool this instance has} one {every tool but one} other {every tool but {removed}}}} one {only {tools} tool} other {only {tools} tools}}, {skills, plural, =0 {no skills of its own} one {{skills} skill} other {{skills} skills}}, {servers, plural, =0 {no MCP servers of its own} one {{servers} MCP server} other {{servers} MCP servers}} and may launch {helpers, plural, =0 {no helpers} one {{helpers} helper} other {{helpers} helpers}}.",
+                  {
+                    tools: draft.tools.length,
+                    removed: draft.disallowedTools.length,
+                    skills: draft.skills.length,
+                    servers: draft.mcpServers.length,
+                    helpers: draft.canLaunch.length,
+                  },
+                )}
+              </p>
+            </fieldset>
+          </form>
+        </DialogPanel>
+        <DialogFooter>
+          <DialogClose render={<Button variant="outline" size="sm" disabled={busy} />}>
+            <T>Cancel</T>
+          </DialogClose>
+          <Button type="submit" form="factory-agent-form" size="sm" disabled={readOnly || busy}>
+            {busy ? <Spinner size="sm" /> : null}
+            {isNew ? <T>Add agent</T> : <T>Save</T>}
+          </Button>
+        </DialogFooter>
+      </DialogPopup>
+    </Dialog>
   );
 }
 
-function Field({
-  id,
-  label,
-  hint,
-  problems,
-  children,
-}: {
-  readonly id: string;
-  readonly label: string;
-  readonly hint?: string | undefined;
-  readonly problems: ReadonlyArray<string> | undefined;
-  readonly children: ReactNode;
-}) {
-  return (
-    <div className="flex min-w-0 flex-col gap-1.5">
-      <Label htmlFor={id} id={`${id}-label`}>
-        {label}
-        {hint === undefined ? null : (
-          <span className="font-normal text-muted-foreground"> · {hint}</span>
-        )}
-      </Label>
-      {children}
-      {problems === undefined || problems.length === 0 ? null : (
-        <p
-          id={`${id}-problem`}
-          role="alert"
-          className="flex gap-1 text-destructive-foreground text-xs"
-        >
-          <TriangleAlertIcon aria-hidden className="mt-0.5 size-3 shrink-0" />
-          <span>{problems.join(" ")}</span>
-        </p>
-      )}
-    </div>
-  );
+/** Says who still names the agent, so the owner points them elsewhere first. */
+function refuseAgentInUse(
+  gt: ReturnType<typeof useGT>,
+  agent: string,
+  heldBy: ReadonlyArray<FactoryAgentUse>,
+  action: "remove" | "rename",
+) {
+  toastManager.add({
+    type: "error",
+    title:
+      action === "remove"
+        ? gt("{agent} is still in use, so it can't be removed.", { agent })
+        : gt("{agent} is still in use, so it can't be renamed.", { agent }),
+    description: gt("Used by: {uses}. Point them at another agent first.", {
+      uses: labelsOfUses(heldBy, gt).join(", "),
+    }),
+  });
 }
 
 function CheckList({
-  id,
   label,
   hint,
   options,
   picked,
-  readOnly,
   problems,
   warn,
   footer,
   onToggle,
 }: {
-  readonly id: string;
   readonly label: string;
   readonly hint?: string | undefined;
   readonly options: ReadonlyArray<string>;
   readonly picked: ReadonlyArray<string>;
-  readonly readOnly: boolean;
   readonly problems: ReadonlyArray<string> | undefined;
   readonly warn?: (item: string) => string | null;
   readonly footer?: ReactNode;
   readonly onToggle: (item: string, on: boolean) => void;
 }) {
   return (
-    <fieldset
-      className="flex min-w-0 flex-col gap-1.5"
-      aria-describedby={problems?.length ? `${id}-problem` : undefined}
-    >
-      <legend className="mb-1.5 font-medium text-sm">
-        {label}
+    <fieldset className="space-y-1.5">
+      <legend className="flex w-full items-baseline justify-between font-medium text-sm">
+        <span>{label}</span>
         {hint === undefined ? null : (
-          <span className="font-normal text-muted-foreground"> · {hint}</span>
+          <span className="font-normal text-2xs text-muted-foreground/80">{hint}</span>
         )}
       </legend>
       <div className="flex flex-wrap gap-x-4 gap-y-1.5">
         {options.map((item) => {
           const warning = warn?.(item) ?? null;
           return (
-            <label key={item} className="flex items-center gap-1.5 font-mono text-xs">
+            <label
+              key={item}
+              className="flex cursor-pointer items-center gap-2 text-xs has-data-disabled:cursor-default"
+            >
               <Checkbox
                 checked={picked.includes(item)}
-                disabled={readOnly}
                 onCheckedChange={(checked) => onToggle(item, checked === true)}
               />
               {item}
@@ -673,16 +606,7 @@ function CheckList({
         })}
       </div>
       {footer}
-      {problems === undefined || problems.length === 0 ? null : (
-        <p
-          id={`${id}-problem`}
-          role="alert"
-          className="flex gap-1 text-destructive-foreground text-xs"
-        >
-          <TriangleAlertIcon aria-hidden className="mt-0.5 size-3 shrink-0" />
-          <span>{problems.join(" ")}</span>
-        </p>
-      )}
+      <FieldProblem problems={problems} />
     </fieldset>
   );
 }

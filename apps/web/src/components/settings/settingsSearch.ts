@@ -19,6 +19,7 @@ import type { ResolvedSettingsScope } from "./settingsScope";
 
 export type SettingsPath =
   | "/settings/projects"
+  | "/settings/factory"
   | "/settings/general"
   | "/settings/diagnostics"
   | "/settings/voice"
@@ -99,6 +100,7 @@ export interface SettingsSearchAvailability {
 export const SETTINGS_SECTION_LABELS: Readonly<Record<SettingsPath, string>> = {
   "/settings/diagnostics": msg("Diagnostics"),
   "/settings/projects": msg("Projects"),
+  "/settings/factory": msg("Factory", { $context: "settings page of the software factory" }),
   "/settings/general": msg("General"),
   "/settings/appearance": msg("Appearance"),
   "/settings/chat": msg("Chat"),
@@ -164,7 +166,12 @@ const ALL_SETTINGS_NAV_GROUPS: ReadonlyArray<SettingsNavGroup> = [
   },
   {
     heading: msg("Code"),
-    paths: ["/settings/projects", "/settings/source-control", "/settings/worktrees"],
+    paths: [
+      "/settings/projects",
+      "/settings/factory",
+      "/settings/source-control",
+      "/settings/worktrees",
+    ],
   },
   {
     heading: msg("Connections"),
@@ -177,16 +184,33 @@ const ALL_SETTINGS_NAV_GROUPS: ReadonlyArray<SettingsNavGroup> = [
   },
 ];
 
-const SETTINGS_NAV_GROUPS_WITHOUT_SECRETS = ALL_SETTINGS_NAV_GROUPS.map((group) => ({
-  ...group,
-  paths: group.paths.filter((path) => path !== "/settings/secrets"),
-}));
+const navGroupsWithout = (hidden: ReadonlySet<SettingsPath>) =>
+  ALL_SETTINGS_NAV_GROUPS.map((group) => ({
+    ...group,
+    paths: group.paths.filter((path) => !hidden.has(path)),
+  }));
 
-/** Sidebar groups; Secrets shows only when some environment's server enables secret providers. */
-export function settingsNavGroups(hasSecretProvidersEnvironment: boolean) {
-  return hasSecretProvidersEnvironment
-    ? ALL_SETTINGS_NAV_GROUPS
-    : SETTINGS_NAV_GROUPS_WITHOUT_SECRETS;
+const SETTINGS_NAV_GROUPS_BY_HIDDEN = {
+  none: ALL_SETTINGS_NAV_GROUPS,
+  secrets: navGroupsWithout(new Set(["/settings/secrets"])),
+  factory: navGroupsWithout(new Set(["/settings/factory"])),
+  both: navGroupsWithout(new Set(["/settings/secrets", "/settings/factory"])),
+} as const;
+
+/**
+ * Sidebar groups; Secrets shows only when some environment's server enables secret providers,
+ * and Factory only while some environment has the Software Factory switched on.
+ */
+export function settingsNavGroups(hasSecretProvidersEnvironment: boolean, hasFactory = false) {
+  return SETTINGS_NAV_GROUPS_BY_HIDDEN[
+    hasSecretProvidersEnvironment
+      ? hasFactory
+        ? "none"
+        : "factory"
+      : hasFactory
+        ? "secrets"
+        : "both"
+  ];
 }
 
 export function keybindingSearchAnchorId<Command extends KeybindingCommand>(command: Command) {
@@ -1598,6 +1622,7 @@ const SEARCH_ITEMS_BY_ID = new Map(SETTINGS_SEARCH_ITEMS.map((item) => [item.id,
 const SETTINGS_CATEGORY_SCOPES: Readonly<Record<SettingsPath, SettingsSearchScope | null>> = {
   "/settings/diagnostics": "environment",
   "/settings/projects": "project",
+  "/settings/factory": "project",
   "/settings/general": null,
   "/settings/voice": null,
   "/settings/appearance": null,

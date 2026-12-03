@@ -66,9 +66,9 @@ vi.mock(import("~/state/factory"), () => ({
     createStarter: { permissionAtom: () => allowed } as never,
   } as never,
 }));
-vi.mock(import("~/state/query"), async (original) => ({
+vi.mock(import("./factoryFailure"), async (original) => ({
   ...(await original()),
-  useEnvironmentQuery: (() => ({
+  useFactoryQuery: (() => ({
     data: state.board,
     error: null,
     failure: null,
@@ -147,6 +147,52 @@ const board = () => (
 );
 
 describe("FactoryBoard", () => {
+  it("keeps a long title to two lines beside two badges, with the count on the meta line", async () => {
+    // A 1440-wide window less the app sidebar, as the board gets it in the app.
+    await browserPage.viewport(1184, 900);
+    const title = "Remove the old coupon banner";
+    setup([
+      {
+        ...card(3, "done"),
+        title,
+        failed: true,
+        stageLabel: "Rejected",
+        criteria: { passed: 1, total: 1 },
+      },
+      { ...card(4, "done"), stageLabel: "Merged", criteria: { passed: 1, total: 1 } },
+      {
+        ...card(5, "needs-you"),
+        title: "Show the cart total with tax",
+        stageLabel: "Waiting for your approval",
+        criteria: { passed: 1, total: 1 },
+      },
+    ]);
+    await using screen = await render(board());
+    const link = screen.getByRole("link", { name: title });
+    await expect.element(link).toBeVisible();
+    const element = link.element() as HTMLElement;
+    const lineHeight = Number.parseFloat(getComputedStyle(element).lineHeight);
+    expect(element.getBoundingClientRect().height).toBeLessThanOrEqual(lineHeight * 2 + 1);
+    for (const key of ["SH-3", "SH-4", "SH-5"]) {
+      const cardElement = screen.getByTestId(`factory-card-${key}`).element();
+      const keyText = [...cardElement.querySelectorAll("span")].find(
+        (node) => node.textContent === key,
+      );
+      const keyMiddle = (node: Element | null | undefined) => {
+        const box = node?.getBoundingClientRect();
+        return box === undefined ? -1 : box.top + box.height / 2;
+      };
+      // The count sits on the key's line on every card; state badges sit under the title, whole.
+      const count = cardElement.querySelector('[aria-label$="acceptance criteria passed"]');
+      expect(Math.abs(keyMiddle(count) - keyMiddle(keyText))).toBeLessThan(4);
+      const titleBottom = cardElement.querySelector("a")?.getBoundingClientRect().bottom ?? 0;
+      const badges = [...cardElement.querySelectorAll('[data-slot="badge"]')];
+      expect(badges.length).toBeGreaterThan(0);
+      for (const badge of badges)
+        expect(badge.getBoundingClientRect().top).toBeGreaterThanOrEqual(titleBottom - 1);
+    }
+  });
+
   it("sends a Backlog card dropped on Ready as a move to Ready", async () => {
     await browserPage.viewport(2000, 900);
     setup([card(1, "backlog")]);
@@ -168,7 +214,12 @@ describe("FactoryBoard", () => {
     );
     {
       await using screen = await render(board());
-      await expect.element(screen.getByText("factory.yaml is not valid YAML.")).toBeVisible();
+      await expect
+        .element(screen.getByText("The factory setup has a problem, so new tasks can't start."))
+        .toBeVisible();
+      await expect
+        .element(screen.getByText("factory.yaml is not valid YAML."))
+        .not.toBeInTheDocument();
       await expect
         .element(screen.getByRole("button", { name: "Create a starter setup" }))
         .not.toBeInTheDocument();

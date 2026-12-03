@@ -1,18 +1,29 @@
 import { useDraggable } from "@dnd-kit/core";
 import type {
+  ContextMenuItem,
   EnvironmentId,
   FactoryCard as FactoryCardData,
   FactoryColumn,
 } from "@t3tools/contracts";
 import { Link } from "@tanstack/react-router";
-import { ClockIcon, EllipsisIcon, XIcon } from "lucide-react";
+import {
+  CheckIcon,
+  CircleAlertIcon,
+  CirclePlayIcon,
+  ClockIcon,
+  EllipsisIcon,
+  XIcon,
+} from "lucide-react";
 import { T, useGT, useMessages } from "gt-react";
 
 import { Badge } from "~/components/ui/badge";
 import { Button } from "~/components/ui/button";
 import { Menu, MenuItem, MenuPopup, MenuTrigger } from "~/components/ui/menu";
+import { Tooltip, TooltipPopup, TooltipTrigger } from "~/components/ui/tooltip";
+import { contextMenuSourceOf } from "~/contextMenuSource";
 import { useClientSettings } from "~/hooks/useSettings";
 import { cn } from "~/lib/utils";
+import { readLocalApi } from "~/localApi";
 import { formatUpcomingTimestamp } from "~/timestampFormat";
 
 import { FACTORY_PRIORITIES, FACTORY_STOP_REASON_WORDS } from "./factoryBoard.logic";
@@ -66,15 +77,21 @@ export function FactoryPriorityBarsIcon({
 /** What follows the pointer during a drag; the card itself stays in its column, dimmed. */
 export function FactoryCardPreview({ card }: { readonly card: FactoryCardData }) {
   return (
-    <div className="flex w-64 cursor-grabbing flex-col gap-1.5 rounded-lg border bg-card px-2.5 py-2 text-sm shadow-lg">
-      <div className="flex items-center gap-1.5">
+    <div className="flex w-64 cursor-grabbing flex-col gap-1 rounded-md bg-accent px-3 py-2.5 text-sm">
+      <span className="leading-snug">{card.title}</span>
+      <div className="flex items-center gap-2 text-muted-foreground text-xs">
+        <span className="tabular-nums">{card.key}</span>
         <FactoryPriorityBars priority={card.priority} />
-        <span className="font-mono text-muted-foreground text-xs">{card.key}</span>
       </div>
-      <span className="font-medium leading-snug">{card.title}</span>
     </div>
   );
 }
+
+/** The menu button rests hidden and shows on row hover or focus, above the row's link. */
+const MENU_SLOT_CLASS =
+  "relative z-10 inline-flex shrink-0 opacity-0 transition-opacity focus-within:opacity-100 group-hover/factory-card:opacity-100 has-[[data-popup-open]]:opacity-100 pointer-coarse:opacity-100";
+
+type FactoryCardAction = "move-ready" | "move-backlog" | "archive";
 
 export function FactoryCard({
   card,
@@ -82,6 +99,7 @@ export function FactoryCard({
   projectKey,
   pending,
   disabled,
+  offline,
   onMove,
   onArchive,
 }: {
@@ -91,6 +109,8 @@ export function FactoryCard({
   /** A move of this card waits for the server. */
   readonly pending: boolean;
   readonly disabled: boolean;
+  /** The connection is down: the actions wait, and say why. */
+  readonly offline: boolean;
   readonly onMove: (card: FactoryCardData, to: FactoryColumn) => void;
   readonly onArchive: (card: FactoryCardData) => void;
 }) {
@@ -105,9 +125,64 @@ export function FactoryCard({
     disabled,
   });
   const movable = card.column === "backlog" || card.column === "ready";
+  const hasActions = movable || archivable;
   // The title link is the card's one tab stop and moving by keyboard is the menu below, so the
   // card keeps its own role instead of the drag library's button.
   const { role: _role, tabIndex: _tabIndex, ...dragAttributes } = attributes;
+
+  const run = (action: FactoryCardAction) => {
+    if (action === "move-ready") onMove(card, "ready");
+    else if (action === "move-backlog") onMove(card, "backlog");
+    else onArchive(card);
+  };
+  const showContextMenu = async (event: React.MouseEvent) => {
+    const api = readLocalApi();
+    if (!hasActions || disabled || api === undefined) return;
+    event.preventDefault();
+    const items: Array<ContextMenuItem<FactoryCardAction>> = [];
+    if (card.column === "backlog") items.push({ id: "move-ready", label: gt("Move to Ready") });
+    if (card.column === "ready")
+      items.push({ id: "move-backlog", label: gt("Move back to Backlog") });
+    if (archivable) items.push({ id: "archive", label: gt("Archive") });
+    const action = await api.contextMenu
+      .show(items, { x: event.clientX, y: event.clientY }, contextMenuSourceOf(event))
+      .catch(() => null);
+    if (action !== null) run(action);
+  };
+
+  const menuButton = (
+    <Menu>
+      <MenuTrigger
+        render={
+          <Button
+            size="icon-micro"
+            variant="ghost-muted"
+            disabled={disabled}
+            aria-label={gt("Actions for {key}", { key: card.key })}
+          />
+        }
+      >
+        <EllipsisIcon />
+      </MenuTrigger>
+      <MenuPopup align="end">
+        {card.column === "backlog" ? (
+          <MenuItem onClick={() => run("move-ready")}>
+            <T>Move to Ready</T>
+          </MenuItem>
+        ) : card.column === "ready" ? (
+          <MenuItem onClick={() => run("move-backlog")}>
+            <T>Move back to Backlog</T>
+          </MenuItem>
+        ) : null}
+        {archivable ? (
+          <MenuItem onClick={() => run("archive")}>
+            <T>Archive</T>
+          </MenuItem>
+        ) : null}
+      </MenuPopup>
+    </Menu>
+  );
+
   return (
     <article
       ref={setNodeRef}
@@ -115,77 +190,100 @@ export function FactoryCard({
       {...listeners}
       aria-roledescription={gt("Task card")}
       data-testid={`factory-card-${card.key}`}
+      onContextMenu={(event) => void showContextMenu(event)}
       className={cn(
-        "flex flex-col gap-1.5 rounded-lg border bg-card px-2.5 py-2 text-sm shadow-xs/5 [content-visibility:auto] [contain-intrinsic-size:auto_84px]",
+        "group/factory-card relative flex flex-col gap-1 rounded-md px-3 py-2.5 text-sm [contain-intrinsic-size:auto_64px] [content-visibility:auto] hover:bg-accent/60 has-[a:focus-visible]:ring-1 has-[a:focus-visible]:ring-inset has-[a:focus-visible]:ring-ring",
         movable && !disabled ? "cursor-grab" : "cursor-default",
         (isDragging || pending) && "opacity-45",
       )}
     >
-      <div className="flex items-center gap-1.5">
-        <FactoryPriorityBars priority={card.priority} />
-        <span className="font-mono text-muted-foreground text-xs">{card.key}</span>
-        {card.failed ? (
-          <Badge variant="error" size="sm" className="ms-auto">
-            <XIcon aria-hidden />
-            <T context="task marker: the run failed">Failed</T>
-          </Badge>
-        ) : null}
-        {movable || archivable ? (
-          <Menu>
-            <MenuTrigger
-              render={
-                <Button
-                  size="icon-micro"
-                  variant="ghost-muted"
-                  className={card.failed ? undefined : "ms-auto"}
-                  disabled={disabled}
-                  aria-label={gt("Actions for {key}", { key: card.key })}
-                />
-              }
-            >
-              <EllipsisIcon />
-            </MenuTrigger>
-            <MenuPopup align="end">
-              {card.column === "backlog" ? (
-                <MenuItem onClick={() => onMove(card, "ready")}>
-                  <T>Move to Ready</T>
-                </MenuItem>
-              ) : card.column === "ready" ? (
-                <MenuItem onClick={() => onMove(card, "backlog")}>
-                  <T>Move back to Backlog</T>
-                </MenuItem>
-              ) : null}
-              {archivable ? (
-                <MenuItem onClick={() => onArchive(card)}>
-                  <T>Archive</T>
-                </MenuItem>
-              ) : null}
-            </MenuPopup>
-          </Menu>
-        ) : null}
-      </div>
       <Link
         to="/projects/$projectKey/factory/$number"
         params={{ projectKey, number: String(card.number) }}
         search={{ env: environmentId }}
-        className="font-medium leading-snug text-foreground hover:underline"
+        className="min-w-0 text-foreground leading-snug outline-none after:absolute after:inset-0"
       >
         {card.title}
       </Link>
-      {card.stageLabel === null ? null : (
-        <div className="flex items-center gap-1.5 text-primary text-xs">
-          <span aria-hidden className="size-1.5 rounded-full bg-current" />
-          {card.stageLabel}
+      {/* Over the corner, so the title keeps the row's full width as in the issue rows. */}
+      <div className="absolute end-1.5 top-1.5 z-10">
+        {hasActions ? (
+          offline ? (
+            <Tooltip>
+              <TooltipTrigger render={<span className={MENU_SLOT_CLASS} />}>
+                {menuButton}
+              </TooltipTrigger>
+              <TooltipPopup>
+                <T>Reconnect this environment to change tasks.</T>
+              </TooltipPopup>
+            </Tooltip>
+          ) : (
+            <span className={MENU_SLOT_CLASS}>{menuButton}</span>
+          )
+        ) : null}
+      </div>
+      <div className="flex items-start gap-2 text-muted-foreground text-xs">
+        {/* Under the title, never beside it; a state too long for a narrow column goes on. */}
+        <div className="flex min-w-0 flex-1 flex-wrap items-center gap-x-2 gap-y-1">
+          <span className="shrink-0 tabular-nums">{card.key}</span>
+          <FactoryPriorityBars priority={card.priority} />
+          {/* A failed run's own state ("Rejected") already says so in red with its X. */}
+          {card.failed && card.stageLabel === null ? (
+            <Badge variant="error" size="sm">
+              <XIcon aria-hidden />
+              <T context="task marker: the run failed">Failed</T>
+            </Badge>
+          ) : null}
+          {card.stageLabel === null ? null : (
+            <Badge
+              variant={
+                card.failed
+                  ? "error"
+                  : card.column === "done"
+                    ? "success"
+                    : card.column === "needs-you"
+                      ? "warning"
+                      : "info"
+              }
+              size="sm"
+            >
+              {card.failed ? (
+                <XIcon aria-hidden />
+              ) : card.column === "done" ? (
+                <CheckIcon aria-hidden />
+              ) : (
+                <CirclePlayIcon aria-hidden />
+              )}
+              {card.stageLabel}
+            </Badge>
+          )}
+          {card.labels.map((label) => (
+            <Badge key={label} variant="outline" size="sm">
+              {label}
+            </Badge>
+          ))}
         </div>
-      )}
+        {card.criteria.total > 0 ? (
+          <span
+            aria-label={gt("{passed} of {total} acceptance criteria passed", {
+              passed: card.criteria.passed,
+              total: card.criteria.total,
+            })}
+            className="shrink-0 pt-px tabular-nums"
+          >
+            {card.criteria.passed}/{card.criteria.total}
+          </span>
+        ) : null}
+      </div>
       {card.attention?.reason === undefined ? null : (
-        <div className="text-muted-foreground text-xs">
+        <div className="flex items-center gap-1.5 text-warning-foreground text-xs">
+          <CircleAlertIcon aria-hidden className="size-3 shrink-0" />
           {gt("Why: {reason}", { reason: m(FACTORY_STOP_REASON_WORDS[card.attention.reason]) })}
         </div>
       )}
       {card.waitingUntil === null ? null : (
         <div className="flex items-center gap-1.5 text-muted-foreground text-xs">
-          <ClockIcon aria-hidden className="size-3" />
+          <ClockIcon aria-hidden className="size-3 shrink-0" />
           {gt("Paused until {time}", {
             time: formatUpcomingTimestamp(
               card.waitingUntil,
@@ -197,26 +295,6 @@ export function FactoryCard({
           })}
         </div>
       )}
-      {card.labels.length > 0 || card.criteria.total > 0 ? (
-        <div className="flex flex-wrap items-center gap-1">
-          {card.labels.map((label) => (
-            <Badge key={label} variant="outline" size="sm">
-              {label}
-            </Badge>
-          ))}
-          {card.criteria.total > 0 ? (
-            <span
-              aria-label={gt("{passed} of {total} acceptance criteria passed", {
-                passed: card.criteria.passed,
-                total: card.criteria.total,
-              })}
-              className="ms-auto text-muted-foreground text-xs tabular-nums"
-            >
-              {card.criteria.passed}/{card.criteria.total}
-            </span>
-          ) : null}
-        </div>
-      ) : null}
     </article>
   );
 }
