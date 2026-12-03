@@ -578,7 +578,14 @@ export const factoryTask = (port: FactoryStepPort["Service"], version: 1 | 2 | 3
           yield* event(p, runId, `ev:retried-at-once:${stage.name}:${n}:${k}:${i}`, {
             kind: "stage.retried",
             actor: "factory",
-            data: { stage: stage.name, title: stage.title, iteration: n, cause, wait: null },
+            data: {
+              stage: stage.name,
+              title: stage.title,
+              iteration: n,
+              cause,
+              causeKind: "died",
+              wait: null,
+            },
           });
         }
         if (tried.outcome === "done") {
@@ -642,6 +649,7 @@ export const factoryTask = (port: FactoryStepPort["Service"], version: 1 | 2 | 3
               retry: retries,
               of: MACHINE_WAITS.length,
               cause: tried.reason,
+              causeKind: tried.cause,
               wait,
             },
           });

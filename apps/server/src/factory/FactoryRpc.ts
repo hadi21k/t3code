@@ -14,6 +14,7 @@ import {
   type FactoryDefinitionHistoryResult,
   type FactoryDefinitionImportInput,
   type FactoryDefinitionReadResult,
+  type FactoryReports,
   type FactoryDefinitionRestoreInput,
   type FactoryDefinitionSaveInput,
   type FactoryDefinitionSaveResult,
@@ -53,6 +54,8 @@ import * as FactoryDefinitions from "./FactoryDefinitions.ts";
 import * as FactoryStore from "./FactoryStore.ts";
 import * as FactoryTaskFiles from "./FactoryTaskFiles.ts";
 import * as FactoryTasks from "./FactoryTasks.ts";
+import * as FactoryFileStore from "./record/FactoryFileStore.ts";
+import * as FactoryRunRecord from "./record/FactoryRunRecord.ts";
 import * as FactoryChanges from "./run/FactoryChanges.ts";
 import * as FactoryRuns from "./run/FactoryRuns.ts";
 import * as FactoryRunStore from "./run/FactoryRunStore.ts";
@@ -89,6 +92,11 @@ export class FactoryRpc extends Context.Service<
     readonly readDefinition: (input: {
       readonly projectId: ProjectId;
     }) => Effect.Effect<FactoryDefinitionReadResult, FactoryRequestError>;
+    /** The board's reports from the run record (D40), over the board's window. */
+    readonly reports: (input: {
+      readonly projectId: ProjectId;
+      readonly days?: number;
+    }) => Effect.Effect<FactoryReports, FactoryRequestError>;
     readonly saveDefinition: (
       input: FactoryDefinitionSaveInput,
       session: FactoryTasks.FactorySession,
@@ -159,6 +167,7 @@ const make = Effect.gen(function* () {
   const board = yield* FactoryBoard.FactoryBoard;
   const runs = yield* FactoryRuns.FactoryRuns;
   const changes = yield* FactoryChanges.FactoryChanges;
+  const record = yield* FactoryRunRecord.FactoryRunRecord;
 
   // A storage failure is not the client's to handle; it surfaces as a defect in the server log.
   const orDieOnStore = <A, R>(
@@ -416,6 +425,12 @@ const make = Effect.gen(function* () {
       const location = yield* readableSetup(input.projectId);
       return yield* orDieOnStore(definitions.read(location));
     }),
+    reports: Effect.fn("FactoryRpc.reports")(function* (input) {
+      yield* readableSetup(input.projectId);
+      return yield* record
+        .reports(input.projectId, input.days ?? FactoryBoard.OWNER_STOP_DAYS)
+        .pipe(Effect.orDie);
+    }),
     saveDefinition: Effect.fn("FactoryRpc.saveDefinition")(function* (input, session) {
       return yield* writeDefinition(
         "factory.definition.save",
@@ -535,7 +550,12 @@ const layerRunsStarted = Layer.effectDiscard(
 export const layerForTest = Layer.effect(FactoryRpc, make);
 
 /** The factory module with its own services; the rest comes from the server. */
-export const layer = Layer.merge(Layer.effect(FactoryRpc, make), layerRunsStarted).pipe(
+export const layer = Layer.mergeAll(
+  Layer.effect(FactoryRpc, make),
+  layerRunsStarted,
+  FactoryRunRecord.layerSettle,
+).pipe(
+  Layer.provideMerge(FactoryRunRecord.layer.pipe(Layer.provide(FactoryFileStore.layer))),
   Layer.provide(FactoryTasks.layer.pipe(Layer.provide(FactoryTaskFiles.layer))),
   Layer.provide(FactoryBoard.layer.pipe(Layer.provide(FactoryRunView.layer))),
   Layer.provide(FactoryChanges.layer),

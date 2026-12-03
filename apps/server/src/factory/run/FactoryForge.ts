@@ -1,5 +1,6 @@
 import { type ProjectId, pullRequestConversationThreads } from "@t3tools/contracts";
 import * as Context from "effect/Context";
+import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
@@ -129,6 +130,7 @@ export const layer = Layer.effect(
           path: comment.path,
           line: null,
           url: comment.url,
+          createdAt: comment.createdAt,
         }));
         const threads: ReadonlyArray<ReviewComment> = pullRequestConversationThreads(activity)
           .filter((thread) => !thread.isResolved)
@@ -140,10 +142,26 @@ export const layer = Layer.effect(
               path: thread.path,
               line: thread.line,
               url: comment.url,
+              createdAt: comment.createdAt,
             })),
           );
+        // The first review, resolved threads included: resolving one does not undo the wait.
+        const reviewTimes = [
+          ...activity.comments
+            .filter((comment) => comment.kind !== "issue-comment")
+            .map((comment) => comment.createdAt),
+          ...pullRequestConversationThreads(activity).flatMap((thread) =>
+            thread.comments.map((comment) => comment.createdAt),
+          ),
+        ].toSorted();
         return {
           state: detail.state,
+          times: {
+            createdAt: detail.createdAt,
+            firstReviewAt: reviewTimes[0] ?? null,
+            mergedAt: detail.mergedAt,
+            closedAt: detail.closedAt,
+          },
           comments: [...conversation, ...threads].filter(
             (comment) => !known.has(comment.id) && comment.body.trim().length > 0,
           ),
@@ -165,6 +183,10 @@ export interface FakePullRequest {
   state: "open" | "merged" | "closed";
   readonly commits: Array<string>;
   readonly comments: Array<ReviewComment>;
+  /** The forge's own times, as a script sets them; `createdAt` is set when it opens. */
+  createdAt?: string;
+  mergedAt?: string | null;
+  closedAt?: string | null;
   /** Actions anyone asked of it; the factory must never ask to merge or comment. */
   readonly actions: Array<string>;
 }
@@ -258,6 +280,7 @@ export const layerFake = (file: string | null) =>
             state: "open",
             commits: [commit.commit],
             comments: [],
+            createdAt: DateTime.formatIso(yield* DateTime.now),
             actions: [],
           };
           yield* save({ next: number + 1, pullRequests: [...state.pullRequests, created] });
@@ -273,9 +296,22 @@ export const layerFake = (file: string | null) =>
             });
           }
           const known = new Set(seen);
+          const reviewTimes = found.comments
+            .flatMap((comment) => (comment.createdAt === undefined ? [] : [comment.createdAt]))
+            .toSorted();
           return {
             state: found.state,
             comments: found.comments.filter((comment) => !known.has(comment.id)),
+            ...(found.createdAt === undefined
+              ? {}
+              : {
+                  times: {
+                    createdAt: found.createdAt,
+                    firstReviewAt: reviewTimes[0] ?? null,
+                    mergedAt: found.mergedAt ?? null,
+                    closedAt: found.closedAt ?? null,
+                  },
+                }),
           };
         }),
       });

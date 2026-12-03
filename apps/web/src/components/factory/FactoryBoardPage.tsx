@@ -19,6 +19,7 @@ import {
 } from "@t3tools/contracts";
 import { Link, useNavigate } from "@tanstack/react-router";
 import {
+  ChartColumnIcon,
   CircleCheckBigIcon,
   CircleDashedIcon,
   CirclePlayIcon,
@@ -359,6 +360,21 @@ export function FactoryBoard({
 
   const headerActions = (
     <>
+      <Button
+        variant="ghost-muted"
+        size="sm"
+        disabled={state === null}
+        render={
+          <Link
+            to="/projects/$projectKey/factory/reports"
+            params={{ projectKey }}
+            search={{ env: environmentId }}
+          />
+        }
+      >
+        <ChartColumnIcon />
+        <T context="opens the factory's reports">Reports</T>
+      </Button>
       <Button
         variant="ghost-muted"
         size="sm"

@@ -10,6 +10,8 @@ import type * as PullRequests from "../../pullRequest/PullRequestService.ts";
 import { WorkflowBuiltIns } from "../../workflows/WorkflowRuntime.ts";
 import * as FactoryStore from "../FactoryStore.ts";
 import * as FactoryTaskFiles from "../FactoryTaskFiles.ts";
+import * as FactoryFileStore from "../record/FactoryFileStore.ts";
+import * as FactoryRunRecord from "../record/FactoryRunRecord.ts";
 import * as FactoryForge from "./FactoryForge.ts";
 import * as FactoryRunStore from "./FactoryRunStore.ts";
 import { FactoryStepPort } from "./FactoryStepPort.ts";
@@ -45,7 +47,12 @@ export const FactoryBuiltIns = Layer.effect(
     return [factoryTask(port, 1), factoryTask(port, 2), factoryTask(port, 3), factoryTask(port, 4)];
   }),
 ).pipe(
-  Layer.provide(Port.layer.pipe(Layer.provide(FactoryTaskFiles.layer))),
+  Layer.provide(
+    Port.layer.pipe(
+      Layer.provide(FactoryTaskFiles.layer),
+      Layer.provide(FactoryRunRecord.layer.pipe(Layer.provide(FactoryFileStore.layer))),
+    ),
+  ),
   Layer.provide(forgeLayer),
   Layer.provideMerge(FactoryRunStore.layer),
   Layer.provideMerge(FactoryStore.layer),

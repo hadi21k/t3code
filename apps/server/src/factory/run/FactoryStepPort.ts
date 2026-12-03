@@ -153,12 +153,21 @@ export interface ReviewComment {
   readonly path: string | null;
   readonly line: number | null;
   readonly url: string | null;
+  /** When the forge says it was written. Absent in looks journaled before it. */
+  readonly createdAt?: string;
 }
 
 export interface PullRequestLook {
   readonly state: "open" | "merged" | "closed";
   /** Comments not in the `seen` list it was given. */
   readonly comments: ReadonlyArray<ReviewComment>;
+  /** The forge's own times for the pull request, for its waits (D40). Absent in older looks. */
+  readonly times?: {
+    readonly createdAt: string;
+    readonly firstReviewAt: string | null;
+    readonly mergedAt: string | null;
+    readonly closedAt: string | null;
+  };
 }
 
 export interface ApprovalRecord {

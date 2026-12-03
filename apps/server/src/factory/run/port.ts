@@ -16,6 +16,7 @@ import { ProcessRunner } from "../../processRunner.ts";
 import * as ServerSettings from "../../serverSettings.ts";
 import { FactoryStore } from "../FactoryStore.ts";
 import { FactoryTaskFiles } from "../FactoryTaskFiles.ts";
+import { FactoryRunRecord } from "../record/FactoryRunRecord.ts";
 import { commitIdentityCommands, identityFromForgeUser, identityToSet } from "./commitIdentity.ts";
 import { coordinatorStageOf, fixerStageOf, pluginSkillsOf, stageLaunchOf } from "./agentProfile.ts";
 import { diffRangeOf, worktreePathOf } from "./FactoryChanges.ts";
@@ -85,7 +86,21 @@ export const layer = Layer.effect(
     const adapters = yield* ProviderAdapterRegistry.ProviderAdapterRegistryV2;
     const fileSystem = yield* FileSystem.FileSystem;
     const path = yield* Path.Path;
+    const record = yield* FactoryRunRecord;
     const factoryHome = path.join(config.stateDir, "factory");
+    /** The run record is kept beside the run (D40); a failure to keep it never fails a stage. */
+    const keep = <E>(what: string, effect: Effect.Effect<unknown, E>) =>
+      effect.pipe(
+        Effect.asVoid,
+        Effect.catchCause((cause) =>
+          Effect.logWarning(`The factory could not record ${what}`, { cause }),
+        ),
+      );
+    const headOf = (cwd: string) =>
+      runner.run({ command: "git", args: ["rev-parse", "HEAD"], cwd }).pipe(
+        Effect.map((out) => (Number(out.code ?? 1) === 0 ? out.stdout.trim() : null)),
+        Effect.orElseSucceed(() => null),
+      );
     const nowIso = Effect.map(DateTime.now, DateTime.formatIso);
 
     const frozenOf = Effect.fn("FactoryStepPort.frozen")(function* (
@@ -452,10 +467,20 @@ export const layer = Layer.effect(
           }
         }
       }),
-      recordStage: Effect.fn("FactoryStepPort.recordStage")(function* (p, runId, step, record) {
+      recordStage: Effect.fn("FactoryStepPort.recordStage")(function* (p, runId, step, result) {
+        const startedAt = yield* record
+          .stageStart(runId, result.stage, result.iteration)
+          .pipe(Effect.orElseSucceed(() => null));
         yield* runs
-          .recordStage(FactoryTaskId.make(p.taskId), runId, step, record, yield* nowIso)
+          .recordStage(
+            FactoryTaskId.make(p.taskId),
+            runId,
+            step,
+            result,
+            startedAt ?? (yield* nowIso),
+          )
           .pipe(Effect.mapError(failed("record a stage result")));
+        yield* keep("the run", record.sweep(p.taskId, runId));
       }),
       runChecks: Effect.fn("FactoryStepPort.runChecks")(
         function* (p, runId, step, worktree, check, definition) {
@@ -464,6 +489,17 @@ export const layer = Layer.effect(
             worktree,
             path.join(factoryHome, "logs", p.taskId, runId),
             step.replaceAll(":", "-"),
+          );
+          yield* keep(
+            "the check runs",
+            record.recordChecks({
+              taskId: p.taskId,
+              runId,
+              step,
+              commit: yield* headOf(worktree),
+              onBase: false,
+              commands: results,
+            }),
           );
           const passed = results.every((result) => !result.required || result.exitCode === 0);
           return { outcome: passed ? ("pass" as const) : ("fail" as const), commands: results };
@@ -514,6 +550,17 @@ export const layer = Layer.effect(
             `baseline-${commit.slice(0, 12)}`,
           ).pipe(
             Effect.ensuring(git(["worktree", "remove", "--force", folder]).pipe(Effect.ignore)),
+          );
+          yield* keep(
+            "the base check runs",
+            record.recordChecks({
+              taskId: p.taskId,
+              runId,
+              step: `baseline:${check}:${commit.slice(0, 12)}`,
+              commit,
+              onBase: true,
+              commands,
+            }),
           );
           const run: BaselineRun = { commit, commands };
           yield* fileSystem.makeDirectory(path.dirname(cached), { recursive: true }).pipe(
@@ -620,7 +667,17 @@ export const layer = Layer.effect(
       }),
       lookPullRequest: Effect.fn("FactoryStepPort.lookPullRequest")(
         function* (p, pullRequest, seen) {
-          return yield* forge.look(ProjectId.make(p.projectId), pullRequest, seen);
+          const look = yield* forge.look(ProjectId.make(p.projectId), pullRequest, seen);
+          yield* keep(
+            "the pull request",
+            record.recordPullRequest({
+              taskId: p.taskId,
+              step: "pr",
+              number: pullRequest.number,
+              look,
+            }),
+          );
+          return look;
         },
       ),
       runEnded: Effect.fn("FactoryStepPort.runEnded")(function* (p, end) {
@@ -645,6 +702,7 @@ export const layer = Layer.effect(
         yield* runs
           .finishTask(taskId, end.id, event)
           .pipe(Effect.mapError(failed("record the run's end")));
+        yield* keep("the run", record.sweep(p.taskId, end.id));
       }),
     });
   }),

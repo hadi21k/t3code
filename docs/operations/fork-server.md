@@ -123,6 +123,14 @@ Settings → Labs → **Factory commit author** is the name and email on the fac
 
 Each project's factory setup (agents, workflow, checks, skills) is kept in the server's database, on the volume, with every version. A project whose repository has a `.factory/` folder gets that folder as its first version the first time the factory reads the project; after that the folder is never read, so editing or removing it changes nothing on the server. Change a setup on the project's Setup page; its History section shows each version, returns to an earlier one, and exports or imports a whole setup as one file, for a backup or to move it to another project or server.
 
+## Factory run record
+
+Every factory task run is recorded in the database beside its history: each agent turn and check with its real start and end, the commits it started and ended on, its tokens and cost, and every tool call; the time spent waiting for you, for a run slot, on the pull request and on machine retries; and the findings and check results with their commits. Tokens and cost come from each turn's Claude session file under `/data/home/.claude`; Claude writes a session's cost when its process ends, a few minutes after the turn, and the server fills it in then. Cost is Claude's own figure at API prices, so it compares setups fairly on a subscription too.
+
+Each turn's session files are copied to `/data/t3/userdata/factory/files/tasks/<task>/sessions/` and, like the record, are never deleted. The board's Reports page shows where time and cost go, why tasks stopped, the first-pass rate and the data volume's free space; watch that figure, since nothing is pruned.
+
+To read the record directly, run `t3 factory query "<sql>"` in the container (or `node apps/server/src/bin.ts factory query --base-dir <home> "<sql>"` in a checkout). It opens the database read-only, so a write is refused. The views `factory_view_steps`, `factory_view_tool_calls`, `factory_view_waits`, `factory_view_stops`, `factory_view_evidence`, `factory_view_outcomes` and `factory_view_runs` hold the record.
+
 ## Moving to a new image
 
 A database migrated by a newer build may not open in an older one, so copy the volume first, with the container stopped (a copy of a running database can be inconsistent):
