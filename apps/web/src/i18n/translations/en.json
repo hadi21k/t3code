@@ -5751,7 +5751,7 @@
   "64ceee53e1f478c9": "Used by: {uses}. Point them at another agent first.",
   "22c397a445211514": "Use lowercase letters, digits and hyphens, starting with a letter, up to 40 characters.",
   "5421b1c3ba1e16d2": "Another agent is already called {name}.",
-  "2a5b6c7cab0d2d86": "Remove {agent}? Its file is deleted from {folder}/.",
+  "84303c603fe7181c": "Remove {agent}? Its file is removed from the setup.",
   "cec92ee36a918fdd": "New agent",
   "7011aa04a3535baf": "Agent {name}",
   "3070a60b00ad489a": "Name",
@@ -5772,8 +5772,8 @@
   "81b1be2513ff1663": "None picked: every tool this instance has",
   "e685d876ca08bed3": "Only these tools",
   "443831b7e76fe6ed": "Untick them all to give it every tool this instance has",
-  "3e90360e13242d88": "No skills in {folder} yet",
-  "66a6c4e925ec629b": "Not in the skills folder",
+  "1167782d4b52eec1": "No skills in the setup yet",
+  "05e38f9969672069": "Not among the setup's skills",
   "724baefb1716842b": "MCP servers",
   "693ca4253367a4b4": "Servers set up on this instance; the files only name them",
   "3079cdff9b296bdd": "Not set up on this instance",
@@ -5833,14 +5833,21 @@
   "d6ac83847c78350d": "Its tasks and history are kept. Turn it back on to see the board again.",
   "016fc4a26ac153e4": "Turn the factory back on",
   "589b9a36bab44752": "No factory in this project yet",
-  "58315368c19241fa": [
+  "8d7be87d74190119": [
     "Turn the factory on to keep a board of tasks for ",
     {
       "i": 1,
       "k": "_gt_value_1",
       "v": "v"
     },
-    ". Its setup lives in the project's .factory folder."
+    ". A",
+    " ",
+    {
+      "i": 2,
+      "k": "_gt_value_2",
+      "v": "v"
+    },
+    " folder in the project becomes its first setup."
   ],
   "a3fcfe564a827271": "Use the factory in this project",
   "2c87fc8dae878c91": "The board could not be loaded",
@@ -5957,30 +5964,21 @@
   "67543ebeea44d935": "Only on this instance",
   "5d7e133f7eaf32f9": "These overrides name something the setup no longer has, so they do nothing: {names}",
   "6ceda43d183b2a2e": "Model per agent",
-  "0d808f6252c09d46": "Repository: {model}",
-  "8c7994fe6a5cdaf1": "Repository: project default",
-  "d689a11154db5524": "Same as the repository",
-  "603ea5818d269b08": "Use the repository's model for {agent}",
+  "98236b3594965acc": "Setup: {model}",
+  "f5bf6a7fb6edc6fa": "Setup: project default",
+  "1cf190ec3255ebf1": "Same as the setup",
+  "838bef2f1c323590": "Use the setup's model for {agent}",
   "600a43361d212a9d": "Model for {agent} on this instance",
   "81a075d3d8ceb479": "Gates",
   "39e36af29747bd62": "This workflow has no gates.",
-  "66b36e676df96869": "On in the repository. It can't be switched off here.",
-  "eda44ea28eda43a9": "Off in the repository. Switch it on for tasks here.",
+  "a74a2ae92f90cad7": "On in the setup. It can't be switched off here.",
+  "8601ca665df82039": "Off in the setup. Switch it on for tasks here.",
   "b3919d3efbfd83d4": "Runs",
   "45efb1e6d581208e": "Permission cap",
   "c975ba5baa1aad49": "only lower than {mode}",
   "f30ee16d61d7ac3a": "Don't start Ready tasks on their own here",
-  "b588c5fbac30dc80": [
-    "Overrides apply over a working setup. Fix the problems in ",
-    {
-      "i": 1,
-      "k": "_gt_value_1",
-      "v": "v"
-    },
-    " ",
-    "first."
-  ],
-  "064d8dbfca36ea30": "These settings stay on this instance and are never written to the repository, so colleagues never get them. They may change models and make the factory stricter, never looser. New tasks start with them; running tasks keep what they started with.",
+  "0bdeec1db714bbe9": "Overrides apply over a working setup. Set one up first.",
+  "31ac79aedb1d5415": "These settings stay on this instance and are never part of the setup or its exports, so colleagues never get them. They may change models and make the factory stricter, never looser. New tasks start with them; running tasks keep what they started with.",
   "56e21bb8c0ec5bae": "Save on this instance",
   "6e2b8f21f2660c29": "Switch project",
   "984bd678f8e10b30": "Factory breadcrumb",
@@ -5996,10 +5994,43 @@
     ". Tasks keep running there; the board catches up when the connection is back."
   ],
   "651b5d088caaf202": "Not saved. The setup would not work with this change:",
+  "c4a7e76628bef7dd": "Imported by the factory from the project's {folder} folder",
+  "247475d4ce4deeed": "Kept by the factory from the version tasks last ran with",
+  "68b9c95b41543ff4": "Starter setup made by you",
+  "aa7d35833e052ccd": "Saved by you",
+  "9246f65540819719": "Brought back by you from an earlier version",
+  "4d1a1470416d813c": "Imported by you from a file",
+  "6985ad495bd241b6": "Could not import the setup",
+  "b76364668f387c78": "{name} is not a factory setup exported from T3 Code.",
+  "97b2a1c04c8cfa71": "The setup in that file does not load",
+  "234e9f9f9926a874": "Setup imported",
+  "ad2139e209eb7851": "Version {ordinal} is now in use for new tasks.",
+  "018dae3cfd5d810d": "Could not return to version {ordinal}",
+  "49fa2ddc00f42c4a": "The setup changed since this page loaded it. Reload, then try again.",
+  "18eaa6f1529a9ec0": "Tasks already started keep the version they started with.",
+  "842322184c453e40": "Changes in version {ordinal}",
+  "7276334cefa6ad8e": "Changes to {path}",
+  "18ef6cbd7719f92b": "{count, plural, =1 {Show the next file} other {Show the next {count} files}}",
+  "84cf6da9518c7111": "Import from a file",
+  "b3dd865a998ef4bb": "Export",
+  "c0e7ef85fc603872": "Loading the versions…",
+  "7a64ab5f239c6321": "The versions could not be read.",
+  "d127f26d5bae862d": [
+    "Version ",
+    {
+      "i": 1,
+      "k": "_gt_value_1",
+      "v": "v"
+    }
+  ],
+  "0c7c9a0fa37c3200": "In use",
+  "41905c776784a67e": "Show changes",
+  "c63b877b2c4ee1ea": "Return to this version",
+  "6af9077ec8f2d293": "Reading the changes…",
+  "ef0da9b4c023fe22": "The same files as the version before it.",
   "cd8a931be8c507ee": "You're offline. Nothing was saved. Try again once you're reconnected.",
   "eb4153d6443b93a3": "Could not save the setup",
-  "18a1b52a4e283bb6": "Saved to {folder}/. Not committed.",
-  "ad2139e209eb7851": "Version {ordinal} is now in use for new tasks.",
+  "a6ef603f6133096f": "Setup saved",
   "d447c231ae2d256e": "Setup sections",
   "c0ba3f6756b09f30": "Unsaved changes",
   "3c382764fadc07e1": "Setup files",
@@ -6008,72 +6039,38 @@
   "03ba083307022f0c": "Turn it on from the board to set it up.",
   "3a834554ccca5223": "The factory setup could not be read.",
   "bbe8a29f9960c15c": "The setup could not be read again. What is shown may be out of date.",
-  "ab4cc4acc3ac805f": "Files changed on disk",
-  "cc0bc1c6a434ca01": [
-    "Someone changed ",
-    {
-      "i": 1,
-      "k": "_gt_value_1",
-      "v": "v"
-    },
-    " since this page loaded it, so nothing was saved. Reload to see their changes, then make yours again."
-  ],
+  "b70f7a142b9cbc91": "The setup changed",
+  "91b10c9037991cc4": "Someone changed this setup since this page loaded it, so nothing was saved. Reload to see their changes, then make yours again.",
   "c8e5d8e9e51be6fb": "Reload",
   "9e82db7e79fd33c6": "You can look at this setup but not change it: saving needs permission to run commands on this environment, since the files hold the commands the factory runs.",
-  "132f9d9feaef5131": [
-    "This project has no ",
-    {
-      "i": 1,
-      "k": "_gt_value_1",
-      "v": "v"
-    },
-    " folder yet"
-  ],
-  "98139c6218139f94": "Start from a starter setup: the default workflow, its agents, and checks for this project. It is saved to the folder and not committed, and you can change any of it here.",
+  "63eb6a2c3a959698": "This project has no factory setup yet",
+  "f5b3c7bb76847b77": "Start from a starter setup: the default workflow, its agents, and checks for this project. Or import a setup exported from another project. T3 Code keeps it, not the repository, and you can change any of it here.",
   "0f76a2ffa2f2a770": "Agents",
   "3ab361f02f6be0a0": "Workflow and checks",
   "3eb35178792076c4": "Only on this instance",
-  "933f771457a94605": [
-    "Saves to",
-    " ",
+  "d2983dd9c9b1713f": "History",
+  "e4ad1c68c55fcb1a": "No working version yet",
+  "2431d2377bf50025": [
+    "Version ",
     {
-      "t": "code",
       "i": 1,
-      "c": {
-        "i": 2,
-        "k": "_gt_value_2",
-        "v": "v"
-      }
-    },
-    " ",
-    "· no working version yet"
-  ],
-  "cea79eff419242a1": [
-    "Saves to",
-    " ",
-    {
-      "t": "code",
-      "i": 1,
-      "c": {
-        "i": 2,
-        "k": "_gt_value_2",
-        "v": "v"
-      }
-    },
-    " ",
-    "· version ",
-    {
-      "i": 3,
-      "k": "_gt_value_3",
+      "k": "_gt_value_1",
       "v": "v"
     },
     " in use"
   ],
-  "040e96d9134459e0": "Not committed. Review the diff and commit it yourself; the app never commits.",
   "ada67a74029ee634": "Review the check commands before the first task runs.",
   "d855b397e8ef5bad": "The factory runs them in every task's worktree. Where this project has type check, test or lint scripts they are used; otherwise a placeholder stands in for your own.",
   "6909eec8cd0c4eca": "Review checks",
-  "2a3e20ce9757498c": "The files on disk have a problem, so new tasks use the last working version.",
+  "4be4db1c134c846e": [
+    "The project's ",
+    {
+      "i": 1,
+      "k": "_gt_value_1",
+      "v": "v"
+    },
+    " folder could not be imported, so its tasks can't start. Fix it in the repository, then reload."
+  ],
   "525b111188a8b4a1": "Edited",
   "5601350626e8cfe9": "Does not load",
   "f0a212aadfe1257b": "Loading the editor…",
@@ -6086,13 +6083,12 @@
   "240ff553cade415a": "The factory talks to this agent; answer it on the task.",
   "abce8ae92e40465f": "This project already has a setup, so nothing was written.",
   "14158d59b478c4d6": "Could not create the starter setup",
-  "d690b2c85da04fdf": "Starter setup saved. Not committed.",
+  "0f2c3881bbfffa3e": "Starter setup saved",
   "af339380c7693bfc": "Review its check commands before the first task runs.",
   "b217c3f69fdddbe6": "Create a starter setup",
   "ecb6002848bee9d2": "Changes and pull request",
   "0ab9a0e5e2d5cfdb": "No changes yet on {branch}",
   "8a0ca8c50c67774c": "{count, plural, =1 {1 file changed} other {{count} files changed}} on {branch}",
-  "6af9077ec8f2d293": "Reading the changes…",
   "ce081249d5a41aba": "The changes could not be read.",
   "762c19e8fd7022a0": "No pull request yet. The factory opens one after review passes.",
   "d28e2eed48e75706": [

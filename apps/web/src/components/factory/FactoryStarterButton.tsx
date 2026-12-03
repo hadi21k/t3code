@@ -14,8 +14,8 @@ import { factoryFailureMessage, newFactoryRequestId } from "./factoryBoard.logic
 import { factoryFailureToast } from "./factoryToast";
 
 /**
- * Writes a starter setup into a project with no definition folder. The server refuses once the
- * folder exists, so a second click or another device's click changes nothing.
+ * Stores a starter setup for a project that has none. The server refuses once it has one, so a
+ * second click or another device's click changes nothing.
  */
 export function FactoryStarterButton({
   environmentId,
@@ -29,7 +29,7 @@ export function FactoryStarterButton({
   readonly projectId: ProjectId;
   readonly offline: boolean;
   readonly size?: "xs" | "sm";
-  /** Runs after a write, and after a refusal that found the folder already there. */
+  /** Runs after a write, and after a refusal that found a setup already there. */
   readonly onCreated: () => void;
   /** Offered on the success toast, where the owner reviews the starter's checks. */
   readonly review?: { readonly label: string; readonly onClick: () => void };
@@ -76,7 +76,7 @@ export function FactoryStarterButton({
     }
     toastManager.add({
       type: "success",
-      title: gt("Starter setup saved. Not committed."),
+      title: gt("Starter setup saved"),
       description: gt("Review its check commands before the first task runs."),
       ...(review === undefined
         ? {}

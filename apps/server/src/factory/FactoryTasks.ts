@@ -147,7 +147,7 @@ const make = Effect.gen(function* () {
     }),
     create: Effect.fn("FactoryTasks.create")(function* (project, input, session) {
       const row = yield* enabledProject(project.projectId);
-      // New tasks wait in Backlog unless the setup on disk, read now, is valid and sends them on.
+      // New tasks wait in Backlog unless the project's setup is valid and sends them on.
       const check = yield* definitions.refresh({
         projectId: project.projectId,
         workspaceRoot: project.workspaceRoot,
@@ -384,14 +384,13 @@ const make = Effect.gen(function* () {
           started: false,
         };
       if (decision.to === "ready") {
-        // The folder is read again just before a task may start, so a fresh edit counts.
         const project = yield* projectOf(task.projectId);
         const check = yield* definitions.refresh({
           projectId: task.projectId,
           workspaceRoot: project.workspaceRoot,
           folder: row.folder,
         });
-        // As the approved board shows it: while the folder on disk has a problem, nothing starts.
+        // As the approved board shows it: while the project has no working setup, nothing starts.
         if (!check.valid)
           return yield* new FactoryRequestError({
             reason: "setup-problem",
@@ -493,7 +492,7 @@ const make = Effect.gen(function* () {
           if (Option.isNone(version))
             return yield* new FactoryRequestError({
               reason: "setup-problem",
-              message: `Overrides need a working setup to check them against. Fix ${row.value.folder}/ first.`,
+              message: "Overrides need a working setup to check them against. Set one up first.",
             });
           const decision = decideFactoryOverrides(
             input.patch.overrides,

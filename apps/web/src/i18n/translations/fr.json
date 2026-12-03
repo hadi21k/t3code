@@ -5750,7 +5750,7 @@
   "64ceee53e1f478c9": "Utilisé par : {uses}. Attribuez-les d'abord à un autre agent.",
   "22c397a445211514": "Utilise des minuscules, des chiffres et des tirets, en commençant par une lettre, jusqu'à 40 caractères.",
   "5421b1c3ba1e16d2": "Un autre agent s'appelle déjà {name}.",
-  "2a5b6c7cab0d2d86": "Supprimer {agent} ? Son fichier est effacé de {folder}/.",
+  "84303c603fe7181c": "Supprimer {agent} ? Son fichier est retiré de la configuration.",
   "cec92ee36a918fdd": "Nouvel agent",
   "7011aa04a3535baf": "Agent {name}",
   "3070a60b00ad489a": "Nom",
@@ -5771,8 +5771,8 @@
   "81b1be2513ff1663": "Aucun choisi : tous les outils de cette instance",
   "e685d876ca08bed3": "Uniquement ces outils",
   "443831b7e76fe6ed": "Décochez-les tous pour lui donner tous les outils de cette instance",
-  "3e90360e13242d88": "Pas encore de skills dans {folder}",
-  "66a6c4e925ec629b": "Absent du dossier des skills",
+  "1167782d4b52eec1": "Pas encore de skills dans la configuration",
+  "05e38f9969672069": "Absent des skills de la configuration",
   "724baefb1716842b": "Serveurs MCP",
   "693ca4253367a4b4": "Serveurs configurés sur cette instance ; les fichiers ne font que les nommer",
   "3079cdff9b296bdd": "Non configuré sur cette instance",
@@ -5832,14 +5832,20 @@
   "d6ac83847c78350d": "Ses tâches et son historique sont conservés. Réactivez-la pour revoir le tableau.",
   "016fc4a26ac153e4": "Réactiver la factory",
   "589b9a36bab44752": "Pas encore de factory dans ce projet",
-  "58315368c19241fa": [
-    "Active la factory pour tenir un tableau de tâches pour ",
+  "8d7be87d74190119": [
+    "Activez la factory pour tenir un tableau des tâches de ",
     {
       "i": 1,
       "k": "_gt_value_1",
       "v": "v"
     },
-    ". Son setup se trouve dans le dossier .factory du projet."
+    ". Un dossier ",
+    {
+      "i": 2,
+      "k": "_gt_value_2",
+      "v": "v"
+    },
+    " dans le projet devient sa première configuration."
   ],
   "a3fcfe564a827271": "Utiliser la factory dans ce projet",
   "2c87fc8dae878c91": "Impossible de charger le tableau",
@@ -5954,30 +5960,21 @@
   "67543ebeea44d935": "Uniquement sur cette instance",
   "5d7e133f7eaf32f9": "Ces surcharges désignent quelque chose que le setup n'a plus, elles ne font donc rien : {names}",
   "6ceda43d183b2a2e": "Modèle par agent",
-  "0d808f6252c09d46": "Dépôt : {model}",
-  "8c7994fe6a5cdaf1": "Dépôt : valeur par défaut du projet",
-  "d689a11154db5524": "Comme dans le dépôt",
-  "603ea5818d269b08": "Utiliser le modèle du dépôt pour {agent}",
+  "98236b3594965acc": "Configuration : {model}",
+  "f5bf6a7fb6edc6fa": "Configuration : valeur par défaut du projet",
+  "1cf190ec3255ebf1": "Comme la configuration",
+  "838bef2f1c323590": "Utiliser le modèle de la configuration pour {agent}",
   "600a43361d212a9d": "Modèle pour {agent} sur cette instance",
   "81a075d3d8ceb479": "Gates",
   "39e36af29747bd62": "Ce workflow n'a pas de Gates.",
-  "66b36e676df96869": "Activé dans le dépôt. Impossible de le désactiver ici.",
-  "eda44ea28eda43a9": "Désactivé dans le dépôt. Active-le pour les tâches ici.",
+  "a74a2ae92f90cad7": "Activée dans la configuration. Impossible de la désactiver ici.",
+  "8601ca665df82039": "Désactivée dans la configuration. Activez-la ici pour les tâches.",
   "b3919d3efbfd83d4": "Exécutions",
   "45efb1e6d581208e": "Plafond de permission",
   "c975ba5baa1aad49": "uniquement en dessous de {mode}",
   "f30ee16d61d7ac3a": "Ne pas démarrer toutes seules les tâches Prêtes ici",
-  "b588c5fbac30dc80": [
-    "Les remplacements s'appliquent à une configuration qui fonctionne. Corrigez d'abord les problèmes dans ",
-    {
-      "i": 1,
-      "k": "_gt_value_1",
-      "v": "v"
-    },
-    " ",
-    "."
-  ],
-  "064d8dbfca36ea30": "Ces réglages restent sur cette instance et ne sont jamais écrits dans le dépôt, tes collègues ne les reçoivent donc jamais. Ils peuvent changer les modèles et rendre la factory plus stricte, jamais plus permissive. Les nouvelles tâches démarrent avec eux ; les tâches en cours gardent ce avec quoi elles ont démarré.",
+  "0bdeec1db714bbe9": "Les remplacements s'appliquent sur une configuration qui fonctionne. Créez-en une d'abord.",
+  "31ac79aedb1d5415": "Ces réglages restent sur cette instance et ne font jamais partie de la configuration ni de ses exports, donc vos collègues ne les reçoivent jamais. Ils peuvent changer les modèles et rendre la factory plus stricte, jamais plus souple. Les nouvelles tâches démarrent avec eux ; les tâches en cours gardent ce avec quoi elles ont démarré.",
   "56e21bb8c0ec5bae": "Enregistrer sur cette instance",
   "6e2b8f21f2660c29": "Changer de projet",
   "984bd678f8e10b30": "Fil d'Ariane de la factory",
@@ -5993,10 +5990,43 @@
     ". Les tâches continuent de s'y exécuter ; le tableau se met à jour au retour de la connexion."
   ],
   "651b5d088caaf202": "Non enregistré. Le setup ne fonctionnerait pas avec ce changement :",
+  "c4a7e76628bef7dd": "Importée par la factory depuis le dossier {folder} du projet",
+  "247475d4ce4deeed": "Conservée par la factory depuis la version avec laquelle les tâches ont tourné en dernier",
+  "68b9c95b41543ff4": "Configuration de départ créée par vous",
+  "aa7d35833e052ccd": "Enregistrée par vous",
+  "9246f65540819719": "Rétablie par vous depuis une version antérieure",
+  "4d1a1470416d813c": "Importée par vous depuis un fichier",
+  "6985ad495bd241b6": "Impossible d'importer la configuration",
+  "b76364668f387c78": "{name} n'est pas une configuration de factory exportée depuis T3 Code.",
+  "97b2a1c04c8cfa71": "La configuration de ce fichier ne se charge pas",
+  "234e9f9f9926a874": "Configuration importée",
+  "ad2139e209eb7851": "La version {ordinal} est maintenant utilisée pour les nouvelles tâches.",
+  "018dae3cfd5d810d": "Impossible de revenir à la version {ordinal}",
+  "49fa2ddc00f42c4a": "La configuration a changé depuis que cette page l'a chargée. Rechargez, puis réessayez.",
+  "18eaa6f1529a9ec0": "Les tâches déjà démarrées gardent la version avec laquelle elles ont démarré.",
+  "842322184c453e40": "Modifications de la version {ordinal}",
+  "7276334cefa6ad8e": "Modifications de {path}",
+  "18ef6cbd7719f92b": "{count, plural, =1 {Afficher le fichier suivant} other {Afficher les {count} fichiers suivants}}",
+  "84cf6da9518c7111": "Importer depuis un fichier",
+  "b3dd865a998ef4bb": "Exporter",
+  "c0e7ef85fc603872": "Chargement des versions…",
+  "7a64ab5f239c6321": "Impossible de lire les versions.",
+  "d127f26d5bae862d": [
+    "Version ",
+    {
+      "i": 1,
+      "k": "_gt_value_1",
+      "v": "v"
+    }
+  ],
+  "0c7c9a0fa37c3200": "Utilisée",
+  "41905c776784a67e": "Voir les modifications",
+  "c63b877b2c4ee1ea": "Revenir à cette version",
+  "6af9077ec8f2d293": "Lecture des modifications…",
+  "ef0da9b4c023fe22": "Les mêmes fichiers que la version précédente.",
   "cd8a931be8c507ee": "Tu es hors ligne. Rien n'a été enregistré. Réessaie une fois reconnecté.",
   "eb4153d6443b93a3": "Impossible d'enregistrer la configuration",
-  "18a1b52a4e283bb6": "Enregistré dans {folder}/. Non commité.",
-  "ad2139e209eb7851": "La version {ordinal} est maintenant utilisée pour les nouvelles tâches.",
+  "a6ef603f6133096f": "Configuration enregistrée",
   "d447c231ae2d256e": "Sections du setup",
   "c0ba3f6756b09f30": "Modifications non enregistrées",
   "3c382764fadc07e1": "Fichiers du setup",
@@ -6005,72 +6035,38 @@
   "03ba083307022f0c": "Active-la depuis le tableau pour la configurer.",
   "3a834554ccca5223": "Le setup de la factory n'a pas pu être lu.",
   "bbe8a29f9960c15c": "La configuration n'a pas pu être relue. Ce qui est affiché n'est peut-être plus à jour.",
-  "ab4cc4acc3ac805f": "Fichiers modifiés sur le disque",
-  "cc0bc1c6a434ca01": [
-    "Quelqu'un a modifié ",
-    {
-      "i": 1,
-      "k": "_gt_value_1",
-      "v": "v"
-    },
-    " depuis que cette page l'a chargé, donc rien n'a été enregistré. Recharge pour voir ses changements, puis refais les tiens."
-  ],
+  "b70f7a142b9cbc91": "La configuration a changé",
+  "91b10c9037991cc4": "Quelqu'un a modifié cette configuration depuis que cette page l'a chargée, donc rien n'a été enregistré. Rechargez pour voir ses modifications, puis refaites les vôtres.",
   "c8e5d8e9e51be6fb": "Recharger",
   "9e82db7e79fd33c6": "Tu peux consulter ce setup mais pas le modifier : l'enregistrement exige la permission d'exécuter des commandes sur cet environnement, car les fichiers contiennent les commandes que la factory exécute.",
-  "132f9d9feaef5131": [
-    "Ce projet n'a pas encore de dossier ",
-    {
-      "i": 1,
-      "k": "_gt_value_1",
-      "v": "v"
-    },
-    ""
-  ],
-  "98139c6218139f94": "Partez d’un setup de départ : le workflow par défaut, ses agents et des vérifications pour ce projet. Il est enregistré dans le dossier sans commit, et vous pouvez tout y modifier ici.",
+  "63eb6a2c3a959698": "Ce projet n'a pas encore de configuration de factory",
+  "f5b3c7bb76847b77": "Partez d'une configuration de départ : le workflow par défaut, ses agents et des vérifications pour ce projet. Ou importez une configuration exportée d'un autre projet. T3 Code la conserve, pas le dépôt, et vous pouvez tout y modifier ici.",
   "0f76a2ffa2f2a770": "Agents",
   "3ab361f02f6be0a0": "Workflow et vérifications",
   "3eb35178792076c4": "Uniquement sur cette instance",
-  "933f771457a94605": [
-    "Enregistre dans",
-    " ",
+  "d2983dd9c9b1713f": "Historique",
+  "e4ad1c68c55fcb1a": "Pas encore de version qui fonctionne",
+  "2431d2377bf50025": [
+    "Version ",
     {
-      "t": "code",
       "i": 1,
-      "c": {
-        "i": 2,
-        "k": "_gt_value_2",
-        "v": "v"
-      }
-    },
-    " ",
-    "· pas encore de version fonctionnelle"
-  ],
-  "cea79eff419242a1": [
-    "Enregistre dans",
-    " ",
-    {
-      "t": "code",
-      "i": 1,
-      "c": {
-        "i": 2,
-        "k": "_gt_value_2",
-        "v": "v"
-      }
-    },
-    " ",
-    "· version ",
-    {
-      "i": 3,
-      "k": "_gt_value_3",
+      "k": "_gt_value_1",
       "v": "v"
     },
-    " en cours d'utilisation"
+    " utilisée"
   ],
-  "040e96d9134459e0": "Non commité. Relis le diff et commite-le toi-même ; l'app ne commite jamais.",
   "ada67a74029ee634": "Relisez les commandes de vérification avant que la première tâche ne s’exécute.",
   "d855b397e8ef5bad": "La factory les exécute dans le worktree de chaque tâche. Si ce projet a des scripts de vérification de types, de tests ou de lint, ils sont utilisés ; sinon, un exemple tient lieu des vôtres.",
   "6909eec8cd0c4eca": "Relire les vérifications",
-  "2a3e20ce9757498c": "Les fichiers sur le disque ont un problème, donc les nouvelles tâches utilisent la dernière version fonctionnelle.",
+  "4be4db1c134c846e": [
+    "Le dossier ",
+    {
+      "i": 1,
+      "k": "_gt_value_1",
+      "v": "v"
+    },
+    " du projet n'a pas pu être importé, ses tâches ne peuvent donc pas démarrer. Corrigez-le dans le dépôt, puis rechargez."
+  ],
   "525b111188a8b4a1": "Modifié",
   "5601350626e8cfe9": "Ne se charge pas",
   "f0a212aadfe1257b": "Chargement de l’éditeur…",
@@ -6083,13 +6079,12 @@
   "240ff553cade415a": "La factory parle à cet agent ; répondez-lui depuis la tâche.",
   "abce8ae92e40465f": "Ce projet a déjà un setup, donc rien n’a été écrit.",
   "14158d59b478c4d6": "Impossible de créer le setup de départ",
-  "d690b2c85da04fdf": "Setup de départ enregistré. Non commité.",
+  "0f2c3881bbfffa3e": "Configuration de départ enregistrée",
   "af339380c7693bfc": "Relisez ses commandes de vérification avant que la première tâche ne s’exécute.",
   "b217c3f69fdddbe6": "Créer un setup de départ",
   "ecb6002848bee9d2": "Modifications et pull request",
   "0ab9a0e5e2d5cfdb": "Aucune modification sur {branch} pour l'instant",
   "8a0ca8c50c67774c": "{count, plural, =1 {1 fichier modifié} other {{count} fichiers modifiés}} sur {branch}",
-  "6af9077ec8f2d293": "Lecture des modifications…",
   "ce081249d5a41aba": "Les modifications n'ont pas pu être lues.",
   "762c19e8fd7022a0": "Pas encore de pull request. La factory en ouvre une une fois la revue passée.",
   "d28e2eed48e75706": [

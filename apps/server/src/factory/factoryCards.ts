@@ -61,8 +61,6 @@ export function factoryCardOf(task: FactoryTaskRow, prefix: string): FactoryCard
 const factoryVersionSummary = (version: FactoryVersionRow): FactoryDefinitionVersion => ({
   hash: version.hash,
   ordinal: version.ordinal,
-  commitSha: version.commitSha,
-  dirty: version.dirty,
   createdAt: version.createdAt,
 });
 

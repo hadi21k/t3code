@@ -5750,7 +5750,7 @@
   "64ceee53e1f478c9": "Används av: {uses}. Peka dem mot en annan agent först.",
   "22c397a445211514": "Använd gemener, siffror och bindestreck, börja med en bokstav, högst 40 tecken.",
   "5421b1c3ba1e16d2": "En annan agent heter redan {name}.",
-  "2a5b6c7cab0d2d86": "Ta bort {agent}? Filen raderas från {folder}/.",
+  "84303c603fe7181c": "Ta bort {agent}? Filen tas bort ur uppsättningen.",
   "cec92ee36a918fdd": "Ny agent",
   "7011aa04a3535baf": "Agenten {name}",
   "3070a60b00ad489a": "Namn",
@@ -5771,8 +5771,8 @@
   "81b1be2513ff1663": "Inga valda: alla verktyg som den här instansen har",
   "e685d876ca08bed3": "Bara dessa verktyg",
   "443831b7e76fe6ed": "Avmarkera alla för att ge den alla verktyg som den här instansen har",
-  "3e90360e13242d88": "Inga färdigheter i {folder} än",
-  "66a6c4e925ec629b": "Finns inte i mappen för färdigheter",
+  "1167782d4b52eec1": "Inga färdigheter i uppsättningen än",
+  "05e38f9969672069": "Inte bland uppsättningens färdigheter",
   "724baefb1716842b": "MCP-servrar",
   "693ca4253367a4b4": "Servrar som är uppsatta på den här instansen; filerna nämner dem bara vid namn",
   "3079cdff9b296bdd": "Inte uppsatt på den här instansen",
@@ -5832,14 +5832,20 @@
   "d6ac83847c78350d": "Dess uppgifter och historik finns kvar. Slå på den igen för att se tavlan.",
   "016fc4a26ac153e4": "Slå på fabriken igen",
   "589b9a36bab44752": "Ingen fabrik i det här projektet ännu",
-  "58315368c19241fa": [
-    "Slå på fabriken för att ha en tavla med uppgifter för ",
+  "8d7be87d74190119": [
+    "Slå på fabriken för att hålla en tavla med uppgifter för ",
     {
       "i": 1,
       "k": "_gt_value_1",
       "v": "v"
     },
-    ". Dess setup finns i projektets .factory-mapp."
+    ". En mapp ",
+    {
+      "i": 2,
+      "k": "_gt_value_2",
+      "v": "v"
+    },
+    " i projektet blir dess första uppsättning."
   ],
   "a3fcfe564a827271": "Använd fabriken i det här projektet",
   "2c87fc8dae878c91": "Tavlan kunde inte läsas in",
@@ -5954,30 +5960,21 @@
   "67543ebeea44d935": "Bara på den här instansen",
   "5d7e133f7eaf32f9": "De här åsidosättningarna pekar på något som setupen inte längre har, så de gör ingenting: {names}",
   "6ceda43d183b2a2e": "Modell per agent",
-  "0d808f6252c09d46": "Repositoriet: {model}",
-  "8c7994fe6a5cdaf1": "Repositoriet: projektets standard",
-  "d689a11154db5524": "Samma som repositoriet",
-  "603ea5818d269b08": "Använd repositoriets modell för {agent}",
+  "98236b3594965acc": "Uppsättning: {model}",
+  "f5bf6a7fb6edc6fa": "Uppsättning: projektets standard",
+  "1cf190ec3255ebf1": "Samma som uppsättningen",
+  "838bef2f1c323590": "Använd uppsättningens modell för {agent}",
   "600a43361d212a9d": "Modell för {agent} på den här instansen",
   "81a075d3d8ceb479": "Gates",
   "39e36af29747bd62": "Det här arbetsflödet har inga gates.",
-  "66b36e676df96869": "På i repositoriet. Kan inte stängas av här.",
-  "eda44ea28eda43a9": "Av i repositoriet. Slå på den för uppgifter här.",
+  "a74a2ae92f90cad7": "På i uppsättningen. Den kan inte stängas av här.",
+  "8601ca665df82039": "Av i uppsättningen. Slå på den här för uppgifter.",
   "b3919d3efbfd83d4": "Körningar",
   "45efb1e6d581208e": "Behörighetstak",
   "c975ba5baa1aad49": "bara lägre än {mode}",
   "f30ee16d61d7ac3a": "Starta inte uppgifter i Redo av sig själva här",
-  "b588c5fbac30dc80": [
-    "Åsidosättningar gäller ovanpå en fungerande uppsättning. Åtgärda först problemen i ",
-    {
-      "i": 1,
-      "k": "_gt_value_1",
-      "v": "v"
-    },
-    " ",
-    "."
-  ],
-  "064d8dbfca36ea30": "De här inställningarna stannar på den här instansen och skrivs aldrig till repositoriet, så kollegor får dem aldrig. De får byta modeller och göra fabriken striktare, aldrig lösare. Nya uppgifter startar med dem; pågående uppgifter behåller det de startade med.",
+  "0bdeec1db714bbe9": "Åsidosättningar gäller ovanpå en fungerande uppsättning. Skapa en först.",
+  "31ac79aedb1d5415": "De här inställningarna stannar på den här instansen och ingår aldrig i uppsättningen eller dess exporter, så kollegor får dem aldrig. De kan byta modeller och göra fabriken strängare, aldrig mildare. Nya uppgifter startar med dem; pågående uppgifter behåller det de startade med.",
   "56e21bb8c0ec5bae": "Spara på den här instansen",
   "6e2b8f21f2660c29": "Byt projekt",
   "984bd678f8e10b30": "Fabrikens brödsmulor",
@@ -5993,10 +5990,43 @@
     ". Uppgifterna fortsätter köra där; tavlan hinner ikapp när anslutningen är tillbaka."
   ],
   "651b5d088caaf202": "Inte sparat. Setupen skulle inte fungera med den här ändringen:",
+  "c4a7e76628bef7dd": "Importerad av fabriken från projektets mapp {folder}",
+  "247475d4ce4deeed": "Behållen av fabriken från versionen som uppgifterna senast körde med",
+  "68b9c95b41543ff4": "Startuppsättning skapad av dig",
+  "aa7d35833e052ccd": "Sparad av dig",
+  "9246f65540819719": "Återställd av dig från en tidigare version",
+  "4d1a1470416d813c": "Importerad av dig från en fil",
+  "6985ad495bd241b6": "Det gick inte att importera uppsättningen",
+  "b76364668f387c78": "{name} är ingen fabriksuppsättning som exporterats från T3 Code.",
+  "97b2a1c04c8cfa71": "Uppsättningen i den filen läses inte in",
+  "234e9f9f9926a874": "Uppsättningen importerades",
+  "ad2139e209eb7851": "Version {ordinal} används nu för nya uppgifter.",
+  "018dae3cfd5d810d": "Det gick inte att återgå till version {ordinal}",
+  "49fa2ddc00f42c4a": "Uppsättningen har ändrats sedan sidan läste in den. Läs in igen och försök sedan på nytt.",
+  "18eaa6f1529a9ec0": "Uppgifter som redan startat behåller versionen de startade med.",
+  "842322184c453e40": "Ändringar i version {ordinal}",
+  "7276334cefa6ad8e": "Ändringar i {path}",
+  "18ef6cbd7719f92b": "{count, plural, =1 {Visa nästa fil} other {Visa nästa {count} filer}}",
+  "84cf6da9518c7111": "Importera från en fil",
+  "b3dd865a998ef4bb": "Exportera",
+  "c0e7ef85fc603872": "Läser in versionerna…",
+  "7a64ab5f239c6321": "Det gick inte att läsa versionerna.",
+  "d127f26d5bae862d": [
+    "Version ",
+    {
+      "i": 1,
+      "k": "_gt_value_1",
+      "v": "v"
+    }
+  ],
+  "0c7c9a0fa37c3200": "Används",
+  "41905c776784a67e": "Visa ändringar",
+  "c63b877b2c4ee1ea": "Återgå till den här versionen",
+  "6af9077ec8f2d293": "Läser ändringarna…",
+  "ef0da9b4c023fe22": "Samma filer som versionen före.",
   "cd8a931be8c507ee": "Du är offline. Inget sparades. Försök igen när du är ansluten igen.",
   "eb4153d6443b93a3": "Det gick inte att spara konfigurationen",
-  "18a1b52a4e283bb6": "Sparat i {folder}/. Inte committat.",
-  "ad2139e209eb7851": "Version {ordinal} används nu för nya uppgifter.",
+  "a6ef603f6133096f": "Uppsättningen sparades",
   "d447c231ae2d256e": "Setup-avsnitt",
   "c0ba3f6756b09f30": "Osparade ändringar",
   "3c382764fadc07e1": "Setup-filer",
@@ -6005,72 +6035,38 @@
   "03ba083307022f0c": "Slå på den från tavlan för att sätta upp den.",
   "3a834554ccca5223": "Fabrikens setup kunde inte läsas.",
   "bbe8a29f9960c15c": "Uppsättningen kunde inte läsas in igen. Det som visas kan vara inaktuellt.",
-  "ab4cc4acc3ac805f": "Filer ändrades på disk",
-  "cc0bc1c6a434ca01": [
-    "Någon ändrade ",
-    {
-      "i": 1,
-      "k": "_gt_value_1",
-      "v": "v"
-    },
-    " sedan den här sidan läste in den, så inget sparades. Ladda om för att se deras ändringar och gör sedan dina igen."
-  ],
+  "b70f7a142b9cbc91": "Uppsättningen har ändrats",
+  "91b10c9037991cc4": "Någon har ändrat uppsättningen sedan sidan läste in den, så inget sparades. Läs in igen för att se ändringarna och gör sedan dina på nytt.",
   "c8e5d8e9e51be6fb": "Läs in igen",
   "9e82db7e79fd33c6": "Du kan titta på den här setupen men inte ändra den: att spara kräver behörighet att köra kommandon i den här miljön, eftersom filerna innehåller de kommandon fabriken kör.",
-  "132f9d9feaef5131": [
-    "Det här projektet har ingen mapp ",
-    {
-      "i": 1,
-      "k": "_gt_value_1",
-      "v": "v"
-    },
-    " än"
-  ],
-  "98139c6218139f94": "Börja med en startsetup: standardarbetsflödet, dess agenter och kontroller för det här projektet. Den sparas i mappen utan commit, och du kan ändra allt i den här.",
+  "63eb6a2c3a959698": "Projektet har ingen fabriksuppsättning än",
+  "f5b3c7bb76847b77": "Börja med en startuppsättning: standardarbetsflödet, dess agenter och kontroller för projektet. Eller importera en uppsättning som exporterats från ett annat projekt. T3 Code förvarar den, inte förrådet, och du kan ändra allt här.",
   "0f76a2ffa2f2a770": "Agenter",
   "3ab361f02f6be0a0": "Arbetsflöde och kontroller",
   "3eb35178792076c4": "Bara på den här instansen",
-  "933f771457a94605": [
-    "Sparas i",
-    " ",
+  "d2983dd9c9b1713f": "Historik",
+  "e4ad1c68c55fcb1a": "Ingen fungerande version än",
+  "2431d2377bf50025": [
+    "Version ",
     {
-      "t": "code",
       "i": 1,
-      "c": {
-        "i": 2,
-        "k": "_gt_value_2",
-        "v": "v"
-      }
-    },
-    " ",
-    "· ingen fungerande version ännu"
-  ],
-  "cea79eff419242a1": [
-    "Sparas i",
-    " ",
-    {
-      "t": "code",
-      "i": 1,
-      "c": {
-        "i": 2,
-        "k": "_gt_value_2",
-        "v": "v"
-      }
-    },
-    " ",
-    "· version ",
-    {
-      "i": 3,
-      "k": "_gt_value_3",
+      "k": "_gt_value_1",
       "v": "v"
     },
     " används"
   ],
-  "040e96d9134459e0": "Inte committat. Granska diffen och committa själv; appen committar aldrig.",
   "ada67a74029ee634": "Granska kontrollkommandona innan den första uppgiften körs.",
   "d855b397e8ef5bad": "Fabriken kör dem i varje uppgifts worktree. Har projektet skript för typkontroll, tester eller lint används de; annars står en platshållare i stället för dina egna.",
   "6909eec8cd0c4eca": "Granska kontroller",
-  "2a3e20ce9757498c": "Filerna på disk har ett problem, så nya uppgifter använder den senaste fungerande versionen.",
+  "4be4db1c134c846e": [
+    "Projektets mapp ",
+    {
+      "i": 1,
+      "k": "_gt_value_1",
+      "v": "v"
+    },
+    " kunde inte importeras, så dess uppgifter kan inte starta. Rätta den i förrådet och läs sedan in igen."
+  ],
   "525b111188a8b4a1": "Redigerad",
   "5601350626e8cfe9": "Går inte att läsa in",
   "f0a212aadfe1257b": "Läser in redigeraren…",
@@ -6083,13 +6079,12 @@
   "240ff553cade415a": "Factoryn pratar med den här agenten; svara den i uppgiften.",
   "abce8ae92e40465f": "Projektet har redan en setup, så inget skrevs.",
   "14158d59b478c4d6": "Det gick inte att skapa startsetupen",
-  "d690b2c85da04fdf": "Startsetupen sparades. Inte committad.",
+  "0f2c3881bbfffa3e": "Startuppsättningen sparades",
   "af339380c7693bfc": "Granska dess kontrollkommandon innan den första uppgiften körs.",
   "b217c3f69fdddbe6": "Skapa en startsetup",
   "ecb6002848bee9d2": "Ändringar och pull request",
   "0ab9a0e5e2d5cfdb": "Inga ändringar ännu på {branch}",
   "8a0ca8c50c67774c": "{count, plural, =1 {1 fil ändrad} other {{count} filer ändrade}} på {branch}",
-  "6af9077ec8f2d293": "Läser ändringarna…",
   "ce081249d5a41aba": "Ändringarna kunde inte läsas.",
   "762c19e8fd7022a0": "Ingen pull request ännu. Fabriken öppnar en när granskningen har godkänts.",
   "d28e2eed48e75706": [

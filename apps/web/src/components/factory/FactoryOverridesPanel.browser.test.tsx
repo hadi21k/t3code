@@ -70,13 +70,10 @@ const agentFile = (name: string) => ({
 const data = (
   overrides: FactoryDefinitionReadResult["overrides"],
 ): FactoryDefinitionReadResult => ({
-  folder: ".factory",
-  exists: true,
   files: [agentFile("builder"), agentFile("reviewer")],
-  diskHash: "hash",
+  setupHash: "hash",
   current: null,
   problems: [],
-  uncommitted: [],
   overrides,
   revision: 3,
   effective: {
@@ -119,7 +116,7 @@ describe("FactoryOverridesPanel", () => {
       .element(screen.getByRole("textbox", { name: "Model for builder on this instance" }))
       .not.toBeInTheDocument();
     const picker = screen.getByRole("button", { name: "Model for builder on this instance" });
-    await expect.element(picker).toHaveTextContent("Same as the repository");
+    await expect.element(picker).toHaveTextContent("Same as the setup");
     await picker.click();
     await browserPage.getByRole("option", { name: /Claude Sonnet 4\.6/ }).click();
     await screen.getByRole("button", { name: "Save on this instance" }).click();
@@ -130,16 +127,16 @@ describe("FactoryOverridesPanel", () => {
     });
   });
 
-  it("goes back to the repository's model by dropping the override", async () => {
+  it("goes back to the setup's model by dropping the override", async () => {
     update.mockClear();
     await using screen = await renderPanel({
       models: { builder: { instanceId: "claudeAgent", model: "claude-sonnet-4-6" } },
     });
 
-    await screen.getByRole("button", { name: "Use the repository's model for builder" }).click();
+    await screen.getByRole("button", { name: "Use the setup's model for builder" }).click();
     await expect
       .element(screen.getByRole("button", { name: "Model for builder on this instance" }))
-      .toHaveTextContent("Same as the repository");
+      .toHaveTextContent("Same as the setup");
     await screen.getByRole("button", { name: "Save on this instance" }).click();
 
     await vi.waitFor(() => expect(update).toHaveBeenCalledTimes(1));

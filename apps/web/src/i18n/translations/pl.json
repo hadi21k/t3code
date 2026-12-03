@@ -5751,7 +5751,7 @@
   "64ceee53e1f478c9": "Używany przez: {uses}. Najpierw przypisz je do innego agenta.",
   "22c397a445211514": "Użyj małych liter, cyfr i myślników, zaczynając od litery, do 40 znaków.",
   "5421b1c3ba1e16d2": "Agent o nazwie {name} już istnieje.",
-  "2a5b6c7cab0d2d86": "Usunąć {agent}? Jego plik zostanie usunięty z {folder}/.",
+  "84303c603fe7181c": "Usunąć {agent}? Jego plik zostanie usunięty z konfiguracji.",
   "cec92ee36a918fdd": "Nowy agent",
   "7011aa04a3535baf": "Agent {name}",
   "3070a60b00ad489a": "Nazwa",
@@ -5772,8 +5772,8 @@
   "81b1be2513ff1663": "Nic nie wybrano: wszystkie narzędzia tej instancji",
   "e685d876ca08bed3": "Tylko te narzędzia",
   "443831b7e76fe6ed": "Odznacz wszystkie, aby dać mu wszystkie narzędzia tej instancji",
-  "3e90360e13242d88": "Brak jeszcze umiejętności w {folder}",
-  "66a6c4e925ec629b": "Brak w folderze umiejętności",
+  "1167782d4b52eec1": "W konfiguracji nie ma jeszcze skilli",
+  "05e38f9969672069": "Nie ma go wśród skilli konfiguracji",
   "724baefb1716842b": "Serwery MCP",
   "693ca4253367a4b4": "Serwery konfiguruje się na tej instancji; pliki tylko podają ich nazwy",
   "3079cdff9b296bdd": "Nie skonfigurowano na tej instancji",
@@ -5833,14 +5833,20 @@
   "d6ac83847c78350d": "Jej zadania i historia zostają zachowane. Włącz ją ponownie, aby znów zobaczyć tablicę.",
   "016fc4a26ac153e4": "Włącz fabrykę ponownie",
   "589b9a36bab44752": "Ten projekt nie ma jeszcze fabryki",
-  "58315368c19241fa": [
-    "Włącz fabrykę, aby prowadzić tablicę zadań dla projektu ",
+  "8d7be87d74190119": [
+    "Włącz factory, aby prowadzić tablicę zadań dla ",
     {
       "i": 1,
       "k": "_gt_value_1",
       "v": "v"
     },
-    ". Jej setup znajduje się w folderze .factory projektu."
+    ". Folder ",
+    {
+      "i": 2,
+      "k": "_gt_value_2",
+      "v": "v"
+    },
+    " w projekcie staje się jego pierwszą konfiguracją."
   ],
   "a3fcfe564a827271": "Użyj fabryki w tym projekcie",
   "2c87fc8dae878c91": "Nie udało się wczytać tablicy",
@@ -5955,30 +5961,21 @@
   "67543ebeea44d935": "Tylko na tej instancji",
   "5d7e133f7eaf32f9": "Te nadpisania wskazują coś, czego setup już nie ma, więc nic nie robią: {names}",
   "6ceda43d183b2a2e": "Model dla każdego agenta",
-  "0d808f6252c09d46": "Repozytorium: {model}",
-  "8c7994fe6a5cdaf1": "Repozytorium: domyślne ustawienie projektu",
-  "d689a11154db5524": "Tak samo jak w repozytorium",
-  "603ea5818d269b08": "Użyj modelu z repozytorium dla {agent}",
+  "98236b3594965acc": "Konfiguracja: {model}",
+  "f5bf6a7fb6edc6fa": "Konfiguracja: domyślny projektu",
+  "1cf190ec3255ebf1": "Tak jak w konfiguracji",
+  "838bef2f1c323590": "Użyj modelu z konfiguracji dla {agent}",
   "600a43361d212a9d": "Model dla agenta {agent} na tej instancji",
   "81a075d3d8ceb479": "Bramki",
   "39e36af29747bd62": "Ten przepływ pracy nie ma bramek.",
-  "66b36e676df96869": "Włączone w repozytorium. Nie można tego tutaj wyłączyć.",
-  "eda44ea28eda43a9": "Wyłączone w repozytorium. Włącz dla zadań tutaj.",
+  "a74a2ae92f90cad7": "Włączona w konfiguracji. Nie można jej tu wyłączyć.",
+  "8601ca665df82039": "Wyłączona w konfiguracji. Włącz ją tu dla zadań.",
   "b3919d3efbfd83d4": "Uruchomienia",
   "45efb1e6d581208e": "Limit uprawnień",
   "c975ba5baa1aad49": "tylko niższe niż {mode}",
   "f30ee16d61d7ac3a": "Nie uruchamiaj tutaj zadań „Gotowe do startu” automatycznie",
-  "b588c5fbac30dc80": [
-    "Nadpisania działają na działającej konfiguracji. Najpierw popraw problemy w ",
-    {
-      "i": 1,
-      "k": "_gt_value_1",
-      "v": "v"
-    },
-    " ",
-    "."
-  ],
-  "064d8dbfca36ea30": "Te ustawienia zostają na tej instancji i nigdy nie trafiają do repozytorium, więc współpracownicy ich nie dostaną. Mogą zmieniać modele i zaostrzać zasady fabryki, ale nigdy ich nie łagodzą. Nowe zadania zaczynają z nimi; zadania w toku zachowują to, z czym wystartowały.",
+  "0bdeec1db714bbe9": "Nadpisania działają na działającej konfiguracji. Najpierw ją utwórz.",
+  "31ac79aedb1d5415": "Te ustawienia zostają na tej instancji i nigdy nie trafiają do konfiguracji ani jej eksportów, więc współpracownicy nigdy ich nie dostają. Mogą zmieniać modele i zaostrzać factory, nigdy jej nie łagodzą. Nowe zadania startują z nimi; trwające zadania zachowują to, z czym wystartowały.",
   "56e21bb8c0ec5bae": "Zapisz na tej instancji",
   "6e2b8f21f2660c29": "Przełącz projekt",
   "984bd678f8e10b30": "Ścieżka nawigacji fabryki",
@@ -5994,10 +5991,43 @@
     ". Zadania nadal tam działają; tablica nadrobi zaległości po powrocie połączenia."
   ],
   "651b5d088caaf202": "Nie zapisano. Setup nie działałby po tej zmianie:",
+  "c4a7e76628bef7dd": "Zaimportowana przez factory z folderu {folder} projektu",
+  "247475d4ce4deeed": "Zachowana przez factory z wersji, z którą ostatnio działały zadania",
+  "68b9c95b41543ff4": "Konfiguracja startowa utworzona przez ciebie",
+  "aa7d35833e052ccd": "Zapisana przez ciebie",
+  "9246f65540819719": "Przywrócona przez ciebie z wcześniejszej wersji",
+  "4d1a1470416d813c": "Zaimportowana przez ciebie z pliku",
+  "6985ad495bd241b6": "Nie udało się zaimportować konfiguracji",
+  "b76364668f387c78": "{name} nie jest konfiguracją factory wyeksportowaną z T3 Code.",
+  "97b2a1c04c8cfa71": "Konfiguracja z tego pliku się nie wczytuje",
+  "234e9f9f9926a874": "Zaimportowano konfigurację",
+  "ad2139e209eb7851": "Wersja {ordinal} jest teraz używana dla nowych zadań.",
+  "018dae3cfd5d810d": "Nie udało się wrócić do wersji {ordinal}",
+  "49fa2ddc00f42c4a": "Konfiguracja zmieniła się od wczytania tej strony. Odśwież i spróbuj ponownie.",
+  "18eaa6f1529a9ec0": "Rozpoczęte już zadania zachowują wersję, z którą wystartowały.",
+  "842322184c453e40": "Zmiany w wersji {ordinal}",
+  "7276334cefa6ad8e": "Zmiany w {path}",
+  "18ef6cbd7719f92b": "{count, plural, =1 {Pokaż następny plik} few {Pokaż następne {count} pliki} many {Pokaż następne {count} plików} other {Pokaż następne {count} pliku}}",
+  "84cf6da9518c7111": "Importuj z pliku",
+  "b3dd865a998ef4bb": "Eksportuj",
+  "c0e7ef85fc603872": "Wczytywanie wersji…",
+  "7a64ab5f239c6321": "Nie udało się odczytać wersji.",
+  "d127f26d5bae862d": [
+    "Wersja ",
+    {
+      "i": 1,
+      "k": "_gt_value_1",
+      "v": "v"
+    }
+  ],
+  "0c7c9a0fa37c3200": "W użyciu",
+  "41905c776784a67e": "Pokaż zmiany",
+  "c63b877b2c4ee1ea": "Wróć do tej wersji",
+  "6af9077ec8f2d293": "Odczytywanie zmian…",
+  "ef0da9b4c023fe22": "Te same pliki co w poprzedniej wersji.",
   "cd8a931be8c507ee": "Jesteś offline. Nic nie zapisano. Spróbuj ponownie po odzyskaniu połączenia.",
   "eb4153d6443b93a3": "Nie udało się zapisać konfiguracji",
-  "18a1b52a4e283bb6": "Zapisano w {folder}/. Bez commita.",
-  "ad2139e209eb7851": "Wersja {ordinal} jest teraz używana dla nowych zadań.",
+  "a6ef603f6133096f": "Zapisano konfigurację",
   "d447c231ae2d256e": "Sekcje setupu",
   "c0ba3f6756b09f30": "Niezapisane zmiany",
   "3c382764fadc07e1": "Pliki setupu",
@@ -6006,72 +6036,38 @@
   "03ba083307022f0c": "Włącz ją na tablicy, aby ją skonfigurować.",
   "3a834554ccca5223": "Nie udało się odczytać setupu fabryki.",
   "bbe8a29f9960c15c": "Nie udało się ponownie odczytać konfiguracji. Widoczne dane mogą być nieaktualne.",
-  "ab4cc4acc3ac805f": "Pliki na dysku zostały zmienione",
-  "cc0bc1c6a434ca01": [
-    "Ktoś zmienił ",
-    {
-      "i": 1,
-      "k": "_gt_value_1",
-      "v": "v"
-    },
-    " od czasu wczytania go przez tę stronę, więc nic nie zapisano. Odśwież, aby zobaczyć jego zmiany, a potem wprowadź swoje ponownie."
-  ],
+  "b70f7a142b9cbc91": "Konfiguracja się zmieniła",
+  "91b10c9037991cc4": "Ktoś zmienił tę konfigurację od wczytania tej strony, więc nic nie zapisano. Odśwież, aby zobaczyć jego zmiany, a potem wprowadź swoje ponownie.",
   "c8e5d8e9e51be6fb": "Przeładuj",
   "9e82db7e79fd33c6": "Ten setup możesz przeglądać, ale nie zmieniać: zapis wymaga uprawnienia do uruchamiania poleceń w tym środowisku, ponieważ pliki zawierają polecenia uruchamiane przez fabrykę.",
-  "132f9d9feaef5131": [
-    "Ten projekt nie ma jeszcze folderu ",
-    {
-      "i": 1,
-      "k": "_gt_value_1",
-      "v": "v"
-    },
-    ""
-  ],
-  "98139c6218139f94": "Zacznij od setupu startowego: domyślnego workflow, jego agentów i sprawdzeń dla tego projektu. Jest zapisany w folderze bez commita i możesz tu zmienić wszystko.",
+  "63eb6a2c3a959698": "Ten projekt nie ma jeszcze konfiguracji factory",
+  "f5b3c7bb76847b77": "Zacznij od konfiguracji startowej: domyślnego workflow, jego agentów i sprawdzeń dla tego projektu. Albo zaimportuj konfigurację wyeksportowaną z innego projektu. Przechowuje ją T3 Code, a nie repozytorium, i możesz tu zmienić wszystko.",
   "0f76a2ffa2f2a770": "Agenci",
   "3ab361f02f6be0a0": "Przepływ pracy i kontrole",
   "3eb35178792076c4": "Tylko na tej instancji",
-  "933f771457a94605": [
-    "Zapisuje do",
-    " ",
+  "d2983dd9c9b1713f": "Historia",
+  "e4ad1c68c55fcb1a": "Nie ma jeszcze działającej wersji",
+  "2431d2377bf50025": [
+    "Wersja ",
     {
-      "t": "code",
       "i": 1,
-      "c": {
-        "i": 2,
-        "k": "_gt_value_2",
-        "v": "v"
-      }
-    },
-    " ",
-    "· brak jeszcze działającej wersji"
-  ],
-  "cea79eff419242a1": [
-    "Zapisuje do",
-    " ",
-    {
-      "t": "code",
-      "i": 1,
-      "c": {
-        "i": 2,
-        "k": "_gt_value_2",
-        "v": "v"
-      }
-    },
-    " ",
-    "· w użyciu wersja ",
-    {
-      "i": 3,
-      "k": "_gt_value_3",
+      "k": "_gt_value_1",
       "v": "v"
     },
-    ""
+    " w użyciu"
   ],
-  "040e96d9134459e0": "Bez commita. Przejrzyj diff i zrób commit samodzielnie; aplikacja nigdy nie robi commitów.",
   "ada67a74029ee634": "Przejrzyj polecenia sprawdzeń, zanim uruchomi się pierwsze zadanie.",
   "d855b397e8ef5bad": "Fabryka uruchamia je w worktree każdego zadania. Jeśli ten projekt ma skrypty sprawdzania typów, testów lub lintu, są używane; w przeciwnym razie zamiast twoich poleceń stoi symbol zastępczy.",
   "6909eec8cd0c4eca": "Przejrzyj sprawdzenia",
-  "2a3e20ce9757498c": "Pliki na dysku mają problem, więc nowe zadania używają ostatniej działającej wersji.",
+  "4be4db1c134c846e": [
+    "Nie udało się zaimportować folderu ",
+    {
+      "i": 1,
+      "k": "_gt_value_1",
+      "v": "v"
+    },
+    " projektu, więc jego zadania nie mogą wystartować. Popraw go w repozytorium, a potem odśwież."
+  ],
   "525b111188a8b4a1": "Zmieniony",
   "5601350626e8cfe9": "Nie wczytuje się",
   "f0a212aadfe1257b": "Wczytywanie edytora…",
@@ -6084,13 +6080,12 @@
   "240ff553cade415a": "Z tym agentem rozmawia Factory; odpowiadaj mu w zadaniu.",
   "abce8ae92e40465f": "Ten projekt ma już setup, więc nic nie zapisano.",
   "14158d59b478c4d6": "Nie udało się utworzyć setupu startowego",
-  "d690b2c85da04fdf": "Setup startowy zapisany. Bez commita.",
+  "0f2c3881bbfffa3e": "Zapisano konfigurację startową",
   "af339380c7693bfc": "Przejrzyj jego polecenia sprawdzeń, zanim uruchomi się pierwsze zadanie.",
   "b217c3f69fdddbe6": "Utwórz setup startowy",
   "ecb6002848bee9d2": "Zmiany i pull request",
   "0ab9a0e5e2d5cfdb": "Brak zmian na {branch}",
   "8a0ca8c50c67774c": "{count, plural, =1 {Zmieniono 1 plik} few {Zmieniono {count} pliki} many {Zmieniono {count} plików} other {Zmieniono {count} pliku}} na {branch}",
-  "6af9077ec8f2d293": "Odczytywanie zmian…",
   "ce081249d5a41aba": "Nie udało się odczytać zmian.",
   "762c19e8fd7022a0": "Brak pull requesta. Fabryka otworzy go po pomyślnym przeglądzie.",
   "d28e2eed48e75706": [

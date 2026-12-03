@@ -56,7 +56,6 @@ const NEW_AGENT = "\0new";
 export function FactoryAgentsPanel({
   environmentId,
   projectId,
-  folder,
   files,
   readOnly,
   save,
@@ -66,7 +65,6 @@ export function FactoryAgentsPanel({
 }: {
   readonly environmentId: EnvironmentId;
   readonly projectId: ProjectId;
-  readonly folder: string;
   readonly files: ReadonlyArray<FactoryDefinitionFile>;
   readonly readOnly: boolean;
   readonly save: FactorySave;
@@ -146,7 +144,6 @@ export function FactoryAgentsPanel({
           instanceServers={instanceServers}
           environmentId={environmentId}
           projectId={projectId}
-          folder={folder}
           readOnly={readOnly}
           save={save}
           onSaved={setSelected}
@@ -189,7 +186,6 @@ function AgentEditor({
   instanceServers,
   environmentId,
   projectId,
-  folder,
   readOnly,
   save,
   onSaved,
@@ -201,7 +197,6 @@ function AgentEditor({
   readonly instanceServers: ReadonlyArray<string>;
   readonly environmentId: EnvironmentId;
   readonly projectId: ProjectId;
-  readonly folder: string;
   readonly readOnly: boolean;
   readonly save: FactorySave;
   readonly onSaved: (name: string | null) => void;
@@ -273,9 +268,8 @@ function AgentEditor({
   const remove = async () => {
     if (agent === null) return;
     if (heldBy.length > 0) return refuseInUse("remove");
-    const message = gt("Remove {agent}? Its file is deleted from {folder}/.", {
+    const message = gt("Remove {agent}? Its file is removed from the setup.", {
       agent: agent.name,
-      folder,
     });
     const confirmed =
       (await requestConfirmDialog(message, { variant: "destructive" })) ?? window.confirm(message);
@@ -288,7 +282,7 @@ function AgentEditor({
   };
 
   const others = agents.filter((entry) => entry.name !== agent?.name);
-  // Names the file lists but the folder lacks stay visible, so they can be unticked.
+  // Names the file lists but the setup lacks stay visible, so they can be unticked.
   const skillOptions = [...new Set([...skills, ...draft.skills])];
   const helperOptions = [...new Set([...others.map((entry) => entry.name), ...draft.canLaunch])];
   const servers = [...new Set([...instanceServers, ...draft.mcpServers])].toSorted();
@@ -317,7 +311,7 @@ function AgentEditor({
             <T>
               Saved as{" "}
               <code className="font-mono">
-                <Var>{`${folder}/${path}`}</Var>
+                <Var>{path}</Var>
               </code>
             </T>
           </p>
@@ -499,13 +493,9 @@ function AgentEditor({
         <CheckList
           id="agent-skills"
           label={gt("Skills")}
-          hint={
-            skills.length === 0
-              ? gt("No skills in {folder} yet", { folder: `${folder}/skills/` })
-              : undefined
-          }
+          hint={skills.length === 0 ? gt("No skills in the setup yet") : undefined}
           options={skillOptions}
-          warn={(skill) => (skills.includes(skill) ? null : gt("Not in the skills folder"))}
+          warn={(skill) => (skills.includes(skill) ? null : gt("Not among the setup's skills"))}
           picked={draft.skills}
           readOnly={readOnly}
           problems={byField.get("skills")}

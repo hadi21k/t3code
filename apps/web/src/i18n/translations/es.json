@@ -5749,7 +5749,7 @@
   "64ceee53e1f478c9": "Lo usa: {uses}. Asígnalos primero a otro agente.",
   "22c397a445211514": "Usa minúsculas, dígitos y guiones, empezando por una letra, hasta 40 caracteres.",
   "5421b1c3ba1e16d2": "Ya hay otro agente llamado {name}.",
-  "2a5b6c7cab0d2d86": "¿Eliminar {agent}? Su archivo se borra de {folder}/.",
+  "84303c603fe7181c": "¿Eliminar {agent}? Su archivo se quita de la configuración.",
   "cec92ee36a918fdd": "Nuevo agente",
   "7011aa04a3535baf": "Agente {name}",
   "3070a60b00ad489a": "Nombre",
@@ -5770,8 +5770,8 @@
   "81b1be2513ff1663": "Ninguna elegida: todas las herramientas de esta instancia",
   "e685d876ca08bed3": "Solo estas herramientas",
   "443831b7e76fe6ed": "Desmárcalas todas para darle todas las herramientas de esta instancia",
-  "3e90360e13242d88": "Todavía no hay skills en {folder}",
-  "66a6c4e925ec629b": "No está en la carpeta de skills",
+  "1167782d4b52eec1": "Todavía no hay skills en la configuración",
+  "05e38f9969672069": "No está entre las skills de la configuración",
   "724baefb1716842b": "Servidores MCP",
   "693ca4253367a4b4": "Servidores configurados en esta instancia; los archivos solo los nombran",
   "3079cdff9b296bdd": "No configurado en esta instancia",
@@ -5831,14 +5831,20 @@
   "d6ac83847c78350d": "Sus tareas y su historial se conservan. Vuelve a activarla para ver el tablero.",
   "016fc4a26ac153e4": "Volver a activar la factoría",
   "589b9a36bab44752": "Aún no hay factoría en este proyecto",
-  "58315368c19241fa": [
-    "Activa la factoría para llevar un tablero de tareas de ",
+  "8d7be87d74190119": [
+    "Activa la factory para llevar un tablero de tareas de ",
     {
       "i": 1,
       "k": "_gt_value_1",
       "v": "v"
     },
-    ". Su configuración vive en la carpeta .factory del proyecto."
+    ". Una carpeta ",
+    {
+      "i": 2,
+      "k": "_gt_value_2",
+      "v": "v"
+    },
+    " del proyecto se convierte en su primera configuración."
   ],
   "a3fcfe564a827271": "Usar la factoría en este proyecto",
   "2c87fc8dae878c91": "No se pudo cargar el tablero",
@@ -5953,30 +5959,21 @@
   "67543ebeea44d935": "Solo en esta instancia",
   "5d7e133f7eaf32f9": "Estos ajustes personales nombran algo que la configuración ya no tiene, así que no hacen nada: {names}",
   "6ceda43d183b2a2e": "Modelo por agente",
-  "0d808f6252c09d46": "Repositorio: {model}",
-  "8c7994fe6a5cdaf1": "Repositorio: valor por defecto del proyecto",
-  "d689a11154db5524": "Igual que el repositorio",
-  "603ea5818d269b08": "Usar el modelo del repositorio para {agent}",
+  "98236b3594965acc": "Configuración: {model}",
+  "f5bf6a7fb6edc6fa": "Configuración: predeterminado del proyecto",
+  "1cf190ec3255ebf1": "Igual que la configuración",
+  "838bef2f1c323590": "Usar el modelo de la configuración para {agent}",
   "600a43361d212a9d": "Modelo de {agent} en esta instancia",
   "81a075d3d8ceb479": "Gates",
   "39e36af29747bd62": "Este flujo de trabajo no tiene Gates.",
-  "66b36e676df96869": "Activado en el repositorio. Aquí no se puede desactivar.",
-  "eda44ea28eda43a9": "Desactivado en el repositorio. Actívalo para las tareas de aquí.",
+  "a74a2ae92f90cad7": "Activada en la configuración. No se puede desactivar aquí.",
+  "8601ca665df82039": "Desactivada en la configuración. Actívala aquí para las tareas.",
   "b3919d3efbfd83d4": "Ejecuciones",
   "45efb1e6d581208e": "Límite de permisos",
   "c975ba5baa1aad49": "solo inferior a {mode}",
   "f30ee16d61d7ac3a": "No iniciar por sí solas las tareas en Listo aquí",
-  "b588c5fbac30dc80": [
-    "Las anulaciones se aplican sobre una configuración que funciona. Corrige primero los problemas en ",
-    {
-      "i": 1,
-      "k": "_gt_value_1",
-      "v": "v"
-    },
-    " ",
-    "."
-  ],
-  "064d8dbfca36ea30": "Estos ajustes se quedan en esta instancia y nunca se escriben en el repositorio, así que tus compañeros no los reciben. Pueden cambiar modelos y hacer la factoría más estricta, nunca más laxa. Las tareas nuevas empiezan con ellos; las tareas en curso conservan lo que tenían al empezar.",
+  "0bdeec1db714bbe9": "Las anulaciones se aplican sobre una configuración que funcione. Crea una primero.",
+  "31ac79aedb1d5415": "Estos ajustes se quedan en esta instancia y nunca forman parte de la configuración ni de sus exportaciones, así que tus colegas nunca los reciben. Pueden cambiar modelos y hacer la factory más estricta, nunca más laxa. Las tareas nuevas empiezan con ellos; las que ya están en marcha conservan lo que tenían al empezar.",
   "56e21bb8c0ec5bae": "Guardar en esta instancia",
   "6e2b8f21f2660c29": "Cambiar de proyecto",
   "984bd678f8e10b30": "Ruta de navegación de la factoría",
@@ -5992,10 +5989,43 @@
     ". Las tareas siguen ejecutándose allí; el tablero se pone al día cuando vuelva la conexión."
   ],
   "651b5d088caaf202": "No se guardó. La configuración no funcionaría con este cambio:",
+  "c4a7e76628bef7dd": "Importada por la factory desde la carpeta {folder} del proyecto",
+  "247475d4ce4deeed": "Conservada por la factory de la versión con la que se ejecutaron las últimas tareas",
+  "68b9c95b41543ff4": "Configuración inicial creada por ti",
+  "aa7d35833e052ccd": "Guardada por ti",
+  "9246f65540819719": "Recuperada por ti de una versión anterior",
+  "4d1a1470416d813c": "Importada por ti desde un archivo",
+  "6985ad495bd241b6": "No se pudo importar la configuración",
+  "b76364668f387c78": "{name} no es una configuración de factory exportada desde T3 Code.",
+  "97b2a1c04c8cfa71": "La configuración de ese archivo no carga",
+  "234e9f9f9926a874": "Configuración importada",
+  "ad2139e209eb7851": "La versión {ordinal} ya se usa en las tareas nuevas.",
+  "018dae3cfd5d810d": "No se pudo volver a la versión {ordinal}",
+  "49fa2ddc00f42c4a": "La configuración cambió desde que esta página la cargó. Recarga y vuelve a intentarlo.",
+  "18eaa6f1529a9ec0": "Las tareas ya iniciadas conservan la versión con la que empezaron.",
+  "842322184c453e40": "Cambios en la versión {ordinal}",
+  "7276334cefa6ad8e": "Cambios en {path}",
+  "18ef6cbd7719f92b": "{count, plural, =1 {Ver el siguiente archivo} other {Ver los siguientes {count} archivos}}",
+  "84cf6da9518c7111": "Importar desde un archivo",
+  "b3dd865a998ef4bb": "Exportar",
+  "c0e7ef85fc603872": "Cargando las versiones…",
+  "7a64ab5f239c6321": "No se pudieron leer las versiones.",
+  "d127f26d5bae862d": [
+    "Versión ",
+    {
+      "i": 1,
+      "k": "_gt_value_1",
+      "v": "v"
+    }
+  ],
+  "0c7c9a0fa37c3200": "En uso",
+  "41905c776784a67e": "Ver cambios",
+  "c63b877b2c4ee1ea": "Volver a esta versión",
+  "6af9077ec8f2d293": "Leyendo los cambios…",
+  "ef0da9b4c023fe22": "Los mismos archivos que la versión anterior.",
   "cd8a931be8c507ee": "Estás sin conexión. No se guardó nada. Inténtalo de nuevo cuando vuelvas a conectarte.",
   "eb4153d6443b93a3": "No se pudo guardar la configuración",
-  "18a1b52a4e283bb6": "Guardado en {folder}/. Sin hacer commit.",
-  "ad2139e209eb7851": "La versión {ordinal} ya se usa en las tareas nuevas.",
+  "a6ef603f6133096f": "Configuración guardada",
   "d447c231ae2d256e": "Secciones de la configuración",
   "c0ba3f6756b09f30": "Cambios sin guardar",
   "3c382764fadc07e1": "Archivos de configuración",
@@ -6004,72 +6034,38 @@
   "03ba083307022f0c": "Actívala desde el tablero para configurarla.",
   "3a834554ccca5223": "No se pudo leer la configuración de la factoría.",
   "bbe8a29f9960c15c": "No se pudo volver a leer la configuración. Lo que se muestra puede estar desactualizado.",
-  "ab4cc4acc3ac805f": "Archivos modificados en disco",
-  "cc0bc1c6a434ca01": [
-    "Alguien modificó ",
-    {
-      "i": 1,
-      "k": "_gt_value_1",
-      "v": "v"
-    },
-    " después de que esta página lo cargara, así que no se guardó nada. Recarga para ver sus cambios y vuelve a hacer los tuyos."
-  ],
+  "b70f7a142b9cbc91": "La configuración cambió",
+  "91b10c9037991cc4": "Alguien cambió esta configuración desde que esta página la cargó, así que no se guardó nada. Recarga para ver sus cambios y luego vuelve a hacer los tuyos.",
   "c8e5d8e9e51be6fb": "Recargar",
   "9e82db7e79fd33c6": "Puedes ver esta configuración, pero no cambiarla: guardar requiere permiso para ejecutar comandos en este entorno, ya que los archivos contienen los comandos que ejecuta la factoría.",
-  "132f9d9feaef5131": [
-    "Este proyecto todavía no tiene la carpeta ",
-    {
-      "i": 1,
-      "k": "_gt_value_1",
-      "v": "v"
-    },
-    ""
-  ],
-  "98139c6218139f94": "Empieza con una configuración inicial: el flujo de trabajo predeterminado, sus agentes y las comprobaciones de este proyecto. Se guarda en la carpeta sin hacer commit, y aquí puedes cambiar cualquier parte.",
+  "63eb6a2c3a959698": "Este proyecto todavía no tiene configuración de factory",
+  "f5b3c7bb76847b77": "Empieza con una configuración inicial: el flujo de trabajo predeterminado, sus agentes y comprobaciones para este proyecto. O importa una configuración exportada desde otro proyecto. La guarda T3 Code, no el repositorio, y puedes cambiar cualquier parte aquí.",
   "0f76a2ffa2f2a770": "Agentes",
   "3ab361f02f6be0a0": "Flujo de trabajo y comprobaciones",
   "3eb35178792076c4": "Solo en esta instancia",
-  "933f771457a94605": [
-    "Se guarda en",
-    " ",
+  "d2983dd9c9b1713f": "Historial",
+  "e4ad1c68c55fcb1a": "Todavía no hay una versión que funcione",
+  "2431d2377bf50025": [
+    "Versión ",
     {
-      "t": "code",
       "i": 1,
-      "c": {
-        "i": 2,
-        "k": "_gt_value_2",
-        "v": "v"
-      }
-    },
-    " ",
-    "· aún no hay una versión que funcione"
-  ],
-  "cea79eff419242a1": [
-    "Se guarda en",
-    " ",
-    {
-      "t": "code",
-      "i": 1,
-      "c": {
-        "i": 2,
-        "k": "_gt_value_2",
-        "v": "v"
-      }
-    },
-    " ",
-    "· versión ",
-    {
-      "i": 3,
-      "k": "_gt_value_3",
+      "k": "_gt_value_1",
       "v": "v"
     },
     " en uso"
   ],
-  "040e96d9134459e0": "Sin hacer commit. Revisa el diff y haz el commit tú; la aplicación nunca lo hace.",
   "ada67a74029ee634": "Revisa los comandos de comprobación antes de que se ejecute la primera tarea.",
   "d855b397e8ef5bad": "La factoría los ejecuta en el worktree de cada tarea. Si este proyecto tiene scripts de comprobación de tipos, tests o lint, se usan; si no, un marcador de posición ocupa el lugar de los tuyos.",
   "6909eec8cd0c4eca": "Revisar comprobaciones",
-  "2a3e20ce9757498c": "Los archivos en disco tienen un problema, así que las tareas nuevas usan la última versión que funcionaba.",
+  "4be4db1c134c846e": [
+    "No se pudo importar la carpeta ",
+    {
+      "i": 1,
+      "k": "_gt_value_1",
+      "v": "v"
+    },
+    " del proyecto, así que sus tareas no pueden empezar. Corrígela en el repositorio y luego recarga."
+  ],
   "525b111188a8b4a1": "Editado",
   "5601350626e8cfe9": "No se carga",
   "f0a212aadfe1257b": "Cargando el editor…",
@@ -6082,13 +6078,12 @@
   "240ff553cade415a": "La factory habla con este agente; respóndele en la tarea.",
   "abce8ae92e40465f": "Este proyecto ya tiene una configuración, así que no se escribió nada.",
   "14158d59b478c4d6": "No se pudo crear la configuración inicial",
-  "d690b2c85da04fdf": "Configuración inicial guardada. Sin commit.",
+  "0f2c3881bbfffa3e": "Configuración inicial guardada",
   "af339380c7693bfc": "Revisa sus comandos de comprobación antes de que se ejecute la primera tarea.",
   "b217c3f69fdddbe6": "Crear una configuración inicial",
   "ecb6002848bee9d2": "Cambios y pull request",
   "0ab9a0e5e2d5cfdb": "Aún no hay cambios en {branch}",
   "8a0ca8c50c67774c": "{count, plural, =1 {1 archivo cambiado} other {{count} archivos cambiados}} en {branch}",
-  "6af9077ec8f2d293": "Leyendo los cambios…",
   "ce081249d5a41aba": "No se pudieron leer los cambios.",
   "762c19e8fd7022a0": "Aún no hay pull request. La factoría abre uno cuando pasa la revisión.",
   "d28e2eed48e75706": [

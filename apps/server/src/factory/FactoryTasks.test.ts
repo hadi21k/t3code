@@ -188,47 +188,6 @@ it.live("numbers each project's tasks from 1 and keeps them apart", () =>
 );
 
 it.live(
-  "stores a valid folder once with its hash and commit, and keeps it through a broken edit",
-  () =>
-    Effect.gen(function* () {
-      const { services, checkout, writeFactory } = yield* setup();
-      yield* Effect.gen(function* () {
-        const tasks = yield* FactoryTasks.FactoryTasks;
-        const store = yield* FactoryStore.FactoryStore;
-        const definitions = yield* FactoryDefinitions.FactoryDefinitions;
-        const sql = yield* SqlClient.SqlClient;
-        const project = yield* checkout("shop", VALID);
-        yield* enable(tasks, project);
-        const location = { ...project, folder: ".factory" };
-        yield* definitions.refresh(location);
-
-        const versions = yield* sql<{
-          readonly hash: string;
-          readonly commit_sha: string | null;
-          readonly dirty: number;
-        }>`SELECT hash, commit_sha, dirty FROM factory_definition_versions`;
-        assert.strictEqual(versions.length, 1);
-        assert.match(versions[0]!.hash, /^[0-9a-f]{64}$/);
-        assert.match(versions[0]!.commit_sha ?? "", /^[0-9a-f]{40}$/);
-        assert.strictEqual(versions[0]!.dirty, 0);
-
-        yield* writeFactory(project.workspaceRoot, {
-          "workflows/default.yaml":
-            "start: build\nstages:\n  build:\n    kind: agent\n    title: Build\n    agent: builder\n    next: [deploy]\n  pr:\n    kind: pr\n    next: []\n",
-        });
-        const broken = yield* definitions.refresh(location);
-        assert.isFalse(broken.valid);
-        const row = Option.getOrThrow(yield* store.getProject(project.projectId));
-        assert.strictEqual(row.currentDefinitionHash, versions[0]!.hash);
-        assert.include(
-          row.problems.map((problem) => problem.message),
-          'The Build stage sends work to a stage called "deploy", which doesn\'t exist.',
-        );
-      }).pipe(Effect.provide(services));
-    }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
-);
-
-it.live(
   "refuses Ready with a reason where the setup is missing, and moves it where it is valid",
   () =>
     Effect.gen(function* () {
@@ -265,18 +224,27 @@ it.live(
     }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
 );
 
-it.live("sends new tasks straight to Ready only while the setup on disk is valid and asks", () =>
+it.live("sends new tasks straight to Ready only while the project's setup asks", () =>
   Effect.gen(function* () {
-    const { services, checkout, writeFactory } = yield* setup();
+    const { services, checkout } = yield* setup();
     yield* Effect.gen(function* () {
       const tasks = yield* FactoryTasks.FactoryTasks;
+      const definitions = yield* FactoryDefinitions.FactoryDefinitions;
       const project = yield* checkout("auto", {
         ...VALID,
         "factory.yaml": `${VALID["factory.yaml"]}runs:\n  backlogToReady: true\n`,
       });
       yield* enable(tasks, project);
       const first = (yield* create(tasks, project, "Straight on")).column;
-      yield* writeFactory(project.workspaceRoot, { "workflows/default.yaml": "start: nowhere\n" });
+      const location = { ...project, folder: ".factory" };
+      yield* definitions.save(
+        location,
+        {
+          baseSetupHash: (yield* definitions.read(location)).setupHash,
+          changes: [{ path: "factory.yaml", content: VALID["factory.yaml"]! }],
+        },
+        { actor: "owner", sessionId: session.sessionId },
+      );
       const second = (yield* create(tasks, project, "Waits")).column;
       assert.deepStrictEqual([first, second], ["ready", "backlog"]);
     }).pipe(Effect.provide(services));

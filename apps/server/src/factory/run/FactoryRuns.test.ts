@@ -93,7 +93,7 @@ const setup = Effect.fn("setup")(function* () {
       read: () =>
         Effect.succeed({
           current: { hash: checked.hash },
-          diskHash: checked.hash,
+          problems: [],
           files: Object.entries(FILES).map(([filePath, content]) => ({ path: filePath, content })),
         }),
     } as never),

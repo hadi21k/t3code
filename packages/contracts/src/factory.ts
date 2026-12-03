@@ -25,6 +25,10 @@ export const FACTORY_WS_METHODS = {
   definitionRead: "factory.definition.read",
   definitionSave: "factory.definition.save",
   definitionStarter: "factory.definition.starter",
+  definitionHistory: "factory.definition.history",
+  definitionVersion: "factory.definition.version",
+  definitionRestore: "factory.definition.restore",
+  definitionImport: "factory.definition.import",
   projectEnable: "factory.project.enable",
   projectUpdate: "factory.project.update",
   taskCancel: "factory.task.cancel",
@@ -208,14 +212,29 @@ export const FactoryDefinitionProblem = Schema.Struct({
 });
 export type FactoryDefinitionProblem = typeof FactoryDefinitionProblem.Type;
 
+/** One distinct setup content; a task pins its hash. */
 export const FactoryDefinitionVersion = Schema.Struct({
   hash: Schema.String,
   ordinal: PositiveInt,
-  commitSha: Schema.NullOr(Schema.String),
-  dirty: Schema.Boolean,
   createdAt: IsoDateTime,
 });
 export type FactoryDefinitionVersion = typeof FactoryDefinitionVersion.Type;
+
+/**
+ * One time a version became current, in the setup's history: imported once from the project's
+ * `.factory/` folder (or, when it could not be, kept from the version its tasks last ran with), a
+ * starter, a save, a return to an earlier version, or an imported file.
+ */
+export const FactorySetupHistoryEntry = Schema.Struct({
+  number: PositiveInt,
+  version: FactoryDefinitionVersion,
+  kind: Schema.Literals(["import", "kept", "starter", "save", "restore", "file"]),
+  actor: Schema.Literals(["owner", "factory"]),
+  /** The entry whose version a return brought back. */
+  restoredFrom: Schema.NullOr(PositiveInt),
+  at: IsoDateTime,
+});
+export type FactorySetupHistoryEntry = typeof FactorySetupHistoryEntry.Type;
 
 /** The project's factory as the board header and setup banner need it. */
 export const FactoryProjectState = Schema.Struct({
@@ -225,8 +244,9 @@ export const FactoryProjectState = Schema.Struct({
   enabled: Schema.Boolean,
   definition: Schema.Struct({
     current: Schema.NullOr(FactoryDefinitionVersion),
-    /** Errors of the folder on disk, when it is not the current version. */
+    /** Why there is no current version yet: no setup, or a `.factory/` folder that can't import. */
     problems: Schema.Array(FactoryDefinitionProblem),
+    /** When the problems last changed, or a version last became current. */
     checkedAt: Schema.NullOr(IsoDateTime),
   }),
   runs: Schema.Struct({
@@ -672,7 +692,7 @@ export const FactoryEffectiveSetup = Schema.Struct({
       stage: FactoryName,
       title: Schema.String,
       on: Schema.Boolean,
-      /** `repository`: on in `.factory/`, so no override can switch it off. */
+      /** `repository`: on in the project's setup, so no override can switch it off. */
       by: Schema.Literals(["repository", "override", "off"]),
     }),
   ),
@@ -685,31 +705,31 @@ export const FactoryEffectiveSetup = Schema.Struct({
 });
 export type FactoryEffectiveSetup = typeof FactoryEffectiveSetup.Type;
 
+/** The setup as the application stores it: the current version's files. */
 export const FactoryDefinitionReadResult = Schema.Struct({
-  folder: Schema.String,
-  exists: Schema.Boolean,
   files: Schema.Array(FactoryDefinitionFile),
-  /** Hash of the files as read; `save` sends it back to detect changes on disk. */
-  diskHash: Schema.String,
+  /** Hash of the files as read; a write sends it back, so a setup changed meanwhile is kept. */
+  setupHash: Schema.String,
+  /** Null until the project has a setup. */
   current: Schema.NullOr(FactoryDefinitionVersion),
   problems: Schema.Array(FactoryDefinitionProblem),
-  /** Paths under the folder that differ from the checkout's last commit. */
-  uncommitted: Schema.Array(Schema.String),
   /** This instance's overrides and the project revision `factory.project.update` expects. */
   overrides: FactoryOverrides,
   revision: NonNegativeInt,
-  /** Null until the folder has had a valid version. */
+  /** Null until the project has a setup. */
   effective: Schema.NullOr(FactoryEffectiveSetup),
 });
 export type FactoryDefinitionReadResult = typeof FactoryDefinitionReadResult.Type;
 
 const MAX_SAVE_CHANGES = 200;
+/** As many files as a setup may hold. */
+const MAX_SETUP_FILES = 400;
 
 export const FactoryDefinitionSaveInput = Command({
   projectId: ProjectId,
-  /** `diskHash` from the read this edit started from. */
-  baseDiskHash: Schema.String,
-  /** Files to write; `content: null` deletes the file. Paths stay inside the folder. */
+  /** `setupHash` from the read this edit started from. */
+  baseSetupHash: Schema.String,
+  /** Files to change; `content: null` removes the file. Paths are relative, forward slashes. */
   changes: Schema.Array(
     Schema.Struct({ path: Schema.String, content: Schema.NullOr(Schema.String) }),
   ).check(Schema.isMaxLength(MAX_SAVE_CHANGES)),
@@ -718,19 +738,63 @@ export type FactoryDefinitionSaveInput = typeof FactoryDefinitionSaveInput.Type;
 
 export const FactoryDefinitionSaveResult = Schema.Struct({
   ...FactoryCommandAck.fields,
-  /** False when the folder after the changes is invalid; nothing was written. */
+  /** False when the setup after the changes is invalid; nothing was stored. */
   written: Schema.Boolean,
   problems: Schema.Array(FactoryDefinitionProblem),
   current: Schema.NullOr(FactoryDefinitionVersion),
-  diskHash: Schema.String,
-  /** Paths under the folder that differ from the checkout's last commit. Never committed. */
-  uncommitted: Schema.Array(Schema.String),
+  setupHash: Schema.String,
 });
 export type FactoryDefinitionSaveResult = typeof FactoryDefinitionSaveResult.Type;
 
-/** Writes a starter setup into a project that has no definition folder; refused once it has one. */
+/** Stores a starter setup for a project that has none; refused once it has one. */
 export const FactoryDefinitionStarterInput = Command({ projectId: ProjectId });
 export type FactoryDefinitionStarterInput = typeof FactoryDefinitionStarterInput.Type;
+
+export const FactoryDefinitionHistoryInput = Schema.Struct({ projectId: ProjectId });
+export const FactoryDefinitionHistoryResult = Schema.Struct({
+  /** Newest first; the first entry is the current version. */
+  entries: Schema.Array(FactorySetupHistoryEntry),
+});
+export type FactoryDefinitionHistoryResult = typeof FactoryDefinitionHistoryResult.Type;
+
+export const FactoryDefinitionVersionInput = Schema.Struct({
+  projectId: ProjectId,
+  number: PositiveInt,
+});
+export type FactoryDefinitionVersionInput = typeof FactoryDefinitionVersionInput.Type;
+/** One history entry's files, and the entry's before it, for its diff. */
+export const FactoryDefinitionVersionResult = Schema.Struct({
+  entry: FactorySetupHistoryEntry,
+  files: Schema.Array(FactoryDefinitionFile),
+  /** Empty for the first entry. */
+  previousFiles: Schema.Array(FactoryDefinitionFile),
+});
+export type FactoryDefinitionVersionResult = typeof FactoryDefinitionVersionResult.Type;
+
+/** Makes an earlier entry's version current again, as a new entry. */
+export const FactoryDefinitionRestoreInput = Command({
+  projectId: ProjectId,
+  number: PositiveInt,
+  baseSetupHash: Schema.String,
+});
+export type FactoryDefinitionRestoreInput = typeof FactoryDefinitionRestoreInput.Type;
+
+/** Replaces the whole setup with the files of an exported setup, checked as any save is. */
+export const FactoryDefinitionImportInput = Command({
+  projectId: ProjectId,
+  /** `setupHash` of the read it replaces; the empty setup's hash when there is none. */
+  baseSetupHash: Schema.String,
+  files: Schema.Array(FactoryDefinitionFile).check(Schema.isMaxLength(MAX_SETUP_FILES)),
+});
+export type FactoryDefinitionImportInput = typeof FactoryDefinitionImportInput.Type;
+
+/** A whole setup as one file, for backup and for moving it to another project or instance. */
+export const FactorySetupExport = Schema.Struct({
+  kind: Schema.Literal("t3code-factory-setup"),
+  formatVersion: Schema.Literal(1),
+  files: Schema.Array(FactoryDefinitionFile).check(Schema.isMaxLength(MAX_SETUP_FILES)),
+});
+export type FactorySetupExport = typeof FactorySetupExport.Type;
 
 export const FactoryTaskPrefix = Schema.String.check(Schema.isPattern(/^[A-Z][A-Z0-9]{0,7}$/));
 
@@ -822,6 +886,30 @@ export const FactoryDefinitionSaveRpc = Rpc.make(FACTORY_WS_METHODS.definitionSa
 
 export const FactoryDefinitionStarterRpc = Rpc.make(FACTORY_WS_METHODS.definitionStarter, {
   payload: FactoryDefinitionStarterInput,
+  success: FactoryDefinitionSaveResult,
+  error: FactoryError,
+});
+
+export const FactoryDefinitionHistoryRpc = Rpc.make(FACTORY_WS_METHODS.definitionHistory, {
+  payload: FactoryDefinitionHistoryInput,
+  success: FactoryDefinitionHistoryResult,
+  error: FactoryError,
+});
+
+export const FactoryDefinitionVersionRpc = Rpc.make(FACTORY_WS_METHODS.definitionVersion, {
+  payload: FactoryDefinitionVersionInput,
+  success: FactoryDefinitionVersionResult,
+  error: FactoryError,
+});
+
+export const FactoryDefinitionRestoreRpc = Rpc.make(FACTORY_WS_METHODS.definitionRestore, {
+  payload: FactoryDefinitionRestoreInput,
+  success: FactoryDefinitionSaveResult,
+  error: FactoryError,
+});
+
+export const FactoryDefinitionImportRpc = Rpc.make(FACTORY_WS_METHODS.definitionImport, {
+  payload: FactoryDefinitionImportInput,
   success: FactoryDefinitionSaveResult,
   error: FactoryError,
 });

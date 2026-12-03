@@ -126,7 +126,7 @@ const make = Effect.gen(function* () {
     };
   });
 
-  /** Changes to the definition folder, settled, while a view is open. */
+  /** Changes to a folder not yet imported, settled, while a view is open. */
   const folderChecks = (context: FactoryViewContext, folder: string) =>
     definitions.changes(location(context, folder)).pipe(
       Stream.debounce(Duration.millis(300)),
