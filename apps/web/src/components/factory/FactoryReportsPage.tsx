@@ -217,7 +217,7 @@ function FactoryReportsView({
             </EmptyDescription>
           </EmptyHeader>
         </Empty>
-        {disk === null ? null : <dl className="grid grid-cols-2 gap-x-6 md:grid-cols-4">{disk}</dl>}
+        {disk === null ? null : <dl className="grid grid-cols-2 gap-x-6 md:grid-cols-5">{disk}</dl>}
       </div>
     );
   }
@@ -284,7 +284,7 @@ function FactoryReportsView({
         <h2 className="text-sm font-medium text-foreground">
           <T>Totals</T>
         </h2>
-        <dl className="grid grid-cols-2 gap-x-6 gap-y-4 py-1 md:grid-cols-4">
+        <dl className="grid grid-cols-2 gap-x-6 gap-y-4 py-1 md:grid-cols-5">
           <Metric
             loading={refreshing}
             label={gt("Processed tokens")}
@@ -389,7 +389,7 @@ function FactoryReportsView({
             <T>No task stopped for you or failed in this window.</T>
           </p>
         ) : (
-          <dl className="grid grid-cols-2 gap-x-6 gap-y-4 py-1 md:grid-cols-4">
+          <dl className="grid grid-cols-2 gap-x-6 gap-y-4 py-1 md:grid-cols-5">
             {reports.failures.map((failure) => (
               <Metric
                 key={failure.reason}
@@ -409,7 +409,7 @@ function FactoryReportsLoading() {
   const gt = useGT();
   return (
     <div role="status" aria-label={gt("Loading the reports")} className="flex flex-col gap-6">
-      <div className="grid grid-cols-2 gap-x-6 gap-y-4 md:grid-cols-4">
+      <div className="grid grid-cols-2 gap-x-6 gap-y-4 md:grid-cols-5">
         {[0, 1, 2, 3].map((index) => (
           <div key={index} className="flex flex-col gap-1.5">
             <Skeleton className="h-3 w-20" />
