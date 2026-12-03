@@ -489,6 +489,22 @@ export const FactoryOpenQuestion = Schema.Struct({
 });
 export type FactoryOpenQuestion = typeof FactoryOpenQuestion.Type;
 
+/** One address a task's agents and checks reached, per stage (D49). */
+export const FactoryOutboundAddress = Schema.Struct({
+  /** The stage's name; the check's name for a check. */
+  stage: Schema.String,
+  kind: Schema.Literals(["agent", "coordinator", "fixer", "check", "baseline"]),
+  host: Schema.String,
+  port: PositiveInt,
+  firstAt: IsoDateTime,
+  lastAt: IsoDateTime,
+  /** Connections made, refused ones included. */
+  count: PositiveInt,
+  /** Connections the allow-list refused. */
+  blocked: NonNegativeInt,
+});
+export type FactoryOutboundAddress = typeof FactoryOutboundAddress.Type;
+
 export const FactoryTaskDetail = Schema.Struct({
   card: FactoryCard,
   description: Schema.String,
@@ -515,6 +531,8 @@ export const FactoryTaskDetail = Schema.Struct({
   decisions: Schema.optionalKey(Schema.Array(FactoryDecision)),
   /** Checks that already failed on the base commit. Absent from older servers. */
   preExistingChecks: Schema.optionalKey(Schema.Array(FactoryPreExistingCheck)),
+  /** Every address the task reached from its container, across its runs. Absent from older servers. */
+  outbound: Schema.optionalKey(Schema.Array(FactoryOutboundAddress)),
 });
 export type FactoryTaskDetail = typeof FactoryTaskDetail.Type;
 

@@ -6,6 +6,7 @@ import * as Layer from "effect/Layer";
 import * as GitManager from "../../git/GitManager.ts";
 import * as GitWorkflow from "../../git/GitWorkflowService.ts";
 import * as PullRequests from "../../pullRequest/PullRequestService.ts";
+import { ProcessRunner } from "../../processRunner.ts";
 import * as FactoryForge from "./FactoryForge.ts";
 
 it.effect("opens a task's pull request against its base branch, as a draft when asked", () =>
@@ -40,6 +41,7 @@ it.effect("opens a task's pull request against its base branch, as a draft when 
         }),
       ),
       Layer.provide(Layer.mock(PullRequests.PullRequestService)({})),
+      Layer.provide(Layer.mock(ProcessRunner)({})),
     );
     const result = yield* Effect.gen(function* () {
       const forge = yield* FactoryForge.FactoryForge;
@@ -62,5 +64,87 @@ it.effect("opens a task's pull request against its base branch, as a draft when 
       [["develop", true, "The task's description."]],
     );
     assert.equal(result.number, 7);
+  }),
+);
+
+it.effect("comments from people without write access come back apart from the agents' work", () =>
+  Effect.gen(function* () {
+    const asked: Array<string> = [];
+    const permission: Record<string, string> = { owner: "admin", dev: "write", visitor: "read" };
+    const comment = (id: string, login: string | null) => ({
+      id,
+      author: login === null ? null : { login },
+      body: `comment ${id}`,
+      path: null,
+      url: `https://github.com/owner/repo/pull/7#${id}`,
+    });
+    const layer = FactoryForge.layer.pipe(
+      Layer.provide(Layer.mock(GitWorkflow.GitWorkflowService)({})),
+      Layer.provide(Layer.mock(GitManager.GitManager)({})),
+      Layer.provide(
+        Layer.mock(PullRequests.PullRequestService)({
+          detail: () => Effect.succeed({ state: "open" } as never),
+          activity: () =>
+            Effect.succeed({
+              comments: [
+                comment("c-1", "owner"),
+                comment("c-2", "visitor"),
+                comment("c-3", "dev"),
+                comment("c-4", null),
+                comment("c-5", "visitor"),
+                comment("c-6", "ghost"),
+                comment("c-7", "unreadable"),
+              ],
+              reviewThreads: [],
+            } as never),
+        }),
+      ),
+      Layer.provide(
+        Layer.mock(ProcessRunner)({
+          run: (input) => {
+            const route = input.args?.[1] ?? "";
+            asked.push(route);
+            const login = /collaborators\/([^/]+)\/permission/.exec(route)?.[1];
+            const answer = login === undefined ? undefined : permission[login];
+            // A login GitHub does not know is a 404; anything else failing is a read that failed.
+            return Effect.succeed({
+              stdout: answer === undefined ? "" : `${answer}\n`,
+              stderr:
+                answer !== undefined
+                  ? ""
+                  : login === "ghost"
+                    ? "gh: Not Found (HTTP 404)"
+                    : "gh: Bad Gateway (HTTP 502)",
+              code: answer === undefined ? 1 : 0,
+            } as never);
+          },
+        }),
+      ),
+    );
+    const look = yield* Effect.gen(function* () {
+      const forge = yield* FactoryForge.FactoryForge;
+      return yield* forge.look(
+        ProjectId.make("project-1"),
+        { number: 7, url: "https://github.com/owner/repo/pull/7", commit: null, pushed: true },
+        [],
+      );
+    }).pipe(Effect.provide(layer));
+    assert.deepEqual(
+      look.comments.map((c) => c.id),
+      ["c-1", "c-3"],
+    );
+    assert.deepEqual(
+      (look.outside ?? []).map((c) => c.id),
+      ["c-2", "c-4", "c-5", "c-6"],
+    );
+    // A comment whose author's access could not be read waits for the next look, in neither list.
+    // GitHub is asked about the repository, once per person.
+    assert.deepEqual(asked, [
+      "repos/owner/repo/collaborators/owner/permission",
+      "repos/owner/repo/collaborators/visitor/permission",
+      "repos/owner/repo/collaborators/dev/permission",
+      "repos/owner/repo/collaborators/ghost/permission",
+      "repos/owner/repo/collaborators/unreadable/permission",
+    ]);
   }),
 );

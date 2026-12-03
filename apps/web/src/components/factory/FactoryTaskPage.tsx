@@ -86,6 +86,7 @@ import { FactoryTaskWork, useFactoryTaskChanges } from "./FactoryTaskChanges";
 import { setupVersionNumber } from "./factorySetup.logic";
 import { FactoryWarningLine } from "./FactoryWarningLine";
 import { FactoryTaskAttachments } from "./FactoryTaskFiles";
+import { FactoryTaskOutbound } from "./FactoryTaskOutbound";
 import { factoryFailureToast } from "./factoryToast";
 
 export const FACTORY_TASK_TABS = ["overview", "activity"] as const;
@@ -889,6 +890,12 @@ function FactoryTask({
                   </ol>
                 </section>
               ) : null}
+              <FactoryTaskOutbound
+                addresses={task.outbound ?? []}
+                stageTitle={(stage) =>
+                  task.pipeline.find((step) => step.stage === stage)?.title ?? stage
+                }
+              />
               <ol aria-label={gt("Activity")} className="flex flex-col">
                 {timeline.toReversed().map((entry) => {
                   const { Icon, className } = TONE_ICON[entry.tone];

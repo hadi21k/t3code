@@ -247,6 +247,27 @@ const step004FactoryStoredSetup = Effect.gen(function* () {
   `;
 });
 
+const step006FactoryOutbound = Effect.gen(function* () {
+  const sql = yield* SqlClient.SqlClient;
+  // Every address a task's agents and checks reached through its outbound proxy (D49), per run
+  // and stage, so it joins the run record. `blocked` counts attempts the allow-list refused.
+  yield* sql`
+    CREATE TABLE factory_outbound (
+      task_id TEXT NOT NULL REFERENCES factory_tasks(task_id) ON DELETE CASCADE,
+      run_id TEXT NOT NULL,
+      stage TEXT NOT NULL,
+      kind TEXT NOT NULL CHECK (kind IN ('agent', 'coordinator', 'fixer', 'check', 'baseline')),
+      host TEXT NOT NULL,
+      port INTEGER NOT NULL CHECK (port BETWEEN 1 AND 65535),
+      first_at TEXT NOT NULL,
+      last_at TEXT NOT NULL,
+      count INTEGER NOT NULL CHECK (count >= 1),
+      blocked INTEGER NOT NULL DEFAULT 0 CHECK (blocked >= 0),
+      PRIMARY KEY (task_id, run_id, stage, kind, host, port)
+    ) WITHOUT ROWID
+  `;
+});
+
 const step005FactoryRunRecord = Effect.gen(function* () {
   const sql = yield* SqlClient.SqlClient;
   // How the work happened (D40), kept forever beside the events. One row per step of a run that
@@ -448,6 +469,7 @@ const factorySchemaSteps = [
   ["003_FactoryTaskAttachments", step003FactoryTaskAttachments],
   ["004_FactoryStoredSetup", step004FactoryStoredSetup],
   ["005_FactoryRunRecord", step005FactoryRunRecord],
+  ["006_FactoryOutbound", step006FactoryOutbound],
 ] as const;
 
 /** Creates and fills the factory's ledger, applying the steps a database has not recorded. */

@@ -8,6 +8,8 @@ import type * as GitWorkflow from "../../git/GitWorkflowService.ts";
 import type { ProcessRunner } from "../../processRunner.ts";
 import type * as PullRequests from "../../pullRequest/PullRequestService.ts";
 import { WorkflowBuiltIns } from "../../workflows/WorkflowRuntime.ts";
+import * as FactoryOutbound from "../containers/FactoryOutbound.ts";
+import * as TaskContainers from "../containers/TaskContainers.ts";
 import * as FactoryStore from "../FactoryStore.ts";
 import * as FactoryTaskFiles from "../FactoryTaskFiles.ts";
 import * as FactoryFileStore from "../record/FactoryFileStore.ts";
@@ -50,6 +52,7 @@ export const FactoryBuiltIns = Layer.effect(
   Layer.provide(
     Port.layer.pipe(
       Layer.provide(FactoryTaskFiles.layer),
+      Layer.provide(TaskContainers.layer.pipe(Layer.provide(FactoryOutbound.layer))),
       Layer.provide(FactoryRunRecord.layer.pipe(Layer.provide(FactoryFileStore.layer))),
     ),
   ),

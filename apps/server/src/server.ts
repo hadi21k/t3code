@@ -47,6 +47,7 @@ import {
 import { resolveLauncherPath } from "./cloud/pinnedRuntime.ts";
 import { fixPath } from "./os-jank.ts";
 import * as Ws from "./ws.ts";
+import * as TaskContainerRegistry from "./factory/containers/TaskContainerRegistry.ts";
 import * as FactoryRpc from "./factory/FactoryRpc.ts";
 import * as AgentScopeLive from "./process/agentScope.ts";
 import * as ExternalLauncher from "./process/externalLauncher.ts";
@@ -1468,7 +1469,13 @@ const layerMakeServer = Layer.unwrap(
       Layer.provide(layerApplicationObservability),
       Layer.provideMerge(FetchHttpClient.layer),
       Layer.provide(VcsProcess.layer),
-      Layer.provideMerge(AgentScopeLive.layer),
+      // A factory task's agents launch inside its container (D49); every other launch as before.
+      Layer.provideMerge(
+        TaskContainerRegistry.layerAgentScope.pipe(
+          Layer.provideMerge(TaskContainerRegistry.layer),
+          Layer.provideMerge(AgentScopeLive.layer),
+        ),
+      ),
       Layer.provideMerge(layerPlatformServices),
       Layer.provideMerge(FeatureFlags.layer),
       Layer.provide(Layer.succeed(HostProcess.InvokedAs, invokedAs)),

@@ -1,5 +1,6 @@
 import {
   type FactoryCard,
+  type FactoryOutboundAddress,
   type FactoryStageResult,
   type FactoryTaskDetail,
   type RuntimeMode,
@@ -12,6 +13,11 @@ import * as Option from "effect/Option";
 
 import * as ProjectionStore from "../../orchestration-v2/ProjectionStore.ts";
 import * as Workflows from "../../workflows/Workflows.ts";
+import {
+  FactoryOutbound,
+  layer as FactoryOutboundLayer,
+  type OutboundRow,
+} from "../containers/FactoryOutbound.ts";
 import type { FactoryTaskRow } from "../FactoryStore.ts";
 import { taskBranch } from "./FactoryChanges.ts";
 import { FactoryRunStore } from "./FactoryRunStore.ts";
@@ -27,6 +33,37 @@ import {
   type RunState,
   skippedStagesOf,
 } from "./runView.ts";
+
+/** The task's outbound log across its runs: one row per stage and address, oldest first. */
+const outboundOf = (rows: ReadonlyArray<OutboundRow>): Array<FactoryOutboundAddress> => {
+  const byAddress = new Map<string, FactoryOutboundAddress>();
+  for (const row of rows) {
+    const key = `${row.kind}\u0000${row.stage}\u0000${row.host}\u0000${row.port}`;
+    const seen = byAddress.get(key);
+    byAddress.set(
+      key,
+      seen === undefined
+        ? {
+            stage: row.stage,
+            kind: row.kind,
+            host: row.host,
+            port: row.port,
+            firstAt: row.firstAt,
+            lastAt: row.lastAt,
+            count: row.count,
+            blocked: row.blocked,
+          }
+        : {
+            ...seen,
+            firstAt: row.firstAt < seen.firstAt ? row.firstAt : seen.firstAt,
+            lastAt: row.lastAt > seen.lastAt ? row.lastAt : seen.lastAt,
+            count: seen.count + row.count,
+            blocked: seen.blocked + row.blocked,
+          },
+    );
+  }
+  return [...byAddress.values()].toSorted((a, b) => a.firstAt.localeCompare(b.firstAt));
+};
 
 /**
  * How a started task looks on the board and its page, read from the run each time a card is
@@ -50,6 +87,7 @@ export const layer = Layer.effect(
     const runs = yield* FactoryRunStore;
     const workflows = yield* Workflows.Workflows;
     const projections = yield* ProjectionStore.ProjectionStoreV2;
+    const outbound = yield* FactoryOutbound;
 
     const stateOf = Effect.fn("FactoryRunView.state")(function* (task: FactoryTaskRow) {
       const events = yield* runs.runEvents(task.taskId).pipe(Effect.orElseSucceed(() => []));
@@ -178,8 +216,9 @@ export const layer = Layer.effect(
           question: openQuestionOf(state.question),
           decisions: decisionsOf(state.events),
           preExistingChecks: preExistingChecksOf(state.events),
+          outbound: outboundOf(yield* outbound.forTask(task.taskId)),
         };
       }),
     });
   }),
-);
+).pipe(Layer.provide(FactoryOutboundLayer));
