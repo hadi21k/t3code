@@ -48,7 +48,7 @@ import {
 
 const KINDS: ReadonlyArray<FactoryToolKind> = ["mcp", "command", "api"];
 const TARGET_EXAMPLES: Record<FactoryToolKind, string> = {
-  mcp: "npx @modelcontextprotocol/server-github",
+  mcp: "docker run -i --rm ghcr.io/github/github-mcp-server",
   command: "psql",
   api: "https://",
 };
@@ -176,9 +176,11 @@ export function FactoryToolRoomSection() {
           initial={editor}
           settings={settings}
           onSave={(draft) => {
-            // A refused save opens the dialog again with what was typed.
-            updateSettings(factoryToolPatch(draft), { onFailed: () => setEditor(draft) });
             setEditor(null);
+            // A refused save opens the dialog again with what was typed, unless another is open.
+            updateSettings(factoryToolPatch(draft), {
+              onFailed: () => setEditor((current) => current ?? draft),
+            });
           }}
           onClose={() => setEditor(null)}
         />

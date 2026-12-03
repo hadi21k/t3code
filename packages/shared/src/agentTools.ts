@@ -38,6 +38,19 @@ export function threadToolOverridesEqual(
 }
 
 /**
+ * A client's new tool switches for a thread, with the factory room tools its launch set kept:
+ * only the server gives a thread room tools, and a client never takes them away.
+ */
+export function withLaunchRoomTools(
+  sent: ThreadToolOverrides,
+  current: ThreadToolOverrides | undefined,
+): ThreadToolOverrides {
+  const { factoryTools: _sent, ...switches } = sent;
+  const kept = current?.factoryTools;
+  return kept === undefined ? switches : { ...switches, factoryTools: kept };
+}
+
+/**
  * Settings' tools with a thread's overrides applied: the thread wins. A server
  * the settings don't define is skipped; skill names match ignoring case.
  */

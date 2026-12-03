@@ -16,6 +16,7 @@ import {
   FACTORY_PROJECT_PATH,
   editFactoryYaml,
   factoryChecksNameOf,
+  factoryToolUseEdits,
   factoryWorkflowPath,
   readFactoryChecks,
   readFactoryProject,
@@ -955,26 +956,8 @@ export function FactoryToolsSection({
   const used = new Map(readFactoryProject(content).tools.map((tool) => [tool.name, tool]));
   const agents = factoryAgentsOf(props.files).map((agent) => agent.name);
   const names = [...new Set([...Object.keys(room), ...used.keys()])].toSorted();
-  // The whole block is written from what was read, so a bare `name:` entry edits like any other.
-  const setTool = (name: string, use: { readonly grantedTo: ReadonlyArray<string> } | null) => {
-    const next = new Map(used);
-    if (use === null) next.delete(name);
-    else next.set(name, { name, grantedTo: use.grantedTo });
-    return apply(FACTORY_PROJECT_PATH, [
-      {
-        path: ["tools"],
-        value:
-          next.size === 0
-            ? undefined
-            : Object.fromEntries(
-                [...next.values()].map((tool) => [
-                  tool.name,
-                  tool.grantedTo.length === 0 ? {} : { grantedTo: [...tool.grantedTo] },
-                ]),
-              ),
-      },
-    ]);
-  };
+  const setTool = (name: string, use: { readonly grantedTo: ReadonlyArray<string> } | null) =>
+    apply(FACTORY_PROJECT_PATH, factoryToolUseEdits(content, name, use));
   return (
     <SettingsSection title={gt("Tools")}>
       {names.length === 0 ? (

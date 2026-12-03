@@ -25,7 +25,7 @@ import {
 } from "./baseSchemas.ts";
 import { UsageLimitSourceId } from "./usageLimitSourceId.ts";
 import { UsageModelFilter } from "./usage.ts";
-import { FactoryTool, FactoryTools } from "./factoryTools.ts";
+import { FactoryToolSave, FactoryTools } from "./factoryTools.ts";
 import { SecretProviderId, SecretProviderSlug } from "./secretReference.ts";
 import { containsSecretReference, SettingsSecretValue } from "./settingsSecretValue.ts";
 import { EnvironmentMachineKind, ThreadEnvMode, WorktreeSubmodules } from "./environment.ts";
@@ -2031,7 +2031,7 @@ export const ServerSettingsPatch = Schema.Struct({
   factoryCommitName: Schema.optionalKey(FactoryCommitText),
   factoryCommitEmail: Schema.optionalKey(FactoryCommitText),
   /** Each entry replaces one tool; `null` removes it. Sensitive variables as in `mcpServers`. */
-  factoryTools: Schema.optionalKey(Schema.Record(McpServerName, Schema.NullOr(FactoryTool))),
+  factoryTools: Schema.optionalKey(Schema.Record(McpServerName, Schema.NullOr(FactoryToolSave))),
   promptSuggestionsEnabled: Schema.optionalKey(Schema.Boolean),
   backgroundActivity: Schema.optionalKey(
     Schema.Struct({

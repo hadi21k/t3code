@@ -860,6 +860,8 @@ export function checkFactoryDefinition(
     workflow !== undefined && isObj(workflow.stages) ? workflow.stages : {},
   );
   const usedAgents = new Set<string>(typeof coordinator === "string" ? [coordinator] : []);
+  /** Agents that run a stage: the only ones a room tool grant reaches. */
+  const stageAgents = new Set<string>();
   const usedChecks = new Set<string>();
   if (workflow !== undefined && workflowFile !== undefined) {
     const file = workflowFile;
@@ -899,6 +901,7 @@ export function checkFactoryDefinition(
         );
       if (stage.kind === "agent" && typeof stage.agent === "string") {
         usedAgents.add(stage.agent);
+        stageAgents.add(stage.agent);
         if (!agents.has(stage.agent))
           problems.error(
             "unknown-agent",
@@ -1026,14 +1029,15 @@ export function checkFactoryDefinition(
         `No stage, coordinator or agent uses the agent ${agentName}.`,
       );
   }
-  // A helper runs in the thread of the agent that launches it, with that agent's tools.
+  // A helper runs in the thread of the agent that launches it, with that agent's tools, and the
+  // coordinator gets no room tool.
   for (const [tool, use] of Object.entries(isObj(factoryObj.tools) ? factoryObj.tools : {})) {
     for (const agent of stageList(isObj(use) ? use.grantedTo : undefined)) {
-      if (agents.has(agent) && !usedAgents.has(agent) && agent !== "fixer")
+      if (agents.has(agent) && !stageAgents.has(agent) && agent !== "fixer")
         problems.warn(
-          "tool-grant-helper",
+          "tool-grant-unused",
           "factory.yaml",
-          `The tool ${tool} is granted to ${agent}, which runs no stage; a helper uses the tools of the agent that launches it.`,
+          `The tool ${tool} is granted to ${agent}, which runs no stage; a helper uses the tools of the agent that launches it, and the coordinator gets none.`,
           `tools.${tool}.grantedTo`,
         );
     }

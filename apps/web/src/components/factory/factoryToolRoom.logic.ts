@@ -148,7 +148,7 @@ export function factoryToolDraftProblem(
   const systems = systemsOf(draft.systems);
   if (systems.length > 10 || systems.some((system) => system.length > 60))
     return msg("Name at most 10 systems, each under 60 characters.");
-  if (draft.target.trim().length > (draft.kind === "api" ? 500 : 200))
+  if (draft.kind !== "mcp" && draft.target.trim().length > (draft.kind === "api" ? 500 : 200))
     return msg("The command or address is too long.");
   const keyNames = draft.keys.map((key) => key.name.trim());
   // MCP keys may be HTTP headers; a command or API's keys are shell variables.
@@ -167,10 +167,24 @@ export function factoryToolDraftProblem(
   if (new Set(keyNames).size !== keyNames.length) return msg("Two keys have the same name.");
   if (draft.keys.some((key) => key.storedAs === null && key.value === ""))
     return msg("Enter a value for each new key.");
-  if (draft.kind === "command" && draft.changes && !draft.production && draft.keys.length === 0)
+  if (
+    draft.kind !== "mcp" &&
+    draft.changes &&
+    !draft.production &&
+    !draft.keys.some((key) => key.plainValue === null)
+  )
     return msg(
-      "A command-line tool that can change things needs its key, so only the agents granted it can use it.",
+      "A tool that can change things needs a secret key, so only the agents granted it can use it.",
     );
+  // Two tools given to one agent would overwrite each other's variable.
+  const taken = Object.entries(settings.factoryTools).flatMap(([other, tool]) =>
+    other === draft.editing || tool.kind === "mcp" ? [] : tool.env.map((variable) => variable.name),
+  );
+  const clash = draft.kind === "mcp" ? undefined : keyNames.find((key) => taken.includes(key));
+  if (clash !== undefined)
+    return msg("Another tool already uses the key {name}; name this one differently.", {
+      name: clash,
+    });
   return null;
 }
 

@@ -4,6 +4,7 @@ import { describe, expect, it } from "vite-plus/test";
 
 import { resolveAgentTools, sessionToolOverridesOf } from "../../mcp/resolveAgentTools.ts";
 import { claudeEffectiveQueryPolicyKey } from "../../orchestration-v2/Adapters/ClaudeAdapterV2.ts";
+import { roomToolsOf } from "../../workflows/workflowAgent.ts";
 import {
   materializeMcpServerSecrets,
   planMcpServerSecrets,
@@ -61,6 +62,11 @@ describe("a room tool's keys", () => {
         sessionToolOverridesOf({ toolOverrides: asked, agentProfile: { instructions: "" } }),
       ).environment,
     ).toEqual({ KUBE_TOKEN: "kube-secret", KUBE_CONTEXT: "staging" });
+    // A workflow file's agent cannot ask for room tools; only the factory's built-in one can.
+    expect(
+      roomToolsOf("my-script", { mcpServers: { wiki: true }, factoryTools: ["deploy"] }),
+    ).toEqual({ mcpServers: { wiki: true } });
+    expect(roomToolsOf("factory-task", asked)).toEqual(asked);
     // A live Claude process is not reused once a key it holds changes.
     const keyOf = (value: string) =>
       claudeEffectiveQueryPolicyKey({} as Parameters<typeof claudeEffectiveQueryPolicyKey>[0], {

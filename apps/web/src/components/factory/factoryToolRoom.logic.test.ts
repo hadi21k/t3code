@@ -145,7 +145,25 @@ describe("the Tool Room", () => {
     [
       "a command that can change things with no key",
       { kind: "command" as const, target: "kubectl", changes: true },
-      "needs its key",
+      "needs a secret key",
+    ],
+    [
+      "an API that can change things with only a plain variable",
+      {
+        kind: "api" as const,
+        changes: true,
+        keys: [{ id: "k", name: "REGION", value: "", storedAs: "REGION", plainValue: "eu" }],
+      },
+      "needs a secret key",
+    ],
+    [
+      "a key another tool already uses",
+      {
+        kind: "command" as const,
+        target: "kubectl",
+        keys: [{ id: "k", name: "KUBE_TOKEN", value: "x", storedAs: null, plainValue: null }],
+      },
+      "already uses the key KUBE_TOKEN",
     ],
     [
       "a key the agent's own process uses",

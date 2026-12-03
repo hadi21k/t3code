@@ -1,4 +1,5 @@
 // The steps that involve someone else: an agent that returns data, and a person who answers.
+import type { ThreadToolOverrides } from "@t3tools/contracts";
 import * as Clock from "effect/Clock";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
@@ -126,6 +127,18 @@ const NEW_THREAD_OPTIONS = [
 ] as const;
 
 const LOCAL_THREAD_OPTIONS = ["toolOverrides", "agentProfile", "attachments"] as const;
+
+/** Only the factory's built-in workflow gives a thread room tools; a file cannot take its name. */
+const ROOM_TOOLS_WORKFLOW = "factory-task";
+
+export const roomToolsOf = (
+  workflow: string,
+  overrides: ThreadToolOverrides | undefined,
+): ThreadToolOverrides | undefined => {
+  if (workflow === ROOM_TOOLS_WORKFLOW || overrides?.factoryTools === undefined) return overrides;
+  const { factoryTools: _dropped, ...switches } = overrides;
+  return switches;
+};
 
 /** What the engine needs to see one turn of an agent step through to its end. */
 export const TurnWatch = Schema.Struct({
@@ -278,7 +291,7 @@ const attempt = Effect.fn("workflow.agent")(function* <A, I>(
           workspace: options.workspace,
           runtimeMode: options.runtimeMode,
           interactionMode: options.interactionMode,
-          toolOverrides: options.toolOverrides,
+          toolOverrides: roomToolsOf(run.workflow, options.toolOverrides),
           agentProfile: options.agentProfile,
           attachments: options.attachments,
         };

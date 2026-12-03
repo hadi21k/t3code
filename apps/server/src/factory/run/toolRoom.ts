@@ -30,7 +30,8 @@ export function roomOf(
       name,
       kind: tool.kind,
       description: tool.description,
-      changes: tool.changes,
+      // A production tool only reads, whatever a hand-written settings file says.
+      changes: tool.changes && !tool.production,
       production: tool.production,
       systems: tool.systems,
       command: tool.command ?? null,
@@ -122,9 +123,9 @@ export function toolNoteOf(tools: StageTools): string | null {
         ...tools.withheld.map((tool) => `  - ${tool.name} (${reachOf(tool)}): ${tool.description}`),
       ].join("\n"),
     );
-  if (tools.missing.length > 0)
+  for (const name of tools.missing)
     lines.push(
-      `- The project uses ${tools.missing.join(", ")}, which this instance's Tool Room does not have now, so you cannot use it. If the work needs it, say so in your result.`,
+      `- The project uses ${name}, which this instance's Tool Room does not have now, so you cannot use it. If the work needs it, say so in your result.`,
     );
   if (tools.given.some((tool) => tool.production))
     lines.push(
