@@ -1,4 +1,4 @@
-import { useAtomValue } from "@effect/atom-react";
+import { useAtomRefresh, useAtomValue } from "@effect/atom-react";
 import type { EnvironmentId, ProjectId } from "@t3tools/contracts";
 import { squashAtomCommandFailure } from "@t3tools/client-runtime/state/runtime";
 import { T, useGT, useMessages, Var } from "gt-react";
@@ -112,6 +112,9 @@ function FactorySetup({
   const gt = useGT();
   const resolve = useMessages();
   const definition = useFactoryQuery(factory.definition({ environmentId, input: { projectId } }));
+  const refreshHistory = useAtomRefresh(
+    factory.definitionHistory({ environmentId, input: { projectId } }),
+  );
   const canSave = useAtomValue(factory.saveDefinition.permissionAtom(environmentId));
   const canOverride = useAtomValue(factory.updateProject.permissionAtom(environmentId));
   const saveDefinition = useAtomCommand(factory.saveDefinition, {
@@ -199,6 +202,8 @@ function FactorySetup({
   const reload = () => {
     setSavedAt(Date.now());
     definition.refresh();
+    // Every written change is a new version, so the versions list reads again too.
+    refreshHistory();
   };
   const save: FactorySave = async (changes) => {
     const result = await saveDefinition({

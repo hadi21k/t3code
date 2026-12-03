@@ -58,7 +58,7 @@ import {
   modeLabel,
   splitFactoryAgentProblems,
 } from "./factorySetup.logic";
-import { FactoryModelPicker } from "./FactoryModelPicker";
+import { FactoryModelPicker, useFactoryModelName } from "./FactoryModelPicker";
 import { type FactorySave, FactoryProblemList } from "./FactoryProblemList";
 import { useUnsavedChangesGuard } from "./useUnsavedChangesGuard";
 
@@ -83,6 +83,7 @@ export function FactoryAgentsPanel({
   const agents = factoryAgentsOf(files);
   const uses = factoryAgentUses(files);
   const [editing, setEditing] = useState<Editing | null>(null);
+  const modelName = useFactoryModelName(environmentId, projectId);
   const instanceServers = Object.keys(
     useServerConfigs().get(environmentId)?.settings.mcpServers ?? {},
   );
@@ -121,7 +122,14 @@ export function FactoryAgentsPanel({
             control={
               <>
                 {entry.model === null ? null : (
-                  <span className="truncate text-muted-foreground text-xs">{entry.model}</span>
+                  <span className="truncate text-muted-foreground text-xs">
+                    {modelName(
+                      readFactoryAgent(entry.content).model ?? {
+                        instanceId: "",
+                        model: entry.model,
+                      },
+                    )}
+                  </span>
                 )}
                 <Button
                   size="icon-xs"

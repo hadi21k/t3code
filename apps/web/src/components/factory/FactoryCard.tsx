@@ -6,7 +6,14 @@ import type {
   FactoryColumn,
 } from "@t3tools/contracts";
 import { Link } from "@tanstack/react-router";
-import { CircleAlertIcon, CirclePlayIcon, ClockIcon, EllipsisIcon, XIcon } from "lucide-react";
+import {
+  CheckIcon,
+  CircleAlertIcon,
+  CirclePlayIcon,
+  ClockIcon,
+  EllipsisIcon,
+  XIcon,
+} from "lucide-react";
 import { T, useGT, useMessages } from "gt-react";
 
 import { Badge } from "~/components/ui/badge";
@@ -224,8 +231,25 @@ export function FactoryCard({
         <span className="tabular-nums">{card.key}</span>
         <FactoryPriorityBars priority={card.priority} />
         {card.stageLabel === null ? null : (
-          <Badge variant="info" size="sm">
-            <CirclePlayIcon aria-hidden />
+          <Badge
+            variant={
+              card.failed
+                ? "error"
+                : card.column === "done"
+                  ? "success"
+                  : card.column === "needs-you"
+                    ? "warning"
+                    : "info"
+            }
+            size="sm"
+          >
+            {card.failed ? (
+              <XIcon aria-hidden />
+            ) : card.column === "done" ? (
+              <CheckIcon aria-hidden />
+            ) : (
+              <CirclePlayIcon aria-hidden />
+            )}
             {card.stageLabel}
           </Badge>
         )}

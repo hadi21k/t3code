@@ -16,7 +16,7 @@ import {
   readFactoryProject,
   readFactoryWorkflow,
 } from "@t3tools/shared/factorySetupFile";
-import { T, useGT, useMessages } from "gt-react";
+import { T, useGT, useLocale, useMessages } from "gt-react";
 import { PencilIcon, PlusIcon } from "lucide-react";
 import { useState } from "react";
 
@@ -282,12 +282,19 @@ export function FactoryProjectSection({
   );
 }
 
-/** The stage titles a list names, in the workflow's words. */
-const titlesOf = (names: ReadonlyArray<string>, stages: ReadonlyArray<FactoryStageDraft>) =>
-  names.map((name) => stages.find((stage) => stage.name === name)?.title || name).join(", ");
+/** The stage titles a list names, in the workflow's words; a next list is a choice of one. */
+const titlesOf = (
+  names: ReadonlyArray<string>,
+  stages: ReadonlyArray<FactoryStageDraft>,
+  locale?: string,
+) =>
+  new Intl.ListFormat(locale, { type: "disjunction" }).format(
+    names.map((name) => stages.find((stage) => stage.name === name)?.title || name),
+  );
 
 export function FactoryWorkflowSection(props: SectionProps) {
   const gt = useGT();
+  const locale = useLocale();
   const apply = useApplyEdits(props);
   const [editing, setEditing] = useState<string | null>(null);
   const projectContent = contentOf(props.files, FACTORY_PROJECT_PATH);
@@ -299,7 +306,7 @@ export function FactoryWorkflowSection(props: SectionProps) {
   const stages = workflow.stages;
   const disabled = props.readOnly;
   const describe = (stage: FactoryStageDraft) => {
-    const next = titlesOf(stage.next, stages);
+    const next = titlesOf(stage.next, stages, locale);
     switch (stage.kind) {
       case "agent":
         return next === ""
