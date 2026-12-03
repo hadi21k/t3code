@@ -119,6 +119,10 @@ Settings → Labs → **Factory tasks at once** is how many factory tasks run at
 
 Settings → Labs → **Factory commit author** is the name and email on the factory's commits. Left empty, the first task fills it from the GitHub sign-in; with no sign-in either, commits use git's own identity on the server, or a placeholder author when git has none, so a task never stops over it.
 
+## Factory setups
+
+Each project's factory setup (agents, workflow, checks, skills) is kept in the server's database, on the volume, with every version. A project whose repository has a `.factory/` folder gets that folder as its first version the first time the factory reads the project; after that the folder is never read, so editing or removing it changes nothing on the server. Change a setup on the project's Setup page; its History section shows each version, returns to an earlier one, and exports or imports a whole setup as one file, for a backup or to move it to another project or server.
+
 ## Moving to a new image
 
 A database migrated by a newer build may not open in an older one, so copy the volume first, with the container stopped (a copy of a running database can be inconsistent):
