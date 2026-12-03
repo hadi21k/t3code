@@ -1,11 +1,15 @@
 import { useAtomRefresh, useAtomValue } from "@effect/atom-react";
 import type { EnvironmentId, ProjectId } from "@t3tools/contracts";
 import { squashAtomCommandFailure } from "@t3tools/client-runtime/state/runtime";
+import { Navigate } from "@tanstack/react-router";
 import { T, useGT, useMessages, Var } from "gt-react";
 import { RotateCwIcon, SquareKanbanIcon } from "lucide-react";
 import { useState } from "react";
 
-import { WorkspaceBreadcrumbText } from "~/components/WorkspaceBreadcrumb";
+import { SettingsPageContainer } from "~/components/settings/settingsLayout";
+import { useSettingsScope } from "~/components/settings/SettingsScopeContext";
+import { SettingsScopeNotice } from "~/components/settings/SettingsScopeNotice";
+import { useSettingsProjectGroups } from "~/components/settings/useSettingsProjectGroups";
 import { Button } from "~/components/ui/button";
 import {
   Empty,
@@ -17,6 +21,7 @@ import {
 } from "~/components/ui/empty";
 import { RefreshIcon } from "~/components/ui/refresh-icon";
 import { Skeleton } from "~/components/ui/skeleton";
+import { useEnvironment } from "~/state/environments";
 import { factory } from "~/state/factory";
 import { useAtomCommand } from "~/state/use-atom-command";
 
@@ -24,7 +29,7 @@ import { FactoryAgentsPanel } from "./FactoryAgentsPanel";
 import { newFactoryRequestId } from "./factoryBoard.logic";
 import { useFactoryQuery } from "./factoryFailure";
 import { FactoryOverridesPanel } from "./FactoryOverridesPanel";
-import { FactoryPage, useFactoryPageTarget } from "./FactoryPage";
+import { useFactoryPageTarget } from "./FactoryPage";
 import type { FactorySave } from "./FactoryProblemList";
 import { FactorySetupHistory, FactorySetupImportButton } from "./FactorySetupHistory";
 import {
@@ -38,25 +43,76 @@ import { factoryProblemArea, factoryProblemText } from "./factorySetup.logic";
 import { FactoryStarterButton } from "./FactoryStarterButton";
 import { factoryFailureToast } from "./factoryToast";
 import { FactoryWarningLine } from "./FactoryWarningLine";
+import { useFactoryEnvironmentIds } from "./useFactoryEnvironmentIds";
 
-export function FactorySetupPage() {
+/** The setup's former address under the board, kept so old links open Settings > Factory. */
+export function FactorySetupRedirect() {
   const target = useFactoryPageTarget();
-  if (target.kind !== "ready")
+  const search = useFactorySetupSearch(
+    target.kind === "ready"
+      ? { environmentId: target.environmentId, projectId: target.projectId }
+      : null,
+  );
+  if (target.kind === "loading") return null;
+  return <Navigate to="/settings/factory" search={search ?? {}} replace />;
+}
+
+/** Settings > Factory: the selected project's setup, under T3 Code's own scope sentence. */
+export function FactorySettings() {
+  const gt = useGT();
+  const { scope } = useSettingsScope();
+  const factoryEnvironmentIds = useFactoryEnvironmentIds();
+  if (factoryEnvironmentIds.length === 0)
     return (
-      <FactoryPage target={target} width="readable">
-        {target.kind === "loading" ? <FactorySetupLoading /> : null}
-      </FactoryPage>
+      <SettingsPageContainer>
+        <SettingsScopeNotice inline target="all">
+          {gt("Turn on the Software Factory in Labs to set it up for a project.")}
+        </SettingsScopeNotice>
+      </SettingsPageContainer>
+    );
+  if (scope.kind !== "project" && scope.kind !== "checkout")
+    return (
+      <SettingsPageContainer>
+        <SettingsScopeNotice inline target="project" eligibleEnvironmentIds={factoryEnvironmentIds}>
+          {gt("Choose a project to set up its factory.")}
+        </SettingsScopeNotice>
+      </SettingsPageContainer>
+    );
+  const members = scope.members.filter((member) =>
+    factoryEnvironmentIds.includes(member.environmentId),
+  );
+  const member = members.length === 1 ? members[0] : undefined;
+  if (member === undefined)
+    return (
+      <SettingsPageContainer>
+        <SettingsScopeNotice
+          inline
+          target="environment"
+          eligibleEnvironmentIds={factoryEnvironmentIds}
+        >
+          {members.length === 0
+            ? gt("The factory is off on this project's environment.")
+            : gt("Choose the environment whose factory to set up.")}
+        </SettingsScopeNotice>
+      </SettingsPageContainer>
     );
   return (
-    <FactorySetup
-      environmentId={target.environmentId}
-      projectId={target.projectId}
-      projectKey={target.projectKey}
-      title={target.title}
-      offline={target.offline}
-      instanceLabel={target.instanceLabel}
-    />
+    <FactorySetup environmentId={member.environmentId} projectId={member.id} title={member.title} />
   );
+}
+
+/** The Settings address of a project's factory setup, with the project selected. */
+export function useFactorySetupSearch(
+  project: { readonly environmentId: EnvironmentId; readonly projectId: ProjectId } | null,
+): { readonly project: string; readonly machine: string } | null {
+  const groups = useSettingsProjectGroups();
+  if (project === null) return null;
+  const group = groups.find((candidate) =>
+    candidate.memberProjects.some(
+      (member) => member.environmentId === project.environmentId && member.id === project.projectId,
+    ),
+  );
+  return { project: group?.projectKey ?? project.projectId, machine: project.environmentId };
 }
 
 const SKELETON_SECTIONS = [
@@ -97,20 +153,15 @@ function FactorySetupLoading() {
 function FactorySetup({
   environmentId,
   projectId,
-  projectKey,
   title,
-  offline,
-  instanceLabel,
 }: {
   readonly environmentId: EnvironmentId;
   readonly projectId: ProjectId;
-  readonly projectKey: string;
   readonly title: string;
-  readonly offline: boolean;
-  readonly instanceLabel: string;
 }) {
   const gt = useGT();
   const resolve = useMessages();
+  const offline = useEnvironment(environmentId)?.connection.phase !== "connected";
   const definition = useFactoryQuery(factory.definition({ environmentId, input: { projectId } }));
   const refreshHistory = useAtomRefresh(
     factory.definitionHistory({ environmentId, input: { projectId } }),
@@ -127,23 +178,6 @@ function FactorySetup({
   // When a written save's answer came: until a newer read lands (or a read fails), edits wait.
   const [savedAt, setSavedAt] = useState<number | null>(null);
 
-  const target = {
-    kind: "ready" as const,
-    environmentId,
-    projectId,
-    projectKey,
-    title,
-    offline,
-    instanceLabel,
-  };
-  const crumb = (
-    <h1 className="min-w-0">
-      <WorkspaceBreadcrumbText>
-        <T context="page title, the factory setup screens">Setup</T>
-      </WorkspaceBreadcrumbText>
-    </h1>
-  );
-
   const data = definition.data;
   const failure = definition.failure as { readonly _tag?: string; readonly reason?: string } | null;
   if (data === null) {
@@ -151,7 +185,7 @@ function FactorySetup({
       failure?._tag === "FactoryRequestError" &&
       (failure.reason === "project-off" || failure.reason === "project-not-enabled");
     return (
-      <FactoryPage target={target} page={crumb} width="readable">
+      <SettingsPageContainer>
         {definition.error === null ? (
           <FactorySetupLoading />
         ) : notEnabled ? (
@@ -192,7 +226,7 @@ function FactorySetup({
             </EmptyContent>
           </Empty>
         )}
-      </FactoryPage>
+      </SettingsPageContainer>
     );
   }
 
@@ -233,21 +267,7 @@ function FactorySetup({
   const working = data.current !== null;
 
   return (
-    <FactoryPage
-      target={target}
-      page={crumb}
-      width="readable"
-      headerActions={
-        working ? (
-          <FactorySetupTextButton
-            files={data.files}
-            problems={data.problems}
-            readOnly={readOnly}
-            save={save}
-          />
-        ) : undefined
-      }
-    >
+    <SettingsPageContainer>
       <div className="flex flex-col gap-8">
         {definition.error === null &&
         !conflict &&
@@ -364,6 +384,14 @@ function FactorySetup({
               files={data.files}
               readOnly={readOnly}
               save={save}
+              headerAction={
+                <FactorySetupTextButton
+                  files={data.files}
+                  problems={data.problems}
+                  readOnly={readOnly}
+                  save={save}
+                />
+              }
             />
             <FactoryWorkflowSection files={data.files} readOnly={readOnly} save={save} />
             <FactoryChecksSection files={data.files} readOnly={readOnly} save={save} />
@@ -395,6 +423,6 @@ function FactorySetup({
           </>
         ) : null}
       </div>
-    </FactoryPage>
+    </SettingsPageContainer>
   );
 }

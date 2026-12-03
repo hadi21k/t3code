@@ -18,7 +18,7 @@ import {
 } from "@t3tools/shared/factorySetupFile";
 import { T, useGT, useLocale, useMessages } from "gt-react";
 import { PlusIcon } from "lucide-react";
-import { useState } from "react";
+import { type ReactNode, useState } from "react";
 
 import { SettingsRow, SettingsSection } from "~/components/settings/settingsLayout";
 import { Field } from "~/components/settings/ScheduledTasksSettings";
@@ -147,8 +147,14 @@ function CommitInput({
 export function FactoryProjectSection({
   environmentId,
   projectId,
+  headerAction,
   ...props
-}: SectionProps & { readonly environmentId: EnvironmentId; readonly projectId: ProjectId }) {
+}: SectionProps & {
+  readonly environmentId: EnvironmentId;
+  readonly projectId: ProjectId;
+  /** The setup's raw text button, as Keybindings puts its file button in its first section. */
+  readonly headerAction?: ReactNode;
+}) {
   const gt = useGT();
   const resolve = useMessages();
   const apply = useApplyEdits(props);
@@ -160,7 +166,7 @@ export function FactoryProjectSection({
     apply(FACTORY_PROJECT_PATH, [{ path, value }]);
   const disabled = props.readOnly;
   return (
-    <SettingsSection title={gt("Project defaults")}>
+    <SettingsSection title={gt("Project defaults")} headerAction={headerAction}>
       <SettingsRow
         title={gt("Start Ready tasks on their own")}
         description={gt("Off: tasks wait in Ready until someone starts them.")}

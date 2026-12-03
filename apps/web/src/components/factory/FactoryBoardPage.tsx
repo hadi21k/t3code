@@ -66,6 +66,7 @@ import {
 import { useFactoryQuery } from "./factoryFailure";
 import { FactoryNewTaskDialog } from "./FactoryNewTaskForm";
 import { FactoryPage, useFactoryPageTarget } from "./FactoryPage";
+import { useFactorySetupSearch } from "./FactorySetupPage";
 import { FactoryStarterButton } from "./FactoryStarterButton";
 import { factoryFailureToast } from "./factoryToast";
 import { FactoryWarningLine } from "./FactoryWarningLine";
@@ -230,6 +231,7 @@ export function FactoryBoard({
     reportFailure: false,
   });
   const navigate = useNavigate();
+  const setupSearch = useFactorySetupSearch({ environmentId, projectId }) ?? {};
   const [query, setQuery] = useState("");
   const [priority, setPriority] = useState<FactoryPriority | "all">("all");
   const [formOpen, setFormOpen] = useState(false);
@@ -345,12 +347,7 @@ export function FactoryBoard({
     }
   };
 
-  const openSetup = () =>
-    void navigate({
-      to: "/projects/$projectKey/factory/setup",
-      params: { projectKey },
-      search: { env: environmentId },
-    });
+  const openSetup = () => void navigate({ to: "/settings/factory", search: setupSearch });
 
   const failure = board.failure as { readonly _tag?: string; readonly reason?: string } | null;
   // A failed stream keeps its last board, so these are read from the failure alone.
@@ -366,13 +363,7 @@ export function FactoryBoard({
         variant="ghost-muted"
         size="sm"
         disabled={state === null}
-        render={
-          <Link
-            to="/projects/$projectKey/factory/setup"
-            params={{ projectKey }}
-            search={{ env: environmentId }}
-          />
-        }
+        render={<Link to="/settings/factory" search={setupSearch} />}
       >
         <SlidersHorizontalIcon />
         <T context="opens the factory setup screens">Setup</T>
@@ -562,13 +553,7 @@ export function FactoryBoard({
                 <Button
                   size="xs"
                   variant="outline"
-                  render={
-                    <Link
-                      to="/projects/$projectKey/factory/setup"
-                      params={{ projectKey }}
-                      search={{ env: environmentId }}
-                    />
-                  }
+                  render={<Link to="/settings/factory" search={setupSearch} />}
                 >
                   <T context="opens the factory setup screens">Setup</T>
                 </Button>
