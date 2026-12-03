@@ -3320,10 +3320,7 @@
     {
       "t": "span",
       "i": 2,
-      "c": [
-        " ",
-        "på datorn som öppnade den här sidan"
-      ]
+      "c": [" ", "på datorn som öppnade den här sidan"]
     }
   ],
   "b2d53b4d1d48fbef": [
@@ -3335,10 +3332,7 @@
     {
       "t": "span",
       "i": 2,
-      "c": [
-        " ",
-        "· den som kör den får den här åtkomsten"
-      ]
+      "c": [" ", "· den som kör den får den här åtkomsten"]
     }
   ],
   "c54cc9c75db9dc58": "Godkänn bara en inloggning som du själv precis har startat.",
@@ -6037,6 +6031,7 @@
   "234e9f9f9926a874": "Uppsättningen importerades",
   "5b975b59361c7024": "Ange dessa nycklar i dess Verktygsrum innan agenter kan använda det: {keys}",
   "cf15b57492392739": "Nya uppgifter startar med den importerade uppsättningen.",
+  "a51008449dfecdec": "Vissa verktyg importerades inte",
   "863e67dea03232d2": "Det gick inte att återgå till version {number}",
   "49fa2ddc00f42c4a": "Uppsättningen har ändrats sedan sidan läste in den. Läs in igen och försök sedan på nytt.",
   "df9dff57b95e96fd": "Nya uppgifter startar med uppsättningen från version {number}.",
@@ -6304,6 +6299,7 @@
   "4dde9c4364432a7b": "Når produktion",
   "4b8e1921409eff5a": "Når {systems}",
   "9e8c7e7d16caffff": "Det gick inte att spara Verktygsrummet",
+  "88c0f9ad60355668": "Den här miljöns inställningar har inte laddats än. Försök igen om en stund.",
   "cde8b1ad99afeb34": "Ta bort {name} från det här projektets Verktygsrum? Dess agenter slutar få det, och dess nycklar raderas.",
   "05f460c7fbaae819": "Verktygsrum",
   "ce62ebf657c68132": "Inga verktyg än",
@@ -6429,6 +6425,7 @@
   "984a15d8459f6336": "Använd små bokstäver, siffror, bindestreck och understreck.",
   "0d470b278aabd8f6": "Det namnet tillhör T3 Codes egen server.",
   "4f2b5e91f14f3d22": "Verktygsrummet har redan ett verktyg med det namnet.",
+  "0d9c89f63f96794c": "T3 Code kör redan en MCP-server med det namnet. Ge verktyget ett annat namn.",
   "fc4fb1df1b4c2129": "Skriv på en rad vad det gör.",
   "c9f805abbf0ec6c1": "Ange API:ets adress.",
   "f1543b2c9df5f92a": "Ange kommandot som agenterna kör.",
@@ -6445,6 +6442,7 @@
   "5134d3d43d777dd7": "Ange ett värde för varje ny nyckel.",
   "3b956ec712ff6195": "Ett verktyg som kan ändra saker behöver en hemlig nyckel, så att bara de agenter som fått det kan använda det.",
   "70e4ae9f4db39367": "Ett annat verktyg använder redan nyckeln {name}; ge den här ett annat namn.",
+  "21bb58d64288f13c": "Det hänvisar till en variabel i den här serverns egen miljö, vilket en inställningsfil inte får.",
   "56fc09f76211c895": "Lämna utan att spara? Dina ändringar i konfigurationen går förlorade.",
   "07b9970b662ab70d": "Visa Mermaid-källa",
   "5a422b7be35243f5": "Visa renderat diagram",

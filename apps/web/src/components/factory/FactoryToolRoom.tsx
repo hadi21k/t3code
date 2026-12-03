@@ -5,10 +5,13 @@ import {
   type FactoryToolKind,
   type FactoryTools,
   type ProjectId,
+  type ServerSettings,
 } from "@t3tools/contracts";
 import { T, useGT, useMessages } from "gt-react";
 import { MoreHorizontalIcon, PencilIcon, PlusIcon, Trash2Icon, XIcon } from "lucide-react";
-import { useState } from "react";
+import { useRef, useState } from "react";
+
+import { appAtomRegistry } from "~/rpc/atomRegistry";
 
 import { Field } from "~/components/settings/ScheduledTasksSettings";
 import { SecretInput } from "~/components/settings/SecretInput";
@@ -95,26 +98,62 @@ export function useFactoryRoom(environmentId: EnvironmentId, projectId: ProjectI
     reportFailure: false,
   });
   const [saving, setSaving] = useState(false);
-  const save = async (next: FactoryTools) => {
-    if (settings === undefined) return false;
-    setSaving(true);
-    const result = await persist({
-      environmentId,
-      input: {
-        patch: {
-          projectSettingsOverrides: {
-            [projectId]: { ...settings.projectSettingsOverrides[projectId], factoryTools: next },
+  // Each change applies to the room the last one saved, so quick changes never undo each other.
+  const queue = useRef<Promise<unknown>>(Promise.resolve());
+  const acknowledged = useRef<{
+    readonly streamed: unknown;
+    readonly settings: ServerSettings;
+  } | null>(null);
+  const latestSettings = () => {
+    const streamed = appAtomRegistry.get(serverEnvironment.settingsValueAtom(environmentId));
+    const saved = acknowledged.current;
+    if (saved !== null && saved.streamed === streamed) return saved.settings;
+    return streamed ?? settings;
+  };
+  const save = (change: (room: FactoryTools | undefined) => FactoryTools): Promise<boolean> => {
+    const run = async () => {
+      const current = latestSettings();
+      if (current === undefined || current === null) {
+        factoryFailureToast(
+          gt("Could not save the Tool Room"),
+          gt("This environment's settings have not loaded yet. Try again in a moment."),
+        );
+        return false;
+      }
+      const entry = current.projectSettingsOverrides[projectId];
+      setSaving(true);
+      const result = await persist({
+        environmentId,
+        input: {
+          patch: {
+            projectSettingsOverrides: {
+              [projectId]: { ...entry, factoryTools: change(entry?.factoryTools) },
+            },
           },
         },
-      },
-    });
-    setSaving(false);
-    if (result._tag === "Success") return true;
-    factoryFailureToast(gt("Could not save the Tool Room"), result);
-    return false;
+      });
+      setSaving(false);
+      if (result._tag === "Success") {
+        acknowledged.current = {
+          streamed: appAtomRegistry.get(serverEnvironment.settingsValueAtom(environmentId)),
+          settings: result.value,
+        };
+        return true;
+      }
+      factoryFailureToast(gt("Could not save the Tool Room"), result);
+      return false;
+    };
+    const next = queue.current.then(run);
+    queue.current = next.catch(() => undefined);
+    return next;
   };
   return {
     room: settings?.projectSettingsOverrides[projectId]?.factoryTools,
+    /** T3 Code's own MCP servers the project's chats get, which a room tool may not shadow. */
+    serverNames: [
+      ...Object.keys(settings?.mcpServers ?? {}),
+      ...Object.keys(settings?.projectSettingsOverrides[projectId]?.mcpServers ?? {}),
+    ],
     canChange: !denied && settings !== undefined,
     saving,
     save,
@@ -139,7 +178,7 @@ export function FactoryToolRoomSection({
   readonly readOnly: boolean;
 }) {
   const gt = useGT();
-  const { room, canChange, saving, save } = useFactoryRoom(environmentId, projectId);
+  const { room, serverNames, canChange, saving, save } = useFactoryRoom(environmentId, projectId);
   const locked = readOnly || !canChange;
   const [editor, setEditor] = useState<FactoryToolDraft | null>(null);
   const rows = factoryRoomRows(room);
@@ -151,17 +190,18 @@ export function FactoryToolRoomSection({
     );
     const confirmed =
       (await requestConfirmDialog(message, { variant: "destructive" })) ?? window.confirm(message);
-    if (confirmed) await save(factoryRoomWith(room, name, null));
+    if (confirmed) await save((latest) => factoryRoomWith(latest, name, null));
   };
-  const grant = (name: string, tool: FactoryTool, agent: string, on: boolean) =>
-    void save(
-      factoryRoomWith(room, name, {
+  const grant = (name: string, agent: string, on: boolean) =>
+    void save((latest) => {
+      const tool = latest?.[name];
+      if (tool === undefined) return latest ?? {};
+      const others = tool.grantedTo.filter((granted) => granted !== agent);
+      return factoryRoomWith(latest, name, {
         ...tool,
-        grantedTo: on
-          ? [...tool.grantedTo, agent]
-          : tool.grantedTo.filter((granted) => granted !== agent),
-      }),
-    );
+        grantedTo: on ? [...others, agent] : others,
+      });
+    });
 
   return (
     <SettingsSection
@@ -233,12 +273,13 @@ export function FactoryToolRoomSection({
                       <T>Grant</T>
                     </MenuTrigger>
                     <MenuPopup align="end">
-                      {agents.map((agent) => (
+                      {/* A grant to an agent the setup no longer has stays listed, so it can go. */}
+                      {[...new Set([...agents, ...row.tool.grantedTo])].map((agent) => (
                         <MenuCheckboxItem
                           key={agent}
                           disabled={locked || saving}
                           checked={row.tool.grantedTo.includes(agent)}
-                          onCheckedChange={(on) => grant(row.name, row.tool, agent, Boolean(on))}
+                          onCheckedChange={(on) => grant(row.name, agent, Boolean(on))}
                         >
                           {agent}
                         </MenuCheckboxItem>
@@ -262,14 +303,15 @@ export function FactoryToolRoomSection({
           key={editor.editing ?? editor.name}
           initial={editor}
           room={room}
+          serverNames={serverNames}
           onSave={(draft) => {
             setEditor(null);
             // A refused save opens the dialog again with what was typed, unless another is open.
-            void save(factoryRoomWith(room, draft.name.trim(), factoryToolOf(draft))).then(
-              (saved) => {
-                if (!saved) setEditor((current) => current ?? draft);
-              },
-            );
+            void save((latest) =>
+              factoryRoomWith(latest, draft.name.trim(), factoryToolOf(draft)),
+            ).then((saved) => {
+              if (!saved) setEditor((current) => current ?? draft);
+            });
           }}
           onClose={() => setEditor(null)}
         />
@@ -322,11 +364,13 @@ function FactoryToolMenu({
 function FactoryToolDialog({
   initial,
   room,
+  serverNames,
   onSave,
   onClose,
 }: {
   readonly initial: FactoryToolDraft;
   readonly room: FactoryTools | undefined;
+  readonly serverNames: ReadonlyArray<string>;
   readonly onSave: (draft: FactoryToolDraft) => void;
   readonly onClose: () => void;
 }) {
@@ -336,7 +380,7 @@ function FactoryToolDialog({
   // An edit is checked from the first render, so what made a tool unusable shows at once.
   const [tried, setTried] = useState(initial.editing !== null);
   const edit = (change: Partial<FactoryToolDraft>) => setDraft({ ...draft, ...change });
-  const problem = factoryToolDraftProblem(draft, room);
+  const problem = factoryToolDraftProblem(draft, room, serverNames);
   const fixed = draft.editing !== null;
   return (
     <Dialog

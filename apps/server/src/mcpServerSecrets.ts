@@ -74,11 +74,15 @@ function* variableSites(settings: ServerSettings): Generator<VariableSite> {
     }
     for (const [tool, entry] of Object.entries(overrides.factoryTools ?? {})) {
       const owner = { kind: "factory-tool", projectId: id } as const;
-      const variables =
-        entry.kind === "mcp" ? variablesOf(entry) : { kind: "env" as const, variables: entry.env };
-      if (variables === null) continue;
-      for (const variable of variables.variables) {
-        yield { owner, server: tool, variableKind: variables.kind, variable };
+      // Both fields, whatever the kind, so no sensitive value is left in the file.
+      const server = variablesOf(entry);
+      if (server !== null) {
+        for (const variable of server.variables) {
+          yield { owner, server: tool, variableKind: server.kind, variable };
+        }
+      }
+      for (const variable of entry.env) {
+        yield { owner, server: tool, variableKind: "env", variable };
       }
     }
   }
@@ -138,10 +142,10 @@ function mapVariables(
   ) as ServerSettings["mcpServers"];
   const mapTool = (projectId: string, tool: string, entry: FactoryTool): FactoryTool => {
     const owner = { kind: "factory-tool", projectId } as const;
-    if (entry.kind === "mcp") return mapEntry(owner, tool, entry);
-    if (entry.env.length === 0) return entry;
+    const withServer = mapEntry(owner, tool, entry);
+    if (entry.env.length === 0) return withServer;
     return {
-      ...entry,
+      ...withServer,
       env: entry.env.map((variable) => map({ owner, server: tool, variableKind: "env", variable })),
     };
   };

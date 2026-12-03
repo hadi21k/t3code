@@ -3320,10 +3320,7 @@
     {
       "t": "span",
       "i": 2,
-      "c": [
-        " ",
-        "sur l’ordinateur qui a ouvert cette page"
-      ]
+      "c": [" ", "sur l’ordinateur qui a ouvert cette page"]
     }
   ],
   "b2d53b4d1d48fbef": [
@@ -3335,10 +3332,7 @@
     {
       "t": "span",
       "i": 2,
-      "c": [
-        " ",
-        "· quiconque l’exécute obtient cet accès"
-      ]
+      "c": [" ", "· quiconque l’exécute obtient cet accès"]
     }
   ],
   "c54cc9c75db9dc58": "N’approuvez qu’une connexion que vous venez de lancer.",
@@ -6037,6 +6031,7 @@
   "234e9f9f9926a874": "Configuration importée",
   "5b975b59361c7024": "Définissez ces clés dans sa Salle des outils avant que les agents puissent l’utiliser : {keys}",
   "cf15b57492392739": "Les nouvelles tâches démarrent avec la configuration importée.",
+  "a51008449dfecdec": "Certains outils n’ont pas été importés",
   "863e67dea03232d2": "Impossible de revenir à la version {number}",
   "49fa2ddc00f42c4a": "La configuration a changé depuis que cette page l'a chargée. Rechargez, puis réessayez.",
   "df9dff57b95e96fd": "Les nouvelles tâches démarrent avec la configuration de la version {number}.",
@@ -6304,6 +6299,7 @@
   "4dde9c4364432a7b": "Atteint la production",
   "4b8e1921409eff5a": "Atteint {systems}",
   "9e8c7e7d16caffff": "Impossible d’enregistrer la Salle des outils",
+  "88c0f9ad60355668": "Les réglages de cet environnement ne sont pas encore chargés. Réessayez dans un instant.",
   "cde8b1ad99afeb34": "Retirer {name} de la Salle des outils de ce projet ? Ses agents ne le reçoivent plus et ses clés sont supprimées.",
   "05f460c7fbaae819": "Salle des outils",
   "ce62ebf657c68132": "Aucun outil pour l'instant",
@@ -6429,6 +6425,7 @@
   "984a15d8459f6336": "Utilisez des lettres minuscules, des chiffres, des tirets et des tirets bas.",
   "0d470b278aabd8f6": "Ce nom appartient au serveur propre à T3 Code.",
   "4f2b5e91f14f3d22": "La salle des outils contient déjà un outil portant ce nom.",
+  "0d9c89f63f96794c": "T3 Code exécute déjà un serveur MCP de ce nom. Nommez l’outil autrement.",
   "fc4fb1df1b4c2129": "Dites en une ligne ce qu'il fait.",
   "c9f805abbf0ec6c1": "Indiquez l'adresse de l'API.",
   "f1543b2c9df5f92a": "Indiquez la commande que les agents exécutent.",
@@ -6445,6 +6442,7 @@
   "5134d3d43d777dd7": "Saisissez une valeur pour chaque nouvelle clé.",
   "3b956ec712ff6195": "Un outil qui peut modifier des choses a besoin d'une clé secrète, pour que seuls les agents autorisés puissent l'utiliser.",
   "70e4ae9f4db39367": "Un autre outil utilise déjà la clé {name} ; nommez celle-ci autrement.",
+  "21bb58d64288f13c": "Il fait référence à une variable de l’environnement de ce serveur, ce qu’un fichier de configuration ne peut pas faire.",
   "56fc09f76211c895": "Quitter sans enregistrer ? Vos modifications de la configuration seront perdues.",
   "07b9970b662ab70d": "Afficher la source Mermaid",
   "5a422b7be35243f5": "Afficher le diagramme rendu",

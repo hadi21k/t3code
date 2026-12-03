@@ -2190,7 +2190,8 @@ export function requiredScopesForServerSettingsPatch(
     Object.values(patch.projectSettingsOverrides ?? {}).some(
       (entry) =>
         Object.values(entry?.mcpServers ?? {}).some((server) => server.transport !== undefined) ||
-        Object.keys(entry?.factoryTools ?? {}).length > 0,
+        // Present at all, empty included: an empty room removes every tool and its keys.
+        entry?.factoryTools !== undefined,
     )
   ) {
     changesProviders = true;

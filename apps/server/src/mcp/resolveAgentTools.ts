@@ -3,6 +3,7 @@ import {
   type AgentToolsMcpServer,
   type AgentToolsSkill,
   type FactoryTool,
+  factoryToolProblem,
   mcpServerTransportSummary,
   mcpServerVariableRecord,
   type ProjectId,
@@ -63,7 +64,8 @@ function roomToolsOf(
     projectId === null ? undefined : settings.projectSettingsOverrides[projectId]?.factoryTools;
   return [...new Set(names)].toSorted().flatMap((name) => {
     const tool = room?.[name];
-    return tool === undefined ? [] : [[name, tool] as const];
+    // A tool changed since launch into one that breaks a rule reaches no thread.
+    return tool === undefined || factoryToolProblem(tool) !== null ? [] : [[name, tool] as const];
   });
 }
 

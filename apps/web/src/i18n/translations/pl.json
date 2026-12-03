@@ -3320,10 +3320,7 @@
     {
       "t": "span",
       "i": 2,
-      "c": [
-        " ",
-        "na komputerze, który otworzył tę stronę"
-      ]
+      "c": [" ", "na komputerze, który otworzył tę stronę"]
     }
   ],
   "b2d53b4d1d48fbef": [
@@ -3335,10 +3332,7 @@
     {
       "t": "span",
       "i": 2,
-      "c": [
-        " ",
-        "· dostęp otrzymuje każdy, kto go uruchamia"
-      ]
+      "c": [" ", "· dostęp otrzymuje każdy, kto go uruchamia"]
     }
   ],
   "c54cc9c75db9dc58": "Zatwierdzaj tylko logowanie, które właśnie rozpocząłeś.",
@@ -6038,6 +6032,7 @@
   "234e9f9f9926a874": "Zaimportowano konfigurację",
   "5b975b59361c7024": "Ustaw te klucze w jego Narzędziowni, zanim agenci będą mogli z niego korzystać: {keys}",
   "cf15b57492392739": "Nowe zadania zaczynają od zaimportowanej konfiguracji.",
+  "a51008449dfecdec": "Niektóre narzędzia nie zostały zaimportowane",
   "863e67dea03232d2": "Nie udało się wrócić do wersji {number}",
   "49fa2ddc00f42c4a": "Konfiguracja zmieniła się od wczytania tej strony. Odśwież i spróbuj ponownie.",
   "df9dff57b95e96fd": "Nowe zadania zaczynają od konfiguracji z wersji {number}.",
@@ -6305,6 +6300,7 @@
   "4dde9c4364432a7b": "Sięga do produkcji",
   "4b8e1921409eff5a": "Sięga do: {systems}",
   "9e8c7e7d16caffff": "Nie udało się zapisać Narzędziowni",
+  "88c0f9ad60355668": "Ustawienia tego środowiska jeszcze się nie wczytały. Spróbuj ponownie za chwilę.",
   "cde8b1ad99afeb34": "Usunąć {name} z Narzędziowni tego projektu? Jego agenci przestaną je dostawać, a klucze zostaną usunięte.",
   "05f460c7fbaae819": "Narzędziownia",
   "ce62ebf657c68132": "Brak narzędzi",
@@ -6430,6 +6426,7 @@
   "984a15d8459f6336": "Użyj małych liter, cyfr, myślników i podkreślników.",
   "0d470b278aabd8f6": "Ta nazwa należy do własnego serwera T3 Code.",
   "4f2b5e91f14f3d22": "W narzędziowni jest już narzędzie o tej nazwie.",
+  "0d9c89f63f96794c": "T3 Code już uruchamia serwer MCP o tej nazwie. Nazwij narzędzie inaczej.",
   "fc4fb1df1b4c2129": "Napisz w jednym wierszu, co robi.",
   "c9f805abbf0ec6c1": "Podaj adres API.",
   "f1543b2c9df5f92a": "Podaj polecenie, które uruchamiają agenci.",
@@ -6446,6 +6443,7 @@
   "5134d3d43d777dd7": "Wpisz wartość dla każdego nowego klucza.",
   "3b956ec712ff6195": "Narzędzie, które może coś zmieniać, potrzebuje tajnego klucza, aby używali go tylko uprawnieni agenci.",
   "70e4ae9f4db39367": "Inne narzędzie już używa klucza {name}; nazwij ten inaczej.",
+  "21bb58d64288f13c": "Odwołuje się do zmiennej ze środowiska tego serwera, czego plik konfiguracji nie może robić.",
   "56fc09f76211c895": "Wyjść bez zapisywania? Zmiany w konfiguracji zostaną utracone.",
   "07b9970b662ab70d": "Pokaż źródło Mermaid",
   "5a422b7be35243f5": "Pokaż wyrenderowany diagram",

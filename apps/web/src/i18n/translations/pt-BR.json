@@ -3320,10 +3320,7 @@
     {
       "t": "span",
       "i": 2,
-      "c": [
-        " ",
-        "no computador que abriu esta página"
-      ]
+      "c": [" ", "no computador que abriu esta página"]
     }
   ],
   "b2d53b4d1d48fbef": [
@@ -3335,10 +3332,7 @@
     {
       "t": "span",
       "i": 2,
-      "c": [
-        " ",
-        "· quem executar recebe este acesso"
-      ]
+      "c": [" ", "· quem executar recebe este acesso"]
     }
   ],
   "c54cc9c75db9dc58": "Aprove apenas um login que você acabou de iniciar.",
@@ -6036,6 +6030,7 @@
   "234e9f9f9926a874": "Configuração importada",
   "5b975b59361c7024": "Defina estas chaves na Sala de ferramentas dele antes que os agentes possam usá-lo: {keys}",
   "cf15b57492392739": "Novas tarefas começam com a configuração importada.",
+  "a51008449dfecdec": "Algumas ferramentas não foram importadas",
   "863e67dea03232d2": "Não foi possível voltar para a versão {number}",
   "49fa2ddc00f42c4a": "A configuração mudou desde que esta página a carregou. Recarregue e tente de novo.",
   "df9dff57b95e96fd": "Novas tarefas começam com a configuração da versão {number}.",
@@ -6303,6 +6298,7 @@
   "4dde9c4364432a7b": "Alcança a produção",
   "4b8e1921409eff5a": "Alcança {systems}",
   "9e8c7e7d16caffff": "Não foi possível salvar a Sala de ferramentas",
+  "88c0f9ad60355668": "As configurações deste ambiente ainda não carregaram. Tente de novo em instantes.",
   "cde8b1ad99afeb34": "Remover {name} da Sala de ferramentas deste projeto? Seus agentes deixam de recebê-lo e suas chaves são excluídas.",
   "05f460c7fbaae819": "Sala de ferramentas",
   "ce62ebf657c68132": "Nenhuma ferramenta ainda",
@@ -6428,6 +6424,7 @@
   "984a15d8459f6336": "Use letras minúsculas, dígitos, hífens e sublinhados.",
   "0d470b278aabd8f6": "Esse nome pertence ao servidor do próprio T3 Code.",
   "4f2b5e91f14f3d22": "A sala de ferramentas já tem uma ferramenta com esse nome.",
+  "0d9c89f63f96794c": "O T3 Code já executa um servidor MCP com esse nome. Dê outro nome à ferramenta.",
   "fc4fb1df1b4c2129": "Diga em uma linha o que ela faz.",
   "c9f805abbf0ec6c1": "Informe o endereço da API.",
   "f1543b2c9df5f92a": "Informe o comando que os agentes executam.",
@@ -6444,6 +6441,7 @@
   "5134d3d43d777dd7": "Informe um valor para cada chave nova.",
   "3b956ec712ff6195": "Uma ferramenta que pode alterar coisas precisa de uma chave secreta, para que só os agentes autorizados a usem.",
   "70e4ae9f4db39367": "Outra ferramenta já usa a chave {name}; dê outro nome a esta.",
+  "21bb58d64288f13c": "Ela faz referência a uma variável do ambiente deste servidor, o que um arquivo de configuração não pode fazer.",
   "56fc09f76211c895": "Sair sem salvar? Suas alterações na configuração serão perdidas.",
   "07b9970b662ab70d": "Mostrar o código Mermaid",
   "5a422b7be35243f5": "Mostrar o diagrama renderizado",

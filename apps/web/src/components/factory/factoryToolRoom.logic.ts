@@ -5,6 +5,7 @@ import {
   factoryToolProblem,
   factoryToolVariableProblem,
   factoryToolVariables,
+  type McpServerTransport,
   type McpServerVariable,
   mcpServerTransportSummary,
 } from "@t3tools/contracts";
@@ -21,7 +22,7 @@ export interface FactoryRoomRow {
 }
 
 /** Keys a tool names that hold no value: sensitive, not stored, nothing typed. */
-export const factoryToolKeysToSet = (tool: FactoryTool): ReadonlyArray<string> =>
+const factoryToolKeysToSet = (tool: FactoryTool): ReadonlyArray<string> =>
   factoryToolVariables(tool)
     .filter((variable) => variable.sensitive && !variable.valueRedacted && variable.value === "")
     .map((variable) => variable.name);
@@ -70,6 +71,9 @@ export interface FactoryToolDraft {
   readonly grantedTo: ReadonlyArray<string>;
   /** The tool being changed; null adds one. */
   readonly editing: string | null;
+  /** An MCP tool's server as stored, kept as it is unless `target` changes. */
+  readonly server: McpServerTransport | null;
+  readonly storedTarget: string;
 }
 
 let nextKeyId = 0;
@@ -86,6 +90,10 @@ export function factoryToolDraftOf(
   name: string | null,
   tool: FactoryTool | null,
 ): FactoryToolDraft {
+  const target =
+    tool?.kind === "mcp" && tool.transport !== undefined
+      ? mcpServerTransportSummary(tool.transport)
+      : (tool?.command ?? tool?.url ?? "");
   return {
     kind: tool?.kind ?? "mcp",
     name: name ?? "",
@@ -93,13 +101,12 @@ export function factoryToolDraftOf(
     changes: tool?.changes ?? false,
     production: tool?.production ?? false,
     systems: (tool?.systems ?? []).join(", "),
-    target:
-      tool?.kind === "mcp" && tool.transport !== undefined
-        ? mcpServerTransportSummary(tool.transport)
-        : (tool?.command ?? tool?.url ?? ""),
+    target,
     keys: tool === null ? [] : factoryToolVariables(tool).map(newFactoryToolKey),
     grantedTo: tool?.grantedTo ?? [],
     editing: tool === null ? null : name,
+    server: tool?.kind === "mcp" ? (tool.transport ?? null) : null,
+    storedTarget: target,
   };
 }
 
@@ -111,6 +118,8 @@ const HTTP = /^https?:\/\//;
 export function factoryToolDraftProblem(
   draft: FactoryToolDraft,
   room: FactoryTools | undefined,
+  /** T3 Code's own MCP servers for the project, which a room tool may not shadow. */
+  serverNames: ReadonlyArray<string> = [],
 ): string | null {
   const name = draft.name.trim();
   if (!TOOL_NAME.test(name) || name.length > 48)
@@ -119,6 +128,8 @@ export function factoryToolDraftProblem(
     return msg("That name belongs to T3 Code's own server.");
   if (draft.editing === null && room?.[name] !== undefined)
     return msg("The Tool Room already has a tool with that name.");
+  if (serverNames.includes(name))
+    return msg("T3 Code already runs an MCP server with that name. Name the tool differently.");
   if (draft.description.trim() === "") return msg("Say in one line what it does.");
   const target = draft.target.trim();
   if (target === "")
@@ -222,9 +233,15 @@ export function factoryToolOf(draft: FactoryToolDraft): FactoryTool {
     grantedTo: changes ? draft.grantedTo : [],
     ...(draft.kind === "mcp"
       ? {
-          transport: HTTP.test(target)
-            ? { type: "http" as const, url: target, headers: keys }
-            : { type: "stdio" as const, command, args, env: keys },
+          transport:
+            // An unchanged command line keeps its arguments as stored, spaces included.
+            draft.server !== null && target === draft.storedTarget.trim()
+              ? draft.server.type === "stdio"
+                ? { ...draft.server, env: keys }
+                : { ...draft.server, headers: keys }
+              : HTTP.test(target)
+                ? { type: "http" as const, url: target, headers: keys }
+                : { type: "stdio" as const, command, args, env: keys },
         }
       : {}),
     ...(draft.kind === "command" ? { command: target } : {}),
@@ -241,4 +258,69 @@ export function factoryRoomWith(
 ): FactoryTools {
   const { [name]: _replaced, ...others } = room ?? {};
   return tool === null ? others : { ...others, [name]: tool };
+}
+
+export interface FactoryRoomImport {
+  readonly room: FactoryTools;
+  /** Imported tools left out, with why, as messages to resolve. */
+  readonly refused: ReadonlyArray<{ readonly name: string; readonly problem: string }>;
+  /** `tool KEY` for every key the import leaves for the owner to set. */
+  readonly keysToSet: ReadonlyArray<string>;
+}
+
+// Settings expand `${NAME}` from the host's environment, which a shared file must not reach.
+const REFERENCE = /\$\{/;
+
+/**
+ * A setup file's tools added to the room, each held to the dialog's rules. A tool the room
+ * already has keeps the keys it stores under the same names; any other key waits to be set.
+ */
+export function factoryRoomImport(
+  room: FactoryTools | undefined,
+  imported: FactoryTools,
+  serverNames: ReadonlyArray<string> = [],
+): FactoryRoomImport {
+  let next: FactoryTools = room ?? {};
+  const refused: Array<{ readonly name: string; readonly problem: string }> = [];
+  const keysToSet: Array<string> = [];
+  for (const [name, tool] of Object.entries(imported).toSorted(([a], [b]) => a.localeCompare(b))) {
+    const existing = room?.[name];
+    const stored = new Set(
+      existing === undefined
+        ? []
+        : factoryToolVariables(existing)
+            .filter((variable) => variable.sensitive && variable.valueRedacted === true)
+            .map((variable) => variable.name),
+    );
+    const keep = (variable: McpServerVariable): McpServerVariable =>
+      variable.sensitive && stored.has(variable.name)
+        ? { name: variable.name, value: "", sensitive: true, valueRedacted: true }
+        : variable;
+    const merged: FactoryTool = {
+      ...tool,
+      env: tool.env.map(keep),
+      ...(tool.transport === undefined
+        ? {}
+        : {
+            transport:
+              tool.transport.type === "stdio"
+                ? { ...tool.transport, env: tool.transport.env.map(keep) }
+                : { ...tool.transport, headers: tool.transport.headers.map(keep) },
+          }),
+    };
+    const draft = {
+      ...factoryToolDraftOf(name, merged),
+      editing: existing === undefined ? null : name,
+    };
+    const problem = REFERENCE.test(JSON.stringify(merged))
+      ? msg("It names a variable of this server's own environment, which a setup file may not.")
+      : factoryToolDraftProblem(draft, next, serverNames);
+    if (problem !== null) {
+      refused.push({ name, problem });
+      continue;
+    }
+    next = factoryRoomWith(next, name, merged);
+    keysToSet.push(...factoryToolKeysToSet(merged).map((key) => `${name} ${key}`));
+  }
+  return { room: next, refused, keysToSet };
 }

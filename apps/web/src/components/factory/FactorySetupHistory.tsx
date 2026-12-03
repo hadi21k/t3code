@@ -37,7 +37,7 @@ import {
 } from "./factorySetupFile.logic";
 import { factoryFailureToast } from "./factoryToast";
 import { useFactoryRoom } from "./FactoryToolRoom";
-import { factoryToolKeysToSet } from "./factoryToolRoom.logic";
+import { type FactoryRoomImport, factoryRoomImport } from "./factoryToolRoom.logic";
 
 /** How a version became current; an import or a kept version is the factory's, the rest the owner's. */
 const HOW = {
@@ -77,7 +77,7 @@ export function FactorySetupImportButton({
   });
   const input = useRef<HTMLInputElement>(null);
   const [busy, setBusy] = useState(false);
-  const { room, save: saveRoom } = useFactoryRoom(environmentId, projectId);
+  const { serverNames, save: saveRoom } = useFactoryRoom(environmentId, projectId);
 
   const importFile = async (file: File) => {
     const exported = readFactorySetupExport(await file.text());
@@ -108,25 +108,36 @@ export function FactorySetupImportButton({
       );
       return;
     }
-    // The file's tools join the project's room without their keys' values.
+    // The file's tools join the project's room, each checked, without their keys' values.
     const tools = exported.tools ?? {};
-    const keysToSet = Object.entries(tools).flatMap(([name, tool]) =>
-      factoryToolKeysToSet(tool).map((key) => `${name} ${key}`),
-    );
+    let outcome: FactoryRoomImport | null = null;
     const toolsSaved =
-      Object.keys(tools).length === 0 ? true : await saveRoom({ ...room, ...tools });
+      Object.keys(tools).length === 0 ||
+      (await saveRoom((latest) => {
+        outcome = factoryRoomImport(latest, tools, serverNames);
+        return outcome.room;
+      }));
+    const imported = outcome as FactoryRoomImport | null;
     toastManager.add({
       type: "success",
       title: gt("Setup imported"),
       description:
-        toolsSaved && keysToSet.length > 0
+        toolsSaved && imported !== null && imported.keysToSet.length > 0
           ? gt("Set these keys in its Tool Room before agents can use them: {keys}", {
-              keys: keysToSet.join(", "),
+              keys: imported.keysToSet.join(", "),
             })
           : result.value.current
             ? gt("New tasks start with the imported setup.")
             : undefined,
     });
+    if (toolsSaved && imported !== null && imported.refused.length > 0)
+      toastManager.add({
+        type: "warning",
+        title: gt("Some tools were not imported"),
+        description: imported.refused
+          .map((entry) => `${entry.name}: ${resolve(entry.problem)}`)
+          .join("\n"),
+      });
     onImported();
   };
 

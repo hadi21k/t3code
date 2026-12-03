@@ -184,7 +184,14 @@ export function stageLaunchOf(input: {
   const servers = coordinator ? [] : serversOf(definition, agent);
   // The project's room tools the thread's sessions resolve, from its own project only.
   const givenTools = roomTools.given.map((tool) => tool.name);
-  const missing = servers.filter((server) => !instance.mcpServers.includes(server));
+  // A room tool the agent lists is the project's own, given or withheld by its grants.
+  const roomNames = new Set([
+    ...(instance.room ?? NO_ROOM).tools.map((tool) => tool.name),
+    ...(instance.room ?? NO_ROOM).unusable,
+  ]);
+  const missing = servers.filter(
+    (server) => !instance.mcpServers.includes(server) && !roomNames.has(server),
+  );
   const helpers = coordinator
     ? []
     : agent.canLaunch.flatMap((name) => {

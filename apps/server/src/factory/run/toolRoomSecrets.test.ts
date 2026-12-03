@@ -123,6 +123,38 @@ describe("a project's room tool keys", () => {
     ]);
   });
 
+  it("never stay in the file, whichever field holds them, and never reach a session from a tool that breaks a rule", () => {
+    const odd: ServerSettings = {
+      ...DEFAULT_SERVER_SETTINGS,
+      projectSettingsOverrides: {
+        [projectA]: {
+          factoryTools: {
+            // A sensitive value in the field an MCP tool does not use, written by hand.
+            wiki: decodeTool({
+              ...roomA.wiki,
+              env: [{ name: "STRAY_TOKEN", value: "stray-secret", sensitive: true }],
+            }),
+            // Changed after launch into a production tool that says it can change things.
+            deploy: decodeTool({ ...roomA.deploy, production: true }),
+          },
+        },
+      },
+    };
+    const planned = planMcpServerSecrets(DEFAULT_SERVER_SETTINGS, odd);
+    expect(JSON.stringify(planned.settings)).not.toMatch(/stray-secret|kube-secret|wiki-secret/);
+    const materialized = materializeMcpServerSecrets(
+      planned.settings,
+      new Map(
+        planned.changes.flatMap((change) =>
+          change.kind === "write" ? [[change.secretName, change.value]] : [],
+        ),
+      ),
+    );
+    const tools = resolveAgentTools(materialized, projectA, { factoryTools: ["deploy", "wiki"] });
+    expect(tools.environment).toBeUndefined();
+    expect(tools.servers.map((server) => server.name)).toEqual(["wiki"]);
+  });
+
   it("never reach another project: not its sessions, its launch or its stage notes", () => {
     const planned = planMcpServerSecrets(DEFAULT_SERVER_SETTINGS, typed).settings;
     const materialized = materializeMcpServerSecrets(
