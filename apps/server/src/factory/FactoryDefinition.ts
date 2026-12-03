@@ -429,6 +429,8 @@ const checkFileShape: Shape = {
             cwd: plain(relativePath),
             timeout: plain(duration),
             required: plain(bool),
+            // Where the check came from, in words (D55); shown with it, never run.
+            source: plain(str(1, 300)),
             env: deep((pp, ff, aa, vv) => {
               if (!isObj(vv)) {
                 pp.error("invalid-value", ff, `In ${ff}, ${aa} should be a set of variables.`, aa);

@@ -19,7 +19,50 @@ describe("factory starter", () => {
     );
     expect(check.problems).toEqual([]);
     expect(check.valid).toBe(true);
-    expect(files.map((file) => file.path)).toContain("checks/project.yaml");
+  });
+
+  it("offers no check and no check stage to a project that names none", () => {
+    const files = factoryStarterFiles({ packageJson: null, rootFiles: new Set(["README.md"]) });
+    expect(files.map((file) => file.path)).not.toContain("checks/project.yaml");
+    const workflow = files.find((file) => file.path === "workflows/default.yaml")!.content;
+    expect(workflow).not.toContain("kind: check");
+    expect(workflow).toContain("next: [review]");
+    expect(files.map((file) => file.content).join("\n")).not.toContain("git show");
+  });
+
+  it("offers the checks it was given with their sources, and lists the ones that failed", () => {
+    const files = factoryStarterFiles({
+      packageJson: null,
+      rootFiles: new Set(["go.mod"]),
+      checks: {
+        offered: [
+          {
+            name: "test",
+            run: "go vet ./... && go test ./...",
+            timeout: "30 minutes",
+            source: 'From the CI workflow "CI", job "test"',
+          },
+        ],
+        failed: [
+          { name: "lint", source: "From the Makefile's lint target", why: "It exited with 2." },
+        ],
+        base: "main at 1a2b3c4",
+      },
+      context: ["README.md"],
+    });
+    const check = checkFactoryDefinition(
+      files.map((file) => ({ path: file.path, bytes: encoder.encode(file.content) })),
+      { repositoryHas: (path) => path === "README.md" },
+    );
+    expect(check.problems).toEqual([]);
+    const checks = files.find((file) => file.path === "checks/project.yaml")!.content;
+    expect(checks).toContain("passed on main at 1a2b3c4");
+    expect(checks).toContain('    run: "go vet ./... && go test ./..."');
+    expect(checks).toContain(`    source: "From the CI workflow \\"CI\\", job \\"test\\""`);
+    expect(checks).toContain("# - lint (From the Makefile's lint target): It exited with 2.");
+    expect(files.find((file) => file.path === "factory.yaml")!.content).toContain(
+      "context: [README.md]",
+    );
   });
 
   it.each([
@@ -225,12 +268,8 @@ describe("factory starter", () => {
       rootFiles: new Set(),
     }).find((file) => file.path === "checks/project.yaml")!.content;
     expect(fitted).toContain("Review them before the first run");
-    expect(fitted).toContain("run: npm run lint\n    timeout: 10 minutes\n    required: false");
-
-    const fallback = factoryStarterFiles({ packageJson: null, rootFiles: new Set() }).find(
-      (file) => file.path === "checks/project.yaml",
-    )!.content;
-    expect(fallback).toContain("run: git show --stat --oneline HEAD");
-    expect(fallback).toContain("Replace it with the project's own commands");
+    expect(fitted).toContain(
+      "run: npm run lint\n    timeout: 10 minutes\n    source: From the package.json scripts\n    required: false",
+    );
   });
 });

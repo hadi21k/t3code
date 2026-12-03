@@ -56,6 +56,8 @@ import {
 import * as FactoryDefinitions from "./FactoryDefinitions.ts";
 import * as FactoryStore from "./FactoryStore.ts";
 import { cleanEntries } from "./knowledge.ts";
+import { FACTORY_STARTER_WORKFLOW } from "./starter/factoryStarterRun.ts";
+import * as Workflows from "../workflows/Workflows.ts";
 import * as FactoryTaskFiles from "./FactoryTaskFiles.ts";
 import * as FactoryTasks from "./FactoryTasks.ts";
 import * as FactoryFileStore from "./record/FactoryFileStore.ts";
@@ -107,7 +109,6 @@ export class FactoryRpc extends Context.Service<
     ) => Effect.Effect<FactoryDefinitionSaveResult, FactoryRequestError>;
     readonly createStarter: (
       input: FactoryDefinitionStarterInput,
-      session: FactoryTasks.FactorySession,
     ) => Effect.Effect<FactoryDefinitionSaveResult, FactoryRequestError>;
     readonly definitionHistory: (input: {
       readonly projectId: ProjectId;
@@ -171,6 +172,7 @@ const make = Effect.gen(function* () {
   const environment = yield* ServerEnvironment.ServerEnvironment;
   const store = yield* FactoryStore.FactoryStore;
   const definitions = yield* FactoryDefinitions.FactoryDefinitions;
+  const workflows = yield* Workflows.Workflows;
   const tasks = yield* FactoryTasks.FactoryTasks;
   const board = yield* FactoryBoard.FactoryBoard;
   const runs = yield* FactoryRuns.FactoryRuns;
@@ -433,7 +435,16 @@ const make = Effect.gen(function* () {
       const location = yield* readableSetup(input.projectId);
       const read = yield* orDieOnStore(definitions.read(location));
       const knowledge = yield* orDieOnStore(store.knowledge(input.projectId));
-      return { ...read, knowledge };
+      const starter = yield* orDieOnStore(store.starter(input.projectId));
+      return {
+        ...read,
+        knowledge,
+        ...(read.current === null &&
+        Option.isSome(starter) &&
+        (starter.value.state === "drafting" || starter.value.state === "failed")
+          ? { starter: { state: starter.value.state, startedAt: starter.value.startedAt } }
+          : {}),
+      };
     }),
     reports: Effect.fn("FactoryRpc.reports")(function* (input) {
       yield* readableSetup(input.projectId);
@@ -449,21 +460,40 @@ const make = Effect.gen(function* () {
         (location, author, kept) => definitions.save(location, input, author, kept),
       );
     }),
-    createStarter: Effect.fn("FactoryRpc.createStarter")(function* (input, session) {
-      return yield* writeDefinition(
-        "factory.definition.starter",
-        input,
-        session,
-        (location, author, afterWrite) =>
-          settings.getSettings.pipe(
-            Effect.orDie,
-            Effect.flatMap((current) =>
-              definitions.createStarter(location, author, afterWrite, {
-                services: current.factorySealedInstance,
-              }),
-            ),
-          ),
-      );
+    // The setup appears when the draft ends (D55); a second request while it drafts joins it.
+    createStarter: Effect.fn("FactoryRpc.createStarter")(function* (input) {
+      const location = yield* readableSetup(input.projectId);
+      const read = yield* orDieOnStore(definitions.read(location));
+      if (read.current !== null)
+        return yield* new FactoryRequestError({
+          reason: "save-conflict",
+          message:
+            "This project already has a factory setup, so no starter was made. Reload to see it.",
+        });
+      if (!read.problems.some((problem) => problem.code === "no-setup"))
+        return yield* new FactoryRequestError({
+          reason: "setup-problem",
+          message: `This project has a ${location.folder} that could not be imported, so no starter was made. Fix or remove it, or import a setup from a file.`,
+        });
+      if (yield* orDieOnStore(store.startStarter(input.projectId))) {
+        const { runId } = yield* workflows
+          .start(
+            FACTORY_STARTER_WORKFLOW,
+            { projectId: input.projectId },
+            { idempotencyKey: `${FACTORY_STARTER_WORKFLOW}:${input.projectId}:${input.requestId}` },
+          )
+          .pipe(Effect.orDie);
+        yield* orDieOnStore(store.setStarter(input.projectId, { kind: "run", runId }));
+      }
+      return {
+        sequence: 0,
+        replayed: false,
+        written: false,
+        drafting: true,
+        problems: [],
+        current: null,
+        setupHash: read.setupHash,
+      };
     }),
     definitionHistory: Effect.fn("FactoryRpc.definitionHistory")(function* (input) {
       const location = yield* readableSetup(input.projectId);

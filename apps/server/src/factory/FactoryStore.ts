@@ -239,6 +239,31 @@ export class FactoryStore extends Context.Service<
     readonly setupHistory: (
       projectId: ProjectId,
     ) => Effect.Effect<ReadonlyArray<FactorySetupEntry>, FactoryStoreError>;
+    /** The starter the project is drafting or last failed to draft (D55); none once it is stored. */
+    readonly starter: (projectId: ProjectId) => Effect.Effect<
+      Option.Option<{
+        readonly runId: string | null;
+        readonly state: "drafting" | "done" | "failed";
+        readonly reason: string | null;
+        readonly startedAt: string;
+      }>,
+      FactoryStoreError
+    >;
+    /**
+     * Marks a draft started, only when none is drafting; false when one already is. A started
+     * draft names its run once the engine gave it one.
+     */
+    readonly startStarter: (projectId: ProjectId) => Effect.Effect<boolean, FactoryStoreError>;
+    readonly setStarter: (
+      projectId: ProjectId,
+      change:
+        | { readonly kind: "run"; readonly runId: string }
+        | {
+            readonly kind: "ended";
+            readonly state: "done" | "failed";
+            readonly reason: string | null;
+          },
+    ) => Effect.Effect<void, FactoryStoreError>;
     /** The project's knowledge (D55), newest first. */
     readonly knowledge: (
       projectId: ProjectId,
@@ -766,6 +791,61 @@ const make = Effect.gen(function* () {
     }),
     setupHistory: Effect.fn("FactoryStore.setupHistory")(function* (projectId) {
       return yield* read("read the setup's history", selectSetupEntries(projectId));
+    }),
+    starter: Effect.fn("FactoryStore.starter")(function* (projectId) {
+      return yield* read(
+        "read the starter's draft",
+        sql<{
+          readonly run_id: string | null;
+          readonly state: "drafting" | "done" | "failed";
+          readonly reason: string | null;
+          readonly started_at: string;
+        }>`SELECT run_id, state, reason, started_at FROM factory_starters WHERE project_id = ${projectId}`.pipe(
+          Effect.map((rows) =>
+            Option.map(Option.fromNullishOr(rows[0]), (row) => ({
+              runId: row.run_id,
+              state: row.state,
+              reason: row.reason,
+              startedAt: row.started_at,
+            })),
+          ),
+        ),
+      );
+    }),
+    startStarter: Effect.fn("FactoryStore.startStarter")(function* (projectId) {
+      return yield* commit(
+        "start the starter's draft",
+        () => null,
+        Effect.gen(function* () {
+          const at = yield* nowIso;
+          const rows = yield* sql<{ readonly project_id: string }>`
+            INSERT INTO factory_starters (project_id, state, started_at)
+            VALUES (${projectId}, 'drafting', ${at})
+            ON CONFLICT (project_id) DO UPDATE SET run_id = NULL, state = 'drafting',
+              reason = NULL, started_at = excluded.started_at, ended_at = NULL
+            WHERE factory_starters.state <> 'drafting'
+            RETURNING project_id
+          `;
+          return rows.length > 0;
+        }),
+      );
+    }),
+    setStarter: Effect.fn("FactoryStore.setStarter")(function* (projectId, change) {
+      yield* commit(
+        "record the starter's draft",
+        () => ({ projectId, taskId: null }),
+        Effect.gen(function* () {
+          const at = yield* nowIso;
+          if (change.kind === "run")
+            yield* sql`UPDATE factory_starters SET run_id = ${change.runId} WHERE project_id = ${projectId}`;
+          else
+            yield* sql`
+              UPDATE factory_starters SET state = ${change.state}, reason = ${change.reason},
+                ended_at = ${at}
+              WHERE project_id = ${projectId}
+            `;
+        }),
+      );
     }),
     knowledge: Effect.fn("FactoryStore.knowledge")(function* (projectId) {
       return yield* read("read the project's knowledge", selectKnowledge(projectId));

@@ -81,7 +81,7 @@ const secondsOf = (duration: string | null, fallback: number) => {
 };
 
 /** The secret-bearing variables a repository's check command must not read (tech-spec 11). */
-const SECRET_ENV = /^(T3CODE_|ANTHROPIC_|OPENAI_|CLAUDE_CODE_OAUTH|GH_TOKEN$|GITHUB_TOKEN$)/;
+export const SECRET_ENV = /^(T3CODE_|ANTHROPIC_|OPENAI_|CLAUDE_CODE_OAUTH|GH_TOKEN$|GITHUB_TOKEN$)/;
 
 export const layer = Layer.effect(
   FactoryStepPort,

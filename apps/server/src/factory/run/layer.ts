@@ -19,6 +19,9 @@ import * as FactoryRunStore from "./FactoryRunStore.ts";
 import { FactoryStepPort } from "./FactoryStepPort.ts";
 import { factoryTask } from "./factoryTask.ts";
 import * as Port from "./port.ts";
+import * as FactoryDefinitions from "../FactoryDefinitions.ts";
+import { factoryStarter, FactoryStarterPort } from "../starter/factoryStarterRun.ts";
+import * as StarterPort from "../starter/starterPort.ts";
 
 /**
  * A file the fake forge keeps its pull requests in, for local walks and scenarios with no
@@ -40,11 +43,15 @@ const forgeLayer: Layer.Layer<
     ? FactoryForge.layer
     : FactoryForge.layerFake(fakeForgeFile);
 
+/** One set of task containers for task runs and starter drafts, built once. */
+const containersLayer = TaskContainers.layer.pipe(Layer.provide(FactoryOutbound.layer));
+
 /** The built-in `factory-task` workflow, handed to the engine at boot (tech-spec 5.1). */
 export const FactoryBuiltIns = Layer.effect(
   WorkflowBuiltIns,
   Effect.gen(function* () {
     const port = yield* FactoryStepPort;
+    const starter = yield* FactoryStarterPort;
     // Older versions stay registered for runs started under them.
     return [
       factoryTask(port, 1),
@@ -52,13 +59,17 @@ export const FactoryBuiltIns = Layer.effect(
       factoryTask(port, 3),
       factoryTask(port, 4),
       factoryTask(port, 5),
+      factoryStarter(starter),
     ];
   }),
 ).pipe(
   Layer.provide(
+    StarterPort.layer.pipe(Layer.provide(FactoryDefinitions.layer), Layer.provide(containersLayer)),
+  ),
+  Layer.provide(
     Port.layer.pipe(
       Layer.provide(FactoryTaskFiles.layer),
-      Layer.provide(TaskContainers.layer.pipe(Layer.provide(FactoryOutbound.layer))),
+      Layer.provide(containersLayer),
       Layer.provide(FactoryRunRecord.layer.pipe(Layer.provide(FactoryFileStore.layer))),
     ),
   ),

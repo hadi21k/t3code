@@ -856,6 +856,13 @@ export const FactoryDefinitionReadResult = Schema.Struct({
   revision: NonNegativeInt,
   /** Null until the project has a setup. */
   effective: Schema.NullOr(FactoryEffectiveSetup),
+  /** A starter being drafted for a project with no setup, or the last draft that failed (D55). */
+  starter: Schema.optionalKey(
+    Schema.Struct({
+      state: Schema.Literals(["drafting", "failed"]),
+      startedAt: Schema.String,
+    }),
+  ),
   /** What this project's agents keep for the agents after them (D55). Absent from older servers. */
   knowledge: Schema.optionalKey(Schema.Array(FactoryKnowledgeEntry)),
 });
@@ -883,6 +890,11 @@ export const FactoryDefinitionSaveResult = Schema.Struct({
   problems: Schema.Array(FactoryDefinitionProblem),
   current: Schema.NullOr(FactoryDefinitionVersion),
   setupHash: Schema.String,
+  /**
+   * A starter being drafted from the project's own files (D55): nothing is written yet, and the
+   * setup appears once every drafted check has been tried.
+   */
+  drafting: Schema.optionalKey(Schema.Boolean),
 });
 export type FactoryDefinitionSaveResult = typeof FactoryDefinitionSaveResult.Type;
 

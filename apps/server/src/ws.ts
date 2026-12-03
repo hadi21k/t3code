@@ -2465,8 +2465,7 @@ export const layerWsRpc = (
         [FACTORY_WS_METHODS.reports]: (input) => factory.reports(input),
         [FACTORY_WS_METHODS.definitionSave]: (input) =>
           factory.saveDefinition(input, factorySession),
-        [FACTORY_WS_METHODS.definitionStarter]: (input) =>
-          factory.createStarter(input, factorySession),
+        [FACTORY_WS_METHODS.definitionStarter]: (input) => factory.createStarter(input),
         [FACTORY_WS_METHODS.definitionHistory]: (input) => factory.definitionHistory(input),
         [FACTORY_WS_METHODS.definitionVersion]: (input) => factory.definitionVersion(input),
         [FACTORY_WS_METHODS.definitionRestore]: (input) =>

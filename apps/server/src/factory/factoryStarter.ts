@@ -20,6 +20,35 @@ export interface FactoryStarterProject {
   readonly services?: boolean;
   /** A short name for the project, so its services are its own: lowercase letters, digits, dashes. */
   readonly key?: string;
+  /**
+   * The checks drafted from the project's own files and tried on its base branch (D55). Absent,
+   * the checks come from the root package.json alone, untried.
+   */
+  readonly checks?: StarterChecks;
+  /** Repository files every agent brief carries; absent, the agent guides at the root. */
+  readonly context?: ReadonlyArray<string>;
+}
+
+/** A check offered by the starter: it passed on the base branch, and it says where it came from. */
+export interface StarterCheck {
+  readonly name: string;
+  readonly run: string;
+  readonly timeout: string;
+  readonly source: string;
+  readonly required?: false;
+  readonly env?: Readonly<Record<string, string>>;
+}
+
+export interface StarterChecks {
+  readonly offered: ReadonlyArray<StarterCheck>;
+  /** Checks the project names that failed on its base branch, with the line that says why. */
+  readonly failed: ReadonlyArray<{
+    readonly name: string;
+    readonly source: string;
+    readonly why: string;
+  }>;
+  /** The branch and commit they were tried on. */
+  readonly base: string;
 }
 
 const ENV_EXAMPLES = [
@@ -212,6 +241,7 @@ interface CheckCommand {
   readonly timeout: string;
   readonly required?: false;
   readonly env?: Readonly<Record<string, string>>;
+  readonly source?: string;
 }
 
 const packageManagerOf = (
@@ -292,35 +322,51 @@ export function starterCheckCommands(
   ];
 }
 
-const HARMLESS_CHECK: ReadonlyArray<CheckCommand> = [
-  { name: "last-commit", run: "git show --stat --oneline HEAD", timeout: "1 minute" },
-];
-
-const checksFile = (project: FactoryStarterProject): string => {
+/** The checks the starter offers, and the comment lines that say where they came from. */
+const offeredOf = (project: FactoryStarterProject) => {
+  if (project.checks !== undefined) return project.checks;
   const fitted = starterCheckCommands(project);
-  const commands = fitted ?? HARMLESS_CHECK;
+  return {
+    offered: (fitted ?? []).map((command) => ({
+      ...command,
+      source: "From the package.json scripts",
+    })),
+    failed: [],
+    base: "",
+  } satisfies StarterChecks;
+};
+
+/** The checks file, or null when the project names no check that passed. */
+const checksFile = (project: FactoryStarterProject): string | null => {
+  const checks = offeredOf(project);
+  if (checks.offered.length === 0) return null;
   return [
-    "# The project's own verification commands, run in each task's worktree.",
-    fitted === null
-      ? "# The repository names no type check, test or lint script, so this only shows the task's"
-      : "# Taken from the project's package.json scripts. Review them before the first run; a",
-    fitted === null
-      ? "# last commit. Replace it with the project's own commands before the first run."
-      : "# changed command list asks you to approve its exact text on the first run that uses it,",
-    ...(fitted === null
+    "# The project's own verification commands, run in each task's worktree. Each one was",
+    `# taken from the project's files${checks.base === "" ? "" : ` and passed on ${checks.base}`}; its source says where`,
+    "# it came from. Review them before the first run: a changed command list asks you to approve",
+    "# its exact text on the first run that uses it, except on a sealed instance, where it runs as",
+    "# written and the task says so.",
+    ...(checks.failed.length === 0
       ? []
-      : ["# except on a sealed instance, where it runs as written and the task says so."]),
+      : [
+          "#",
+          "# Named by the project but failing on its base branch, so not offered:",
+          ...checks.failed.map(
+            (check) => `# - ${check.name} (${check.source}): ${check.why.replaceAll("\n", " ")}`,
+          ),
+        ]),
     "",
-    `description: ${fitted === null ? "Shows the last commit. Replace with the project's checks." : "The project's type check, tests and lint."}`,
+    "description: The project's own checks.",
     "",
     "commands:",
-    ...commands.flatMap((command) => [
+    ...checks.offered.flatMap((command) => [
       `  - name: ${command.name}`,
       ...(command.name === "database"
         ? ["    # Starts the database the integration tests need, in this instance's Docker."]
         : []),
       `    run: ${yamlText(command.run)}`,
       `    timeout: ${command.timeout}`,
+      `    source: ${yamlText(command.source)}`,
       ...(command.env === undefined
         ? []
         : [
@@ -344,7 +390,7 @@ const yamlText = (text: string) =>
     : JSON.stringify(text);
 
 const factoryYaml = (project: FactoryStarterProject): string => {
-  const guides = AGENT_GUIDES.filter((file) => project.rootFiles.has(file));
+  const guides = project.context ?? AGENT_GUIDES.filter((file) => project.rootFiles.has(file));
   return `# Software Factory definition for this project.
 # Kept by T3 Code, not in the repository, and edited in the setup screens. Every
 # save is checked and becomes a version you can see and return to in History.
@@ -468,6 +514,24 @@ stages:
   #   onChanges: specification
   #   next: [build]
 `;
+
+/** The default workflow for a project with no check to run yet: build, review, pull request. */
+const WORKFLOW_WITHOUT_CHECKS = WORKFLOW.replace(
+  "description: Specify if needed, build, run the project's checks, review read-only, open the pull request.",
+  "description: Specify if needed, build, review read-only, open the pull request. Add a check stage once the project has checks.",
+)
+  .replace(
+    "    inputs: [specification, checks, review]\n    criteria: optional\n    next: [checks]",
+    "    inputs: [specification, review]\n    criteria: optional\n    next: [review]",
+  )
+  .replace(
+    "  checks:\n    kind: check\n    title: Checks\n    check: project\n    next: [review, build]\n    onFail: build\n\n",
+    "",
+  )
+  .replace(
+    "    inputs: [specification, checks]\n    criteria: required",
+    "    inputs: [specification]\n    criteria: required",
+  );
 
 const BUILDER = `---
 description: Implements the task in its worktree, with tests, and commits the work.
@@ -664,16 +728,20 @@ Report only defects from this list. Style preferences are not defects.
 export function factoryStarterFiles(
   project: FactoryStarterProject,
 ): ReadonlyArray<{ readonly path: string; readonly content: string }> {
+  const checks = checksFile(project);
   return [
     { path: "factory.yaml", content: factoryYaml(project) },
-    { path: "workflows/default.yaml", content: WORKFLOW },
+    {
+      path: "workflows/default.yaml",
+      content: checks === null ? WORKFLOW_WITHOUT_CHECKS : WORKFLOW,
+    },
     { path: "agents/builder.md", content: BUILDER },
     { path: "agents/coordinator.md", content: COORDINATOR },
     { path: "agents/fixer.md", content: FIXER },
     { path: "agents/researcher.md", content: RESEARCHER },
     { path: "agents/reviewer.md", content: REVIEWER },
     { path: "agents/specification.md", content: SPECIFICATION },
-    { path: "checks/project.yaml", content: checksFile(project) },
+    ...(checks === null ? [] : [{ path: "checks/project.yaml", content: checks }]),
     { path: "skills/acceptance-evidence/SKILL.md", content: ACCEPTANCE_EVIDENCE },
     { path: "skills/review-checklist/SKILL.md", content: REVIEW_CHECKLIST },
   ];
