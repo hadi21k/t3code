@@ -14,6 +14,7 @@ import {
   type FactoryDefinitionHistoryResult,
   type FactoryDefinitionImportInput,
   type FactoryDefinitionReadResult,
+  type FactoryReportDays,
   type FactoryReports,
   type FactoryDefinitionRestoreInput,
   type FactoryDefinitionSaveInput,
@@ -95,7 +96,7 @@ export class FactoryRpc extends Context.Service<
     /** The board's reports from the run record (D40), over the board's window. */
     readonly reports: (input: {
       readonly projectId: ProjectId;
-      readonly days?: number;
+      readonly days?: FactoryReportDays | undefined;
     }) => Effect.Effect<FactoryReports, FactoryRequestError>;
     readonly saveDefinition: (
       input: FactoryDefinitionSaveInput,
