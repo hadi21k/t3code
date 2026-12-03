@@ -23,6 +23,10 @@ defaults:
     model: claude-sonnet-5-5
   timeout: 2 hours
   skills: [acceptance-evidence]
+tools:
+  wiki:
+  tracker:
+    grantedTo: [builder]
 `;
 
 const WORKFLOW = `start: build
@@ -71,6 +75,10 @@ describe("factorySetupFile", () => {
       model: { instanceId: "claudeAgent", model: "claude-sonnet-5-5" },
       timeout: "2 hours",
       skills: ["acceptance-evidence"],
+      tools: [
+        { name: "wiki", grantedTo: [] },
+        { name: "tracker", grantedTo: ["builder"] },
+      ],
     });
     const workflow = readFactoryWorkflow(WORKFLOW);
     expect(workflow.maxIterations).toBe(30);
