@@ -706,7 +706,7 @@ export const layer = Layer.effect(
           .finishTask(taskId, end.id, event)
           .pipe(Effect.mapError(failed("record the run's end")));
         // The run is over: its container goes; the worktree stays where the task keeps it.
-        yield* containers.remove(p.taskId);
+        yield* containers.remove(p.taskId, end.id);
       }),
       isolate: Effect.fn("FactoryStepPort.isolate")(
         function* (p, runId, stage, kind, worktree, files) {

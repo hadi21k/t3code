@@ -76,7 +76,7 @@ export class TaskContainers extends Context.Service<
     /** Stops the task's container while the task waits; its files stay. */
     readonly pause: (taskId: string) => Effect.Effect<void>;
     /** Removes the task's container and its socket. */
-    readonly remove: (taskId: string) => Effect.Effect<void>;
+    readonly remove: (taskId: string, runId: string) => Effect.Effect<void>;
     /** The folder of the task's own outside its worktree, inside its container. */
     readonly scratchOf: (taskId: string) => string;
   }
@@ -108,6 +108,9 @@ export const layer = Layer.effect(
     const home = yield* homeConfig;
     const factoryHome = path.join(config.stateDir, "factory");
     const lock = yield* Semaphore.make(1);
+    // A cancelled run's end can be handled while its body still unwinds; that body must not make
+    // the container again once its run is over.
+    const ended = new Set<string>();
     const tokens = new Map<string, OutboundOwner>();
     const guards = new Map<string, { readonly close: () => Promise<void> }>();
     const proxy = yield* Ref.make<{
@@ -234,6 +237,12 @@ export const layer = Layer.effect(
         Effect.mapError(failed("read the instance's settings")),
       );
       if (!current.factorySealedInstance) return false;
+      if (ended.has(input.runId)) {
+        return yield* new FactoryStepError({
+          operation: "start the task's container",
+          detail: "the run has ended",
+        });
+      }
       yield* Ref.set(policy, {
         allowListEnabled: current.factoryOutboundAllowListEnabled,
         allowList: current.factoryOutboundAllowList,
@@ -256,6 +265,13 @@ export const layer = Layer.effect(
       const port = yield* ensureProxy;
       return yield* lock.withPermits(1)(
         Effect.gen(function* () {
+          // Asked again under the lock: the end may have come while this entry waited for it.
+          if (ended.has(input.runId)) {
+            return yield* new FactoryStepError({
+              operation: "start the task's container",
+              detail: "the run has ended",
+            });
+          }
           const socket = yield* ensureGuard(input.taskId, input.worktree);
           const state = yield* docker([
             "container",
@@ -391,7 +407,8 @@ export const layer = Layer.effect(
       yield* docker(["stop", "--time", "10", containerNameOf(taskId)]).pipe(Effect.ignore);
     });
 
-    const remove = Effect.fn("TaskContainers.remove")(function* (taskId: string) {
+    const remove = Effect.fn("TaskContainers.remove")(function* (taskId: string, runId: string) {
+      ended.add(runId);
       yield* lock.withPermits(1)(
         Effect.gen(function* () {
           const name = containerNameOf(taskId);
