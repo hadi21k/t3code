@@ -176,7 +176,8 @@ export function FactoryToolRoomSection() {
           initial={editor}
           settings={settings}
           onSave={(draft) => {
-            updateSettings(factoryToolPatch(draft));
+            // A refused save opens the dialog again with what was typed.
+            updateSettings(factoryToolPatch(draft), { onFailed: () => setEditor(draft) });
             setEditor(null);
           }}
           onClose={() => setEditor(null)}

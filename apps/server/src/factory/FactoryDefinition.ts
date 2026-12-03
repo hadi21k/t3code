@@ -732,7 +732,8 @@ export function checkFactoryDefinition(
       "coordinator.agent",
     );
 
-  // Room tools: a grant names agents of this setup. The room itself is checked at run start.
+  // Room tools: a grant names agents of this setup. A tool the room lacks is named in each
+  // stage's note when the stage launches, since the room changes without a new setup version.
   for (const [tool, use] of Object.entries(isObj(factoryObj.tools) ? factoryObj.tools : {})) {
     for (const agent of stageList(isObj(use) ? use.grantedTo : undefined)) {
       if (!agents.has(agent))
@@ -1024,6 +1025,18 @@ export function checkFactoryDefinition(
         `agents/${agentName}.md`,
         `No stage, coordinator or agent uses the agent ${agentName}.`,
       );
+  }
+  // A helper runs in the thread of the agent that launches it, with that agent's tools.
+  for (const [tool, use] of Object.entries(isObj(factoryObj.tools) ? factoryObj.tools : {})) {
+    for (const agent of stageList(isObj(use) ? use.grantedTo : undefined)) {
+      if (agents.has(agent) && !usedAgents.has(agent) && agent !== "fixer")
+        problems.warn(
+          "tool-grant-helper",
+          "factory.yaml",
+          `The tool ${tool} is granted to ${agent}, which runs no stage; a helper uses the tools of the agent that launches it.`,
+          `tools.${tool}.grantedTo`,
+        );
+    }
   }
   for (const checkName of checks.keys()) {
     if (!usedChecks.has(checkName))

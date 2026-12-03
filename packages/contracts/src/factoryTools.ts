@@ -15,6 +15,15 @@ export type FactoryToolKind = typeof FactoryToolKind.Type;
 const FACTORY_TOOL_DESCRIPTION_MAX_CHARS = 200;
 const FACTORY_TOOL_SYSTEMS_MAX = 10;
 
+const ENV_NAME = /^[A-Za-z_][A-Za-z0-9_]*$/;
+/** The agent's own process reads these, so a tool's key may not take one. */
+const RESERVED_ENV = /^(PATH|HOME|SHELL|USER|NODE_OPTIONS|(CLAUDE|ANTHROPIC|T3CODE)_.*)$/;
+
+/** Why a command or API tool's variable name cannot be used, or null. */
+export function factoryToolVariableProblem(name: string): "invalid" | "reserved" | null {
+  return !ENV_NAME.test(name) ? "invalid" : RESERVED_ENV.test(name) ? "reserved" : null;
+}
+
 export const FactoryTool = Schema.Struct({
   kind: FactoryToolKind,
   /** One line on what it does: the stage's note shows it, the full schema loads on search. */
@@ -43,7 +52,13 @@ export const FactoryTool = Schema.Struct({
           ? "An internal API needs its address."
           : tool.url !== undefined && /^[a-z][a-z0-9+.-]*:\/\/[^/]*@/i.test(tool.url)
             ? "An address carries no sign-in: put keys in the tool's variables."
-            : true,
+            : // Only granted agents get its key; without one nothing keeps the others out.
+              tool.kind === "command" && tool.changes && tool.env.length === 0
+              ? "A command-line tool that can change things needs its key."
+              : tool.kind !== "mcp" &&
+                  tool.env.some((variable) => factoryToolVariableProblem(variable.name) !== null)
+                ? "A key's name uses letters, digits and underscores, and none the agent's own process uses."
+                : true,
   ),
 );
 export type FactoryTool = typeof FactoryTool.Type;

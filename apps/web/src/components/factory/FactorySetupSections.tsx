@@ -955,6 +955,26 @@ export function FactoryToolsSection({
   const used = new Map(readFactoryProject(content).tools.map((tool) => [tool.name, tool]));
   const agents = factoryAgentsOf(props.files).map((agent) => agent.name);
   const names = [...new Set([...Object.keys(room), ...used.keys()])].toSorted();
+  // The whole block is written from what was read, so a bare `name:` entry edits like any other.
+  const setTool = (name: string, use: { readonly grantedTo: ReadonlyArray<string> } | null) => {
+    const next = new Map(used);
+    if (use === null) next.delete(name);
+    else next.set(name, { name, grantedTo: use.grantedTo });
+    return apply(FACTORY_PROJECT_PATH, [
+      {
+        path: ["tools"],
+        value:
+          next.size === 0
+            ? undefined
+            : Object.fromEntries(
+                [...next.values()].map((tool) => [
+                  tool.name,
+                  tool.grantedTo.length === 0 ? {} : { grantedTo: [...tool.grantedTo] },
+                ]),
+              ),
+      },
+    ]);
+  };
   return (
     <SettingsSection title={gt("Tools")}>
       {names.length === 0 ? (
@@ -1009,17 +1029,13 @@ export function FactoryToolsSection({
                         {agents.map((agent) => (
                           <MenuCheckboxItem
                             key={agent}
+                            disabled={props.readOnly}
                             checked={use.grantedTo.includes(agent)}
                             onCheckedChange={(on) => {
                               const next = on
                                 ? [...use.grantedTo, agent]
                                 : use.grantedTo.filter((granted) => granted !== agent);
-                              void apply(FACTORY_PROJECT_PATH, [
-                                {
-                                  path: ["tools", name, "grantedTo"],
-                                  value: next.length === 0 ? undefined : next,
-                                },
-                              ]);
+                              void setTool(name, { grantedTo: next });
                             }}
                           >
                             {agent}
@@ -1032,11 +1048,7 @@ export function FactoryToolsSection({
                     checked={use !== undefined}
                     disabled={props.readOnly || (tool === undefined && use === undefined)}
                     aria-label={gt("Use {name} in this project", { name })}
-                    onCheckedChange={(on) =>
-                      void apply(FACTORY_PROJECT_PATH, [
-                        { path: ["tools", name], value: on ? {} : undefined },
-                      ])
-                    }
+                    onCheckedChange={(on) => void setTool(name, on ? { grantedTo: [] } : null)}
                   />
                 </div>
               }

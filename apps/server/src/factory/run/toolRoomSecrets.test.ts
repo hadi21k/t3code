@@ -3,6 +3,7 @@ import * as Schema from "effect/Schema";
 import { describe, expect, it } from "vite-plus/test";
 
 import { resolveAgentTools, sessionToolOverridesOf } from "../../mcp/resolveAgentTools.ts";
+import { claudeEffectiveQueryPolicyKey } from "../../orchestration-v2/Adapters/ClaudeAdapterV2.ts";
 import {
   materializeMcpServerSecrets,
   planMcpServerSecrets,
@@ -60,6 +61,12 @@ describe("a room tool's keys", () => {
         sessionToolOverridesOf({ toolOverrides: asked, agentProfile: { instructions: "" } }),
       ).environment,
     ).toEqual({ KUBE_TOKEN: "kube-secret", KUBE_CONTEXT: "staging" });
+    // A live Claude process is not reused once a key it holds changes.
+    const keyOf = (value: string) =>
+      claudeEffectiveQueryPolicyKey({} as Parameters<typeof claudeEffectiveQueryPolicyKey>[0], {
+        environment: { KUBE_TOKEN: value },
+      });
+    expect(keyOf("rotated")).not.toBe(keyOf("kube-secret"));
     // Removing the tool removes its key.
     expect(planMcpServerSecrets(planned.settings, DEFAULT_SERVER_SETTINGS).changes).toEqual([
       { kind: "remove", secretName },

@@ -65,7 +65,7 @@ describe("the Tool Room", () => {
       description: "Creates tickets.",
       changes: true,
       target: "npx tracker-mcp --stdio",
-      keys: [{ id: "k", name: "TRACKER_TOKEN", value: "secret", storedAs: null }],
+      keys: [{ id: "k", name: "TRACKER_TOKEN", value: "secret", storedAs: null, plainValue: null }],
     };
     expect(factoryToolDraftProblem(draft, settings)).toBeNull();
     expect(factoryToolPatch(draft)).toEqual({
@@ -115,6 +115,18 @@ describe("the Tool Room", () => {
       ],
     });
     expect(factoryToolPatch(draft).mcpServers).toBeUndefined();
+    // A plain variable written by hand keeps its value through an edit.
+    const withPlain = factoryToolDraftOf(
+      "deploy",
+      {
+        ...settings.factoryTools.deploy!,
+        env: [{ name: "KUBE_CONTEXT", value: "staging", sensitive: false }],
+      },
+      false,
+    );
+    expect(factoryToolPatch(withPlain).factoryTools?.deploy?.env).toEqual([
+      { name: "KUBE_CONTEXT", value: "staging", sensitive: false },
+    ]);
   });
 
   it.each([
@@ -131,8 +143,33 @@ describe("the Tool Room", () => {
       "Leave the sign-in out",
     ],
     [
+      "a command that can change things with no key",
+      { kind: "command" as const, target: "kubectl", changes: true },
+      "needs its key",
+    ],
+    [
+      "a key the agent's own process uses",
+      {
+        kind: "command" as const,
+        target: "kubectl",
+        keys: [
+          { id: "k", name: "ANTHROPIC_API_KEY", value: "x", storedAs: null, plainValue: null },
+        ],
+      },
+      "agent's own process",
+    ],
+    [
+      "a hyphen in a command's key",
+      {
+        kind: "command" as const,
+        target: "kubectl",
+        keys: [{ id: "k", name: "API-TOKEN", value: "x", storedAs: null, plainValue: null }],
+      },
+      "letters, digits and underscores",
+    ],
+    [
       "a new key with no value",
-      { keys: [{ id: "k", name: "TOKEN", value: "", storedAs: null }] },
+      { keys: [{ id: "k", name: "TOKEN", value: "", storedAs: null, plainValue: null }] },
       "each new key",
     ],
   ])("refuses %s", (_label, change, message) => {

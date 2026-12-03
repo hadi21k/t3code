@@ -1,4 +1,5 @@
 import {
+  factoryToolVariableProblem,
   type FactoryTool,
   type FactoryToolKind,
   type McpServerConfig,
@@ -58,6 +59,8 @@ export interface FactoryToolKeyDraft {
   readonly value: string;
   /** The name it is stored under, for a key the room already holds. */
   readonly storedAs: string | null;
+  /** A plain (not secret) value written into the settings by hand, kept as it is. */
+  readonly plainValue: string | null;
 }
 
 export interface FactoryToolDraft {
@@ -78,11 +81,16 @@ export interface FactoryToolDraft {
 }
 
 let nextKeyId = 0;
-export const newFactoryToolKey = (name = "", storedAs: string | null = null) => ({
+export const newFactoryToolKey = (
+  name = "",
+  storedAs: string | null = null,
+  plainValue: string | null = null,
+): FactoryToolKeyDraft => ({
   id: `key-${(nextKeyId += 1)}`,
   name,
   value: "",
   storedAs,
+  plainValue,
 });
 
 export function factoryToolDraftOf(
@@ -98,14 +106,16 @@ export function factoryToolDraftOf(
     production: tool?.production ?? false,
     systems: (tool?.systems ?? []).join(", "),
     target: tool?.command ?? tool?.url ?? "",
-    keys: (tool?.env ?? []).map((variable) => newFactoryToolKey(variable.name, variable.name)),
+    keys: (tool?.env ?? []).map((variable) =>
+      newFactoryToolKey(variable.name, variable.name, variable.sensitive ? null : variable.value),
+    ),
     existingServer: existingServer || (tool?.kind === "mcp" && name !== null),
     editing: tool === null ? null : name,
   };
 }
 
 const TOOL_NAME = /^[a-z][a-z0-9_-]*$/;
-const KEY_NAME = /^[A-Za-z_][A-Za-z0-9_-]*$/;
+const HEADER_NAME = /^[A-Za-z_][A-Za-z0-9_-]*$/;
 const HTTP = /^https?:\/\//;
 
 /** What stops the draft from saving, as a message to resolve; null when it can be saved. */
@@ -134,14 +144,41 @@ export function factoryToolDraftProblem(
   // The address shows in every agent's note, so a sign-in in it would leak.
   if (/^https?:\/\/[^/\s]*@/i.test(draft.target.trim()))
     return msg("Leave the sign-in out of the address and add it as a key.");
+  if (draft.description.trim().length > 200) return msg("Keep what it does under 200 characters.");
+  const systems = systemsOf(draft.systems);
+  if (systems.length > 10 || systems.some((system) => system.length > 60))
+    return msg("Name at most 10 systems, each under 60 characters.");
+  if (draft.target.trim().length > (draft.kind === "api" ? 500 : 200))
+    return msg("The command or address is too long.");
   const keyNames = draft.keys.map((key) => key.name.trim());
-  if (keyNames.some((key) => !KEY_NAME.test(key)))
+  // MCP keys may be HTTP headers; a command or API's keys are shell variables.
+  if (draft.kind === "mcp" && keyNames.some((key) => !HEADER_NAME.test(key)))
+    return msg("Name each key with letters, digits, hyphens and underscores.");
+  if (draft.kind !== "mcp" && keyNames.some((key) => factoryToolVariableProblem(key) === "invalid"))
     return msg("Name each key with letters, digits and underscores.");
+  const reserved =
+    draft.kind === "mcp"
+      ? undefined
+      : keyNames.find((key) => factoryToolVariableProblem(key) === "reserved");
+  if (reserved !== undefined)
+    return msg("{name} belongs to the agent's own process; name the key differently.", {
+      name: reserved,
+    });
   if (new Set(keyNames).size !== keyNames.length) return msg("Two keys have the same name.");
   if (draft.keys.some((key) => key.storedAs === null && key.value === ""))
     return msg("Enter a value for each new key.");
+  if (draft.kind === "command" && draft.changes && !draft.production && draft.keys.length === 0)
+    return msg(
+      "A command-line tool that can change things needs its key, so only the agents granted it can use it.",
+    );
   return null;
 }
+
+const systemsOf = (text: string) =>
+  text
+    .split(",")
+    .map((system) => system.trim())
+    .filter((system) => system.length > 0);
 
 const variablesOf = (
   keys: ReadonlyArray<FactoryToolKeyDraft>,
@@ -150,6 +187,7 @@ const variablesOf = (
   keys.map((key) => {
     const name = key.name.trim();
     if (key.value !== "") return { name, value: key.value, sensitive: true };
+    if (key.plainValue !== null) return { name, value: key.plainValue, sensitive: false };
     return {
       name,
       value: "",
@@ -172,10 +210,7 @@ export function factoryToolPatch(
 ): Pick<ServerSettingsPatch, "factoryTools" | "mcpServers"> {
   const name = draft.name.trim();
   const target = draft.target.trim();
-  const systems = draft.systems
-    .split(",")
-    .map((system) => system.trim())
-    .filter((system) => system.length > 0);
+  const systems = systemsOf(draft.systems);
   const ownKeys = draft.kind === "mcp" ? [] : variablesOf(draft.keys, name);
   const tool: FactoryTool = {
     kind: draft.kind,
