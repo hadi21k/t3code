@@ -5,8 +5,10 @@ import {
   type ChatAttachment,
   type FactoryCriterion,
   type FactoryDefinitionProblem,
+  FactoryKnowledgeSource,
   type FactoryPriority,
   FactoryTaskId,
+  MAX_FACTORY_KNOWLEDGE,
   type ProjectId,
 } from "@t3tools/contracts";
 import * as Context from "effect/Context";
@@ -28,6 +30,7 @@ import type {
 } from "./FactoryDefinition.ts";
 import { filesOf, type StoredFiles, storeFiles } from "./run/frozen.ts";
 import { ensureFactorySchema } from "./factorySchema.ts";
+import { type KnowledgeEntry, topicKeyOf } from "./knowledge.ts";
 
 export class FactoryStoreError extends Schema.TaggedError<FactoryStoreError>()(
   "FactoryStoreError",
@@ -236,6 +239,34 @@ export class FactoryStore extends Context.Service<
     readonly setupHistory: (
       projectId: ProjectId,
     ) => Effect.Effect<ReadonlyArray<FactorySetupEntry>, FactoryStoreError>;
+    /** The project's knowledge (D55), newest first. */
+    readonly knowledge: (
+      projectId: ProjectId,
+    ) => Effect.Effect<ReadonlyArray<KnowledgeEntry>, FactoryStoreError>;
+    /**
+     * The project's knowledge for a stage that starts now, each entry counted as used once more.
+     */
+    readonly receiveKnowledge: (
+      projectId: ProjectId,
+    ) => Effect.Effect<ReadonlyArray<KnowledgeEntry>, FactoryStoreError>;
+    /**
+     * Saves entries, each replacing the entry on its topic; with `id`, that entry is the one
+     * changed and any other entry on its new topic is folded into it. Past the project's limit the
+     * least used, oldest entries go (never one just saved), and their topics come back in `removed`.
+     */
+    readonly saveKnowledge: (input: {
+      readonly projectId: ProjectId;
+      readonly entries: ReadonlyArray<{
+        readonly id?: string | null;
+        readonly topic: string;
+        readonly text: string;
+      }>;
+      readonly source: FactoryKnowledgeSource;
+    }) => Effect.Effect<{ readonly removed: ReadonlyArray<string> }, FactoryStoreError>;
+    readonly removeKnowledge: (
+      projectId: ProjectId,
+      id: string,
+    ) => Effect.Effect<void, FactoryStoreError>;
     /** The newest history entry: the current version. */
     readonly currentSetup: (
       projectId: ProjectId,
@@ -452,6 +483,10 @@ const setupFilesKey = (filesHash: string) => `setup:${filesHash}`;
 
 const nowIso = Effect.map(DateTime.now, DateTime.formatIso);
 const jsonText = (value: unknown): string => JSON.stringify(value) ?? "null";
+const decodeSource = Schema.decodeUnknownOption(Schema.fromJsonString(FactoryKnowledgeSource));
+/** A source the store cannot read is shown as the owner's: the entry is kept either way. */
+const decodeKnowledgeSource = (text: string): FactoryKnowledgeSource =>
+  Option.getOrElse(decodeSource(text), () => ({ kind: "owner" as const }));
 
 const make = Effect.gen(function* () {
   const sql = yield* SqlClient.SqlClient;
@@ -497,6 +532,30 @@ const make = Effect.gen(function* () {
       }),
       Effect.mapError(failed(operation)),
       Effect.provideService(SqlClient.SqlClient, sql),
+    );
+
+  const selectKnowledge = (projectId: ProjectId) =>
+    sql<{
+      readonly entry_id: string;
+      readonly topic: string;
+      readonly text: string;
+      readonly source_json: string;
+      readonly updated_at: string;
+      readonly uses: number;
+    }>`
+      SELECT entry_id, topic, text, source_json, updated_at, uses FROM factory_knowledge
+      WHERE project_id = ${projectId} ORDER BY updated_at DESC, topic_key
+    `.pipe(
+      Effect.map((rows) =>
+        rows.map((row): KnowledgeEntry => ({
+          id: row.entry_id,
+          topic: row.topic,
+          text: row.text,
+          source: decodeKnowledgeSource(row.source_json),
+          updatedAt: row.updated_at,
+          uses: row.uses,
+        })),
+      ),
     );
 
   const selectTask = (taskId: string) =>
@@ -707,6 +766,79 @@ const make = Effect.gen(function* () {
     }),
     setupHistory: Effect.fn("FactoryStore.setupHistory")(function* (projectId) {
       return yield* read("read the setup's history", selectSetupEntries(projectId));
+    }),
+    knowledge: Effect.fn("FactoryStore.knowledge")(function* (projectId) {
+      return yield* read("read the project's knowledge", selectKnowledge(projectId));
+    }),
+    receiveKnowledge: Effect.fn("FactoryStore.receiveKnowledge")(function* (projectId) {
+      return yield* commit(
+        "read the project's knowledge",
+        () => null,
+        Effect.gen(function* () {
+          const entries = yield* selectKnowledge(projectId);
+          yield* sql`UPDATE factory_knowledge SET uses = uses + 1 WHERE project_id = ${projectId}`;
+          return entries;
+        }),
+      );
+    }),
+    saveKnowledge: Effect.fn("FactoryStore.saveKnowledge")(function* (input) {
+      return yield* commit(
+        "save the project's knowledge",
+        () => null,
+        Effect.gen(function* () {
+          const at = yield* nowIso;
+          const source = jsonText(input.source);
+          for (const entry of input.entries) {
+            const key = topicKeyOf(entry.topic);
+            if (entry.id !== undefined && entry.id !== null) {
+              yield* sql`
+                DELETE FROM factory_knowledge
+                WHERE project_id = ${input.projectId} AND topic_key = ${key}
+                  AND entry_id <> ${entry.id}
+              `;
+              yield* sql`
+                UPDATE factory_knowledge
+                SET topic = ${entry.topic}, topic_key = ${key}, text = ${entry.text},
+                  source_json = ${source}, updated_at = ${at}
+                WHERE project_id = ${input.projectId} AND entry_id = ${entry.id}
+              `;
+              continue;
+            }
+            yield* sql`
+              INSERT INTO factory_knowledge
+                (entry_id, project_id, topic, topic_key, text, source_json, created_at, updated_at)
+              VALUES (${NodeCrypto.randomUUID()}, ${input.projectId}, ${entry.topic}, ${key},
+                ${entry.text}, ${source}, ${at}, ${at})
+              ON CONFLICT (project_id, topic_key) DO UPDATE SET topic = excluded.topic,
+                text = excluded.text, source_json = excluded.source_json,
+                updated_at = excluded.updated_at
+            `;
+          }
+          const saved = new Set(input.entries.map((entry) => topicKeyOf(entry.topic)));
+          const all = yield* sql<{
+            readonly entry_id: string;
+            readonly topic: string;
+            readonly topic_key: string;
+          }>`
+            SELECT entry_id, topic, topic_key FROM factory_knowledge
+            WHERE project_id = ${input.projectId} ORDER BY uses DESC, updated_at DESC
+          `;
+          const over = [
+            ...all.filter((row) => saved.has(row.topic_key)),
+            ...all.filter((row) => !saved.has(row.topic_key)),
+          ].slice(MAX_FACTORY_KNOWLEDGE);
+          for (const row of over)
+            yield* sql`DELETE FROM factory_knowledge WHERE entry_id = ${row.entry_id}`;
+          return { removed: over.map((row) => row.topic) };
+        }),
+      );
+    }),
+    removeKnowledge: Effect.fn("FactoryStore.removeKnowledge")(function* (projectId, id) {
+      yield* commit(
+        "remove a knowledge entry",
+        () => null,
+        sql`DELETE FROM factory_knowledge WHERE project_id = ${projectId} AND entry_id = ${id}`,
+      );
     }),
     currentSetup: Effect.fn("FactoryStore.currentSetup")(function* (projectId) {
       return yield* read(

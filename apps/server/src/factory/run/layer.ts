@@ -46,7 +46,13 @@ export const FactoryBuiltIns = Layer.effect(
   Effect.gen(function* () {
     const port = yield* FactoryStepPort;
     // Older versions stay registered for runs started under them.
-    return [factoryTask(port, 1), factoryTask(port, 2), factoryTask(port, 3), factoryTask(port, 4)];
+    return [
+      factoryTask(port, 1),
+      factoryTask(port, 2),
+      factoryTask(port, 3),
+      factoryTask(port, 4),
+      factoryTask(port, 5),
+    ];
   }),
 ).pipe(
   Layer.provide(

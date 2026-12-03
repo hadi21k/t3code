@@ -462,6 +462,39 @@ const step005FactoryRunRecord = Effect.gen(function* () {
   `;
 });
 
+const step007FactoryAnyProject = Effect.gen(function* () {
+  const sql = yield* SqlClient.SqlClient;
+  // What a project's agents keep for the agents after them (D55): kept beside the setup, not in
+  // its versions, so a save never makes a new version. One entry per topic: `topic_key` is the
+  // topic without case, spacing or punctuation, so a later save on it replaces the entry.
+  yield* sql`
+    CREATE TABLE factory_knowledge (
+      entry_id TEXT PRIMARY KEY,
+      project_id TEXT NOT NULL REFERENCES factory_projects(project_id) ON DELETE CASCADE,
+      topic TEXT NOT NULL CHECK (length(topic) BETWEEN 1 AND 80),
+      topic_key TEXT NOT NULL,
+      text TEXT NOT NULL CHECK (length(text) BETWEEN 1 AND 600),
+      source_json TEXT NOT NULL CHECK (json_valid(source_json)),
+      uses INTEGER NOT NULL DEFAULT 0 CHECK (uses >= 0),
+      created_at TEXT NOT NULL,
+      updated_at TEXT NOT NULL,
+      UNIQUE (project_id, topic_key)
+    ) WITHOUT ROWID
+  `;
+  // The starter a project is drafting from its own files (D55), one at a time: the run that
+  // drafts it, and how it ended when it ended without a setup.
+  yield* sql`
+    CREATE TABLE factory_starters (
+      project_id TEXT PRIMARY KEY REFERENCES factory_projects(project_id) ON DELETE CASCADE,
+      run_id TEXT,
+      state TEXT NOT NULL CHECK (state IN ('drafting', 'done', 'failed')),
+      reason TEXT,
+      started_at TEXT NOT NULL,
+      ended_at TEXT
+    ) WITHOUT ROWID
+  `;
+});
+
 /** Applied in order, each in its own transaction; a name is never reused or renamed. */
 const factorySchemaSteps = [
   ["001_Factory", step001Factory],
@@ -470,6 +503,7 @@ const factorySchemaSteps = [
   ["004_FactoryStoredSetup", step004FactoryStoredSetup],
   ["005_FactoryRunRecord", step005FactoryRunRecord],
   ["006_FactoryOutbound", step006FactoryOutbound],
+  ["007_FactoryAnyProject", step007FactoryAnyProject],
 ] as const;
 
 /** Creates and fills the factory's ledger, applying the steps a database has not recorded. */

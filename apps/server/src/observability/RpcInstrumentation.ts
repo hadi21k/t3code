@@ -299,6 +299,7 @@ const RPC_AGGREGATES = {
   [FACTORY_WS_METHODS.definitionVersion]: "factory",
   [FACTORY_WS_METHODS.definitionRestore]: "factory",
   [FACTORY_WS_METHODS.definitionImport]: "factory",
+  [FACTORY_WS_METHODS.knowledgeUpdate]: "factory",
   [FACTORY_WS_METHODS.projectEnable]: "factory",
   [FACTORY_WS_METHODS.taskCancel]: "factory",
   [FACTORY_WS_METHODS.taskResume]: "factory",

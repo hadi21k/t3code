@@ -1,0 +1,168 @@
+import * as NodeServices from "@effect/platform-node/NodeServices";
+import { assert, describe, it } from "@effect/vitest";
+import { MAX_FACTORY_KNOWLEDGE, ProjectId } from "@t3tools/contracts";
+import * as NodeSqliteClient from "@t3tools/shared/nodeSqliteClient";
+import * as Effect from "effect/Effect";
+import * as FileSystem from "effect/FileSystem";
+import * as Layer from "effect/Layer";
+import * as Path from "effect/Path";
+import * as SqlClient from "effect/sql/SqlClient";
+
+import * as FactoryStore from "./FactoryStore.ts";
+import {
+  cleanEntries,
+  KNOWLEDGE_FULL_BUDGET,
+  knowledgeBriefOf,
+  type KnowledgeEntry,
+  topicKeyOf,
+} from "./knowledge.ts";
+
+const entry = (index: number, text: string, updatedAt = "2026-01-01T00:00:00.000Z") =>
+  ({
+    id: `e${index}`,
+    topic: `Topic ${index}`,
+    text,
+    source: { kind: "agent", task: "SF-1", stage: "Build" },
+    updatedAt,
+    uses: 0,
+  }) satisfies KnowledgeEntry;
+
+describe("knowledge helpers", () => {
+  it("treats topics that differ in case, spacing or punctuation as one", () => {
+    assert.strictEqual(topicKeyOf("Running the tests:"), topicKeyOf("running  the TESTS"));
+    assert.deepStrictEqual(
+      cleanEntries([
+        { topic: " Tests ", text: "first" },
+        { topic: "tests", text: "second" },
+        { topic: "  ", text: "no topic" },
+        { topic: "Empty", text: "   " },
+      ]),
+      [{ topic: "tests", text: "second" }],
+    );
+  });
+
+  it("gives no section to a project with no knowledge", () => {
+    assert.isNull(knowledgeBriefOf([]));
+  });
+
+  it("shortens entries past the budget and names the oldest by topic, never leaving one out", () => {
+    const long = "x".repeat(550);
+    const entries = Array.from({ length: 60 }, (_, index) =>
+      entry(index, long, `2026-01-01T00:00:${String(59 - index).padStart(2, "0")}.000Z`),
+    );
+    const brief = knowledgeBriefOf(entries) ?? "";
+    // Newest first in full, within the budget.
+    assert.include(brief, `- Topic 0 (from SF-1, Build): ${long}`);
+    assert.isBelow(brief.indexOf("Older entries"), KNOWLEDGE_FULL_BUDGET + 400);
+    assert.include(brief, "Older entries, shortened to keep this brief small");
+    assert.include(brief, "Oldest entries, by topic only");
+    for (let index = 0; index < 60; index++) assert.include(brief, `Topic ${index}`);
+  });
+});
+
+const withStore = <A, E>(
+  body: Effect.Effect<A, E, FactoryStore.FactoryStore | SqlClient.SqlClient>,
+) =>
+  Effect.gen(function* () {
+    const fileSystem = yield* FileSystem.FileSystem;
+    const path = yield* Path.Path;
+    const home = yield* fileSystem.makeTempDirectoryScoped({ prefix: "factory-knowledge-" });
+    const layer = FactoryStore.layer.pipe(
+      Layer.provideMerge(NodeSqliteClient.layer({ filename: path.join(home, "state.sqlite") })),
+    );
+    return yield* Effect.provide(
+      Effect.gen(function* () {
+        const store = yield* FactoryStore.FactoryStore;
+        const sql = yield* SqlClient.SqlClient;
+        yield* store.ready;
+        const at = "2026-01-01T00:00:00.000Z";
+        for (const id of ["project-a", "project-b"])
+          yield* sql`INSERT INTO factory_projects (project_id, task_prefix, created_at, updated_at) VALUES (${id}, 'SF', ${at}, ${at})`;
+        return yield* body;
+      }),
+      layer,
+    );
+  }).pipe(Effect.scoped, Effect.provide(NodeServices.layer));
+
+describe("knowledge store", () => {
+  const a = ProjectId.make("project-a");
+  const b = ProjectId.make("project-b");
+  const agent = { kind: "agent", task: "SF-1", stage: "Build" } as const;
+
+  it.effect("merges by topic, corrects in place and keeps each project's entries its own", () =>
+    withStore(
+      Effect.gen(function* () {
+        const store = yield* FactoryStore.FactoryStore;
+        yield* store.saveKnowledge({
+          projectId: a,
+          entries: [{ topic: "Tests", text: "Run make test." }],
+          source: agent,
+        });
+        yield* store.saveKnowledge({
+          projectId: a,
+          entries: [{ topic: "tests!", text: "Run make check; make test is gone." }],
+          source: { kind: "agent", task: "SF-2", stage: "Fixer" },
+        });
+        const kept = yield* store.knowledge(a);
+        assert.deepStrictEqual(
+          kept.map((row) => [row.topic, row.text, row.source]),
+          [
+            [
+              "tests!",
+              "Run make check; make test is gone.",
+              { kind: "agent", task: "SF-2", stage: "Fixer" },
+            ],
+          ],
+        );
+        assert.deepStrictEqual(yield* store.knowledge(b), []);
+        assert.deepStrictEqual(yield* store.receiveKnowledge(b), []);
+        // The owner renames an entry onto another's topic: the two become one.
+        yield* store.saveKnowledge({
+          projectId: a,
+          entries: [{ topic: "Logs", text: "Logs are in var/log." }],
+          source: agent,
+        });
+        const logs = (yield* store.knowledge(a)).find((row) => row.topic === "Logs")!;
+        yield* store.saveKnowledge({
+          projectId: a,
+          entries: [{ id: logs.id, topic: "Tests", text: "Logs and tests: see the guide." }],
+          source: { kind: "owner" },
+        });
+        const merged = yield* store.knowledge(a);
+        assert.deepStrictEqual(
+          merged.map((row) => [row.id, row.topic, row.source.kind]),
+          [[logs.id, "Tests", "owner"]],
+        );
+        yield* store.receiveKnowledge(a);
+        assert.strictEqual((yield* store.knowledge(a))[0]?.uses, 1);
+        yield* store.removeKnowledge(a, logs.id);
+        assert.deepStrictEqual(yield* store.knowledge(a), []);
+      }),
+    ),
+  );
+
+  it.effect("past the limit the least used entries go, and their topics are returned", () =>
+    withStore(
+      Effect.gen(function* () {
+        const store = yield* FactoryStore.FactoryStore;
+        const entries = Array.from({ length: MAX_FACTORY_KNOWLEDGE }, (_, index) => ({
+          topic: `Topic ${index}`,
+          text: "text",
+        }));
+        assert.deepStrictEqual(
+          (yield* store.saveKnowledge({ projectId: a, entries, source: agent })).removed,
+          [],
+        );
+        yield* store.receiveKnowledge(a);
+        const { removed } = yield* store.saveKnowledge({
+          projectId: a,
+          entries: [{ topic: "One more", text: "text" }],
+          source: agent,
+        });
+        assert.strictEqual(removed.length, 1);
+        assert.notInclude(removed, "One more");
+        assert.strictEqual((yield* store.knowledge(a)).length, MAX_FACTORY_KNOWLEDGE);
+      }),
+    ),
+  );
+});

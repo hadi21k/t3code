@@ -27,6 +27,7 @@ import * as WorkflowEngine from "../../workflows/WorkflowEngine.ts";
 import { unavailable, WorkflowForge } from "../../workflows/WorkflowForge.ts";
 import * as Workflows from "../../workflows/Workflows.ts";
 import * as FactoryStore from "../FactoryStore.ts";
+import { cleanEntries, knowledgeBriefOf } from "../knowledge.ts";
 import { coordinatorStageOf, fixerStageOf, stageLaunchOf } from "./agentProfile.ts";
 import type { FixerResult } from "./brief.ts";
 import type { CoordinatorMove } from "./coordinator.ts";
@@ -91,6 +92,8 @@ export interface Turn {
   readonly question?: string;
   readonly ownerReason?: string | null;
   readonly decisions?: ReadonlyArray<string>;
+  /** What the stage keeps for the project's next agents (D55). */
+  readonly knowledge?: ReadonlyArray<{ readonly topic: string; readonly text: string }>;
   /** The turn dies under the agent with this detail, as a killed provider process does. */
   readonly dies?: string;
   /** The server cancels the turn, as a restart does. */
@@ -125,7 +128,7 @@ export interface Script {
   /** The coordinator's moves in order; past the end, the default next stage its brief names. */
   readonly coordinator?: Array<CoordinatorMove>;
   /** The workflow version the engine runs; the newest by default. */
-  readonly version?: 1 | 2 | 3 | 4;
+  readonly version?: 1 | 2 | 3 | 4 | 5;
   /** A sealed instance (D37): its cap is full access. */
   readonly sealed?: boolean;
   /** The fixer's results in order; past the end, it could not fix it. */
@@ -240,6 +243,7 @@ const scriptedAgents = (script: Script) => {
           question: outcome === "blocked" ? (scripted.question ?? "Which currency?") : null,
           ...(scripted.ownerReason === undefined ? {} : { ownerReason: scripted.ownerReason }),
           ...(scripted.decisions === undefined ? {} : { decisions: scripted.decisions }),
+          ...(scripted.knowledge === undefined ? {} : { knowledge: scripted.knowledge }),
         };
         return Effect.succeed<AgentResult>({
           ending: "completed",
@@ -359,6 +363,7 @@ export const setup = Effect.fn("setup")(function* (files: Record<string, string>
     FactoryStepPort,
     Effect.gen(function* () {
       const runs = yield* FactoryRunStore.FactoryRunStore;
+      const store = yield* FactoryStore.FactoryStore;
       return FactoryStepPort.of({
         definition: (p) =>
           runs.definitionFiles(ProjectId.make(p.projectId), p.definitionHash).pipe(
@@ -392,30 +397,47 @@ export const setup = Effect.fn("setup")(function* (files: Record<string, string>
               dedupeKey: `run:${runId}:${step}`,
             })
             .pipe(Effect.asVoid, Effect.orDie),
-        launch: (_p, frozen, stage, _setup, role = "stage") =>
-          Effect.succeed({
-            ...(role === "coordinator" ? {} : (script.files ?? {})),
-            ...stageLaunchOf({
-              definition: frozen,
-              stage:
-                role === "coordinator"
-                  ? coordinatorStageOf(frozen)
-                  : role === "fixer"
-                    ? fixerStageOf(
-                        frozen,
-                        frozen.stages.find((entry) => entry.name === stage)!,
-                      )
-                    : frozen.stages.find((entry) => entry.name === stage)!,
-              pluginDir: null,
-              role,
-              instance: {
-                cap: script.sealed === true ? "full-access" : "auto",
-                mcpServers: ["docs"],
-                supportsProfiles: (instanceId) => instanceId !== NO_PROFILES,
-                deniedTools: factoryDeniedToolNames(),
-              },
-            }),
+        launch: (p, frozen, stage, _setup, role = "stage") =>
+          Effect.gen(function* () {
+            const knowledge =
+              role === "coordinator"
+                ? null
+                : knowledgeBriefOf(
+                    yield* store.receiveKnowledge(ProjectId.make(p.projectId)).pipe(Effect.orDie),
+                  );
+            return {
+              ...(role === "coordinator" ? {} : (script.files ?? {})),
+              ...(knowledge === null ? {} : { knowledge }),
+              ...stageLaunchOf({
+                definition: frozen,
+                stage:
+                  role === "coordinator"
+                    ? coordinatorStageOf(frozen)
+                    : role === "fixer"
+                      ? fixerStageOf(
+                          frozen,
+                          frozen.stages.find((entry) => entry.name === stage)!,
+                        )
+                      : frozen.stages.find((entry) => entry.name === stage)!,
+                pluginDir: null,
+                role,
+                instance: {
+                  cap: script.sealed === true ? "full-access" : "auto",
+                  mcpServers: ["docs"],
+                  supportsProfiles: (instanceId) => instanceId !== NO_PROFILES,
+                  deniedTools: factoryDeniedToolNames(),
+                },
+              }),
+            };
           }),
+        saveKnowledge: (p, _runId, _step, input) =>
+          store
+            .saveKnowledge({
+              projectId: ProjectId.make(p.projectId),
+              entries: cleanEntries(input.entries),
+              source: { kind: "agent", task: input.task, stage: input.stage },
+            })
+            .pipe(Effect.asVoid, Effect.orDie),
         prepareWorktree: (_p, setup) =>
           script.git === true
             ? Effect.sync(() => gitWorktree(home, setup.branch))
@@ -564,7 +586,7 @@ export const setup = Effect.fn("setup")(function* (files: Record<string, string>
     Effect.gen(function* () {
       const built = yield* Layer.build(port);
       const engine = WorkflowEngine.layer([
-        factoryTask(Context.get(built, FactoryStepPort), script.version ?? 4),
+        factoryTask(Context.get(built, FactoryStepPort), script.version ?? 5),
       ]).pipe(
         Layer.provide(Layer.succeed(WorkflowAgents, agents.service)),
         Layer.provide(Layer.succeed(WorkflowForge, unavailable)),

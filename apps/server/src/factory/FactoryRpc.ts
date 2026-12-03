@@ -13,6 +13,8 @@ import {
   type FactoryCommandAck,
   type FactoryDefinitionHistoryResult,
   type FactoryDefinitionImportInput,
+  type FactoryKnowledgeUpdateInput,
+  type FactoryKnowledgeUpdateResult,
   type FactoryDefinitionReadResult,
   type FactoryReportDays,
   type FactoryReports,
@@ -53,6 +55,7 @@ import {
 } from "./factoryCards.ts";
 import * as FactoryDefinitions from "./FactoryDefinitions.ts";
 import * as FactoryStore from "./FactoryStore.ts";
+import { cleanEntries } from "./knowledge.ts";
 import * as FactoryTaskFiles from "./FactoryTaskFiles.ts";
 import * as FactoryTasks from "./FactoryTasks.ts";
 import * as FactoryFileStore from "./record/FactoryFileStore.ts";
@@ -120,6 +123,10 @@ export class FactoryRpc extends Context.Service<
       input: FactoryDefinitionImportInput,
       session: FactoryTasks.FactorySession,
     ) => Effect.Effect<FactoryDefinitionSaveResult, FactoryRequestError>;
+    /** The owner's change to one knowledge entry (D55); the project's entries after it. */
+    readonly updateKnowledge: (
+      input: FactoryKnowledgeUpdateInput,
+    ) => Effect.Effect<FactoryKnowledgeUpdateResult, FactoryRequestError>;
     readonly enableProject: (
       input: FactoryProjectEnableInput,
       session: FactoryTasks.FactorySession,
@@ -424,7 +431,9 @@ const make = Effect.gen(function* () {
     }),
     readDefinition: Effect.fn("FactoryRpc.readDefinition")(function* (input) {
       const location = yield* readableSetup(input.projectId);
-      return yield* orDieOnStore(definitions.read(location));
+      const read = yield* orDieOnStore(definitions.read(location));
+      const knowledge = yield* orDieOnStore(store.knowledge(input.projectId));
+      return { ...read, knowledge };
     }),
     reports: Effect.fn("FactoryRpc.reports")(function* (input) {
       yield* readableSetup(input.projectId);
@@ -477,8 +486,38 @@ const make = Effect.gen(function* () {
         "factory.definition.import",
         input,
         session,
-        (location, author, kept) => definitions.importFiles(location, input, author, kept),
+        (location, author, kept) =>
+          definitions.importFiles(location, input, author, kept).pipe(
+            // The setup's versions leave the knowledge out (D55); an import merges it by topic.
+            Effect.tap((result) =>
+              !result.written || input.knowledge === undefined || input.knowledge.length === 0
+                ? Effect.void
+                : store.saveKnowledge({
+                    projectId: input.projectId,
+                    entries: cleanEntries(input.knowledge),
+                    source: { kind: "import" },
+                  }),
+            ),
+          ),
       );
+    }),
+    updateKnowledge: Effect.fn("FactoryRpc.updateKnowledge")(function* (input) {
+      yield* readableSetup(input.projectId);
+      const change = input.change;
+      if (change.kind === "remove") {
+        yield* orDieOnStore(store.removeKnowledge(input.projectId, change.id));
+      } else {
+        const [entry] = cleanEntries([change]);
+        if (entry !== undefined)
+          yield* orDieOnStore(
+            store.saveKnowledge({
+              projectId: input.projectId,
+              entries: [{ ...entry, id: change.id }],
+              source: { kind: "owner" },
+            }),
+          );
+      }
+      return { entries: yield* orDieOnStore(store.knowledge(input.projectId)) };
     }),
     enableProject: Effect.fn("FactoryRpc.enableProject")(function* (input, session) {
       yield* open();

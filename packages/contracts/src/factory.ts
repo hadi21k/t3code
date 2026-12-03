@@ -29,6 +29,7 @@ export const FACTORY_WS_METHODS = {
   definitionVersion: "factory.definition.version",
   definitionRestore: "factory.definition.restore",
   definitionImport: "factory.definition.import",
+  knowledgeUpdate: "factory.knowledge.update",
   projectEnable: "factory.project.enable",
   projectUpdate: "factory.project.update",
   taskCancel: "factory.task.cancel",
@@ -803,6 +804,46 @@ export const FactoryEffectiveSetup = Schema.Struct({
 export type FactoryEffectiveSetup = typeof FactoryEffectiveSetup.Type;
 
 /** The setup as the application stores it: the current version's files. */
+/** A knowledge entry's topic: short, and how a later entry on the same subject replaces it. */
+export const FactoryKnowledgeTopic = TrimmedNonEmptyString.check(Schema.isMaxLength(80));
+/** A knowledge entry's text: one short fact the next agent needs. */
+export const FactoryKnowledgeText = TrimmedNonEmptyString.check(Schema.isMaxLength(600));
+
+/** Where a knowledge entry came from (D55). */
+export const FactoryKnowledgeSource = Schema.Union([
+  Schema.Struct({
+    kind: Schema.Literal("agent"),
+    /** The task's key, such as FAC-12, and the stage's title, as people see them. */
+    task: Schema.String,
+    stage: Schema.String,
+  }),
+  Schema.Struct({ kind: Schema.Literal("owner") }),
+  Schema.Struct({ kind: Schema.Literal("import") }),
+]);
+export type FactoryKnowledgeSource = typeof FactoryKnowledgeSource.Type;
+
+/** One entry of a project's knowledge, as Settings shows it. */
+export const FactoryKnowledgeEntry = Schema.Struct({
+  id: TrimmedNonEmptyString,
+  topic: FactoryKnowledgeTopic,
+  text: FactoryKnowledgeText,
+  source: FactoryKnowledgeSource,
+  updatedAt: Schema.String,
+  /** How many stages have received it. */
+  uses: NonNegativeInt,
+});
+export type FactoryKnowledgeEntry = typeof FactoryKnowledgeEntry.Type;
+
+/** A knowledge entry as an exported setup carries it. */
+export const FactoryKnowledgeExport = Schema.Struct({
+  topic: FactoryKnowledgeTopic,
+  text: FactoryKnowledgeText,
+});
+export type FactoryKnowledgeExport = typeof FactoryKnowledgeExport.Type;
+
+/** As many entries as a project keeps; the prompt carries fewer in full (D55). */
+export const MAX_FACTORY_KNOWLEDGE = 200;
+
 export const FactoryDefinitionReadResult = Schema.Struct({
   files: Schema.Array(FactoryDefinitionFile),
   /** Hash of the files as read; a write sends it back, so a setup changed meanwhile is kept. */
@@ -815,6 +856,8 @@ export const FactoryDefinitionReadResult = Schema.Struct({
   revision: NonNegativeInt,
   /** Null until the project has a setup. */
   effective: Schema.NullOr(FactoryEffectiveSetup),
+  /** What this project's agents keep for the agents after them (D55). Absent from older servers. */
+  knowledge: Schema.optionalKey(Schema.Array(FactoryKnowledgeEntry)),
 });
 export type FactoryDefinitionReadResult = typeof FactoryDefinitionReadResult.Type;
 
@@ -882,6 +925,10 @@ export const FactoryDefinitionImportInput = Command({
   /** `setupHash` of the read it replaces; the empty setup's hash when there is none. */
   baseSetupHash: Schema.String,
   files: Schema.Array(FactoryDefinitionFile).check(Schema.isMaxLength(MAX_SETUP_FILES)),
+  /** The exported setup's knowledge, merged into the project's by topic. */
+  knowledge: Schema.optionalKey(
+    Schema.Array(FactoryKnowledgeExport).check(Schema.isMaxLength(MAX_FACTORY_KNOWLEDGE)),
+  ),
 });
 export type FactoryDefinitionImportInput = typeof FactoryDefinitionImportInput.Type;
 
@@ -890,8 +937,33 @@ export const FactorySetupExport = Schema.Struct({
   kind: Schema.Literal("t3code-factory-setup"),
   formatVersion: Schema.Literal(1),
   files: Schema.Array(FactoryDefinitionFile).check(Schema.isMaxLength(MAX_SETUP_FILES)),
+  /** The project's knowledge (D55); absent in files exported before it. */
+  knowledge: Schema.optionalKey(
+    Schema.Array(FactoryKnowledgeExport).check(Schema.isMaxLength(MAX_FACTORY_KNOWLEDGE)),
+  ),
 });
 export type FactorySetupExport = typeof FactorySetupExport.Type;
+
+/** The owner adds, changes or removes one knowledge entry (D55). */
+export const FactoryKnowledgeUpdateInput = Command({
+  projectId: ProjectId,
+  change: Schema.Union([
+    Schema.Struct({
+      kind: Schema.Literal("save"),
+      /** Null adds an entry; an entry with the same topic is replaced rather than repeated. */
+      id: Schema.NullOr(TrimmedNonEmptyString),
+      topic: FactoryKnowledgeTopic,
+      text: FactoryKnowledgeText,
+    }),
+    Schema.Struct({ kind: Schema.Literal("remove"), id: TrimmedNonEmptyString }),
+  ]),
+});
+export type FactoryKnowledgeUpdateInput = typeof FactoryKnowledgeUpdateInput.Type;
+
+export const FactoryKnowledgeUpdateResult = Schema.Struct({
+  entries: Schema.Array(FactoryKnowledgeEntry),
+});
+export type FactoryKnowledgeUpdateResult = typeof FactoryKnowledgeUpdateResult.Type;
 
 export const FactoryTaskPrefix = Schema.String.check(Schema.isPattern(/^[A-Z][A-Z0-9]{0,7}$/));
 
@@ -1008,6 +1080,12 @@ export const FactoryDefinitionRestoreRpc = Rpc.make(FACTORY_WS_METHODS.definitio
 export const FactoryDefinitionImportRpc = Rpc.make(FACTORY_WS_METHODS.definitionImport, {
   payload: FactoryDefinitionImportInput,
   success: FactoryDefinitionSaveResult,
+  error: FactoryError,
+});
+
+export const FactoryKnowledgeUpdateRpc = Rpc.make(FACTORY_WS_METHODS.knowledgeUpdate, {
+  payload: FactoryKnowledgeUpdateInput,
+  success: FactoryKnowledgeUpdateResult,
   error: FactoryError,
 });
 

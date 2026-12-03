@@ -120,14 +120,37 @@ const bump = (map: Map<string, number>, key: string) => {
 };
 
 /**
- * The factory run. Version 4 reaches the owner only for an owner-only reason and retries what the
+ * The factory run. Version 5 hands every stage its project's knowledge and keeps what stages and
+ * fixers save to it (D55); version 4 reaches the owner only for an owner-only reason and retries what the
  * machine cut short (D39); version 3 runs sealed checks unapproved and sends a spent budget to the
  * fixer (D37); version 2 asks the coordinator each move (F-13); version 1 takes the default path.
  */
-export const factoryTask = (port: FactoryStepPort["Service"], version: 1 | 2 | 3 | 4 = 4) => {
+export const factoryTask = (port: FactoryStepPort["Service"], version: 1 | 2 | 3 | 4 | 5 = 5) => {
   const coordinated = version >= 2;
   const sealedRuns = version >= 3;
   const gated = version >= 4;
+  const learns = version >= 5;
+
+  /** Keeps what a stage or fixer saved for the next agents, once per turn (D55). */
+  const keepKnowledge = (
+    p: FactoryRunPayload,
+    runId: string,
+    name: string,
+    setup: RunSetup,
+    title: string,
+    entries: ReadonlyArray<{ readonly topic: string; readonly text: string }> | undefined,
+  ) =>
+    !learns || entries === undefined || entries.length === 0
+      ? Effect.void
+      : step(
+          `knowledge:${name}`,
+          { returns: nothing },
+          port.saveKnowledge(p, runId, `knowledge:${name}`, {
+            task: setup.key,
+            stage: title,
+            entries,
+          }),
+        );
   const event = (p: FactoryRunPayload, runId: string, name: string, write: FactoryEventWrite) =>
     step(name, { returns: nothing }, port.event(p, runId, name, write));
   /** The task's container for `stage`, entered on every replay; a failure pauses the run. */
@@ -541,6 +564,8 @@ export const factoryTask = (port: FactoryStepPort["Service"], version: 1 | 2 | 3
         ...(launch.files === undefined ? {} : { files: launch.files }),
         readOnly: launch.interactionMode === "plan",
         ownerGate: gated,
+        knowledge: launch.knowledge ?? null,
+        learns,
       });
     const brief = briefFor(continuing !== undefined);
     // A new thread, when the stage's own one is dropped, needs the whole task again.
@@ -717,6 +742,15 @@ export const factoryTask = (port: FactoryStepPort["Service"], version: 1 | 2 | 3
       { returns: nothing },
       port.recordStage(p, runId, `result:${stage.name}:${n}`, record),
     );
+    // A failed stage keeps what it learned too: the trap it hit is often the most useful entry.
+    yield* keepKnowledge(
+      p,
+      runId,
+      `${stage.name}:${n}`,
+      setup,
+      stage.title,
+      (record.output as AgentStageResult | null)?.knowledge,
+    );
     return record;
   });
 
@@ -769,6 +803,8 @@ export const factoryTask = (port: FactoryStepPort["Service"], version: 1 | 2 | 3
                 failures,
                 instanceNote: launch.instanceNote ?? null,
                 files: launch.files ?? [],
+                knowledge: launch.knowledge ?? null,
+                learns,
               }),
               ...(launch.attachments === undefined ? {} : { attachments: launch.attachments }),
               returns: FixerResult,
@@ -806,6 +842,7 @@ export const factoryTask = (port: FactoryStepPort["Service"], version: 1 | 2 | 3
     });
     if (value !== null) {
       yield* recordDecisions(p, runId, `fixer:${stage.name}:${k}`, stage, value.decisions, pos);
+      yield* keepKnowledge(p, runId, `fixer:${stage.name}:${k}`, setup, "Fixer", value.knowledge);
     }
     if (value === null || outcome === "failed") return false;
     if (outcome === "fixed") {

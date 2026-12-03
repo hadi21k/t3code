@@ -46,6 +46,7 @@ import {
   FactoryStepPort,
 } from "./FactoryStepPort.ts";
 import { lowerMode } from "./factoryTask.ts";
+import { cleanEntries, knowledgeBriefOf } from "../knowledge.ts";
 import { probeInstance } from "./instanceNote.ts";
 import { factoryDeniedToolNames } from "./t3ToolPolicy.ts";
 
@@ -447,8 +448,12 @@ export const layer = Layer.effect(
         // The coordinator only reads the record; a stage that does the work gets the note.
         if (role === "coordinator" || launch.blocked !== null) return launch;
         const stageFiles = yield* taskFiles.forStage(setup.attachments ?? []);
+        const knowledge = yield* store
+          .receiveKnowledge(ProjectId.make(p.projectId))
+          .pipe(Effect.mapError(failed("read the project's knowledge")));
         return {
           ...launch,
+          knowledge: knowledgeBriefOf(knowledge),
           instanceNote: yield* probeInstance(runner, {
             runtimeMode: launch.runtimeMode,
             fakeForge: FAKE_FORGE,
@@ -534,6 +539,25 @@ export const layer = Layer.effect(
             });
           }
         }
+      }),
+      saveKnowledge: Effect.fn("FactoryStepPort.saveKnowledge")(function* (p, runId, step, input) {
+        const entries = cleanEntries(input.entries);
+        if (entries.length === 0) return;
+        const { removed } = yield* store
+          .saveKnowledge({
+            projectId: ProjectId.make(p.projectId),
+            entries,
+            source: { kind: "agent", task: input.task, stage: input.stage },
+          })
+          .pipe(Effect.mapError(failed("save the project's knowledge")));
+        yield* runs
+          .appendEvent(FactoryTaskId.make(p.taskId), runId, {
+            kind: "knowledge.saved",
+            actor: "agent",
+            data: { stage: input.stage, topics: entries.map((entry) => entry.topic), removed },
+            dedupeKey: `run:${runId}:${step}`,
+          })
+          .pipe(Effect.mapError(failed("record an event")));
       }),
       recordStage: Effect.fn("FactoryStepPort.recordStage")(function* (p, runId, step, result) {
         const startedAt = yield* record
