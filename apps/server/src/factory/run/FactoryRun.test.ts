@@ -287,6 +287,39 @@ it.effect(
 );
 
 it.effect(
+  "each agent stage enters the task's container, which stops while the task waits and goes at the end",
+  () =>
+    run(
+      Effect.gen(function* () {
+        const harness = yield* setup(DEFAULT_SETUP, { agents: {}, checks: [] });
+        harness.approvedCommands.hash = harness.definition.commandsHash;
+        yield* harness.boot(
+          Effect.gen(function* () {
+            const runId = yield* harness.startTask;
+            yield* harness.waiting(runId, "sleep pr:wait:1:1");
+            const stages = harness.agents.started.map(
+              (start) => /stage:([^:]+):/.exec(start.key)?.[1],
+            );
+            const entered = harness.containerCalls.filter((call) => call.startsWith("enter:"));
+            // Every stage that started an agent entered first, in the same order.
+            assert.includeMembers(
+              entered,
+              stages.flatMap((stage) => (stage === undefined ? [] : [`enter:${stage}`])),
+            );
+            assert.isAbove(entered.length, 0);
+            assert.strictEqual(harness.containerCalls.at(-1), "pause");
+            assert.notInclude(harness.containerCalls, "remove");
+            harness.forge.pullRequests[0]!.state = "merged";
+            const workflows = yield* Workflows.Workflows;
+            yield* workflows.waitFor(runId, (r) => r.status === "completed");
+            assert.strictEqual(harness.containerCalls.at(-1), "remove");
+          }),
+        );
+      }),
+    ),
+);
+
+it.effect(
   "a comment from someone without write access shows on the task and starts no agent work",
   () =>
     run(

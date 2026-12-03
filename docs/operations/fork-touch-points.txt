@@ -78,6 +78,9 @@ apps/server/src/orchestration-v2/ProviderTurnStartService.ts
 apps/server/src/orchestration-v2/CheckpointRollbackService.ts
 apps/server/src/orchestration-v2/Adapters/AcpAdapterV2.test.ts
 
+# Factory task containers: a launch says its folder, so a task's agent can run in its container
+packages/shared/src/AgentScope.ts
+
 # Factory run on the workflow engine (built-in workflow, engine on with the factory)
 apps/server/src/workflows/WorkflowRuntime.ts
 apps/server/src/orchestration-v2/runtimeLayer.ts

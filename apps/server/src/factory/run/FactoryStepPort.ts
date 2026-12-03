@@ -271,5 +271,19 @@ export class FactoryStepPort extends Context.Service<
       seen: ReadonlyArray<string>,
     ) => Op<PullRequestLook>;
     readonly runEnded: (p: FactoryRunPayload, end: RunEnd) => Op<void>;
+    /**
+     * Puts the next processes of `stage` in the task's own container (D49), started again when it
+     * was stopped; false when the instance runs tasks on the server itself. Not a step: it runs
+     * again on every replay, so a restarted server finds the container before the stage resumes.
+     */
+    readonly isolate: (
+      p: FactoryRunPayload,
+      runId: string,
+      stage: string,
+      worktree: string,
+      files: ReadonlyArray<string>,
+    ) => Op<boolean>;
+    /** Stops the task's container while the task waits on someone; its files stay. */
+    readonly pause: (p: FactoryRunPayload) => Effect.Effect<void>;
   }
 >()("t3/factory/run/FactoryStepPort") {}

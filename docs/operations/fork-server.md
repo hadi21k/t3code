@@ -49,6 +49,7 @@ docker run -d --name t3code --restart unless-stopped \
   --network container:t3code-docker \
   -v t3code-data:/data \
   -v t3code-docker-run:/var/run/t3-docker \
+  -e T3CODE_FACTORY_TASK_IMAGE=ghcr.io/hadi21k/t3code-server:sha-<commit> \
   ghcr.io/hadi21k/t3code-server:sha-<commit>
 ```
 
@@ -119,6 +120,26 @@ Settings → Labs → **Factory tasks at once** is how many factory tasks run at
 
 Settings → Labs → **Factory commit author** is the name and email on the factory's commits. Left empty, the first task fills it from the GitHub sign-in; with no sign-in either, commits use git's own identity on the server, or a placeholder author when git has none, so a task never stops over it.
 
+## Factory task containers
+
+On a sealed instance each factory task runs in a container of its own, started in the instance's Docker engine from the image `T3CODE_FACTORY_TASK_IMAGE` names: the same image and tag as the server, so a task has the same tools. The first task on a new engine pulls it, which takes a few minutes.
+
+- **What a task's container holds.** That task's worktree, the project's git store (where its commits go), a folder of the task's own, the logins in `/data/home`, and its skills and files read-only. Nothing else of `/data`: not another task's worktree, not the database. Its stage agents (Claude only), its coordinator and its checks run inside it; a stage set to another provider is stopped with a reason instead of running outside.
+- **Docker inside a task.** A task reaches the engine through a socket of its own, which refuses privileged containers, host namespaces, devices, bind mounts outside the task's worktree and folder, and entering or copying out of a container another task started.
+- **Seeing them.** `docker exec t3code docker ps --filter label=t3code.factory.task` lists them, named `t3-factory-<task>`. A container stops while its task waits on you or on its pull request, starts again for the next stage, and is removed when the task's run ends. After a server restart, a task resumes in its container as its run resumes.
+- **Size.** Each container may use 4096 MB of memory and 2 CPUs by default. Change `factoryTaskMemoryMb` and `factoryTaskCpus` in `/data/t3/userdata/settings.json`; a container takes new limits when it is next made, at its task's next run.
+- **Restarting the engine** stops every task container and drops their network rules; both come back when each task's next stage starts.
+
+## Outbound traffic
+
+A task's container reaches the internet only through a proxy in the server, which records every address per task and stage; the list shows on the task page under Activity. Connections that do not go through the proxy are refused, apart from DNS and the server's own `localhost`.
+
+Settings → Labs → **Only allowed addresses** (off by default) lets tasks reach only the addresses in **Allowed addresses**, one per line: a host (`registry.npmjs.org`), a domain and every name under it (`*.github.com`), either with `:port` to allow only that port. Refused attempts are listed on the task too. Build the list from what the tasks' pages show before turning it on.
+
+## Pull request comments
+
+The factory acts only on pull request comments from people with write access to the repository, as GitHub reports it for the instance's GitHub login. Anyone else's comment shows in the task's activity and is never sent to an agent.
+
 ## Factory setups
 
 Each project's factory setup (agents, workflow, checks, skills) is kept in the server's database, on the volume, with every version. A project whose repository has a `.factory/` folder gets that folder as its first version the first time the factory reads the project; after that the folder is never read, so editing or removing it changes nothing on the server. Change a setup on the project's Setup page; its History section shows each version, returns to an earlier one, and exports or imports a whole setup as one file, for a backup or to move it to another project or server.
@@ -136,6 +157,7 @@ docker run -d --name t3code --restart unless-stopped \
   --network container:t3code-docker \
   -v t3code-data:/data \
   -v t3code-docker-run:/var/run/t3-docker \
+  -e T3CODE_FACTORY_TASK_IMAGE=ghcr.io/hadi21k/t3code-server:sha-<new-commit> \
   ghcr.io/hadi21k/t3code-server:sha-<new-commit>
 ```
 
@@ -151,6 +173,7 @@ docker run -d --name t3code --restart unless-stopped \
   --network container:t3code-docker \
   -v t3code-data:/data \
   -v t3code-docker-run:/var/run/t3-docker \
+  -e T3CODE_FACTORY_TASK_IMAGE=ghcr.io/hadi21k/t3code-server:sha-<previous-commit> \
   ghcr.io/hadi21k/t3code-server:sha-<previous-commit>
 ```
 

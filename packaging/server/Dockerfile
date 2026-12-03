@@ -39,12 +39,14 @@ ARG PLAYWRIGHT_VERSION=1.64.1
 # `playwright install-deps chromium` installs every system library and font a Chromium browser
 # needs (T3's browser, a project's Puppeteer or Playwright tests, PDF rendering through cairo
 # and pango): the server runs unprivileged, so it could not install them itself.
+# iptables: the server rules each factory task container's network from a short-lived container of
+# this image on its Docker engine, so a task reaches the internet only through the logged proxy.
 # sudo without a password: on a sealed instance the agents may install what a project needs
 # beyond this set (D37 in the factory plan). Root here is root in this container only; the
 # Docker engine it reaches is the instance's own sidecar.
 RUN apt-get update \
-  && apt-get install -y --no-install-recommends ca-certificates curl git lsof openssh-client \
-    procps ripgrep tini sudo \
+  && apt-get install -y --no-install-recommends ca-certificates curl git iptables lsof \
+    openssh-client procps ripgrep tini sudo \
     jq zip unzip xz-utils poppler-utils imagemagick ffmpeg \
     postgresql-client default-mysql-client sqlite3 redis-tools \
     python3-pip python3-venv \

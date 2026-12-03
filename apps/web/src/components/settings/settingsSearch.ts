@@ -649,6 +649,20 @@ export const SETTINGS_SEARCH_ITEMS = [
     searchTerms: [msg("factory git commit author name email identity")],
   },
   {
+    id: "factory-outbound-allow-list",
+    title: msg("Only allowed addresses"),
+    to: "/settings/labs",
+    scope: "environment",
+    searchTerms: [msg("factory outbound network internet allow-list firewall egress proxy")],
+  },
+  {
+    id: "factory-allowed-addresses",
+    title: msg("Allowed addresses"),
+    to: "/settings/labs",
+    scope: "environment",
+    searchTerms: [msg("factory outbound network internet allow-list hosts domains")],
+  },
+  {
     id: "prompt-suggestions-beta",
     title: msg("Suggest next prompt"),
     to: "/settings/labs",

@@ -346,6 +346,8 @@ export const setup = Effect.fn("setup")(function* (files: Record<string, string>
   const checks = [...script.checks];
   const baselineRuns = { count: 0 };
   const followUps: Array<{ name: string; baseCommit: string; tail: string }> = [];
+  /** What the run asked of the task's container: `enter:<stage>`, `pause`, `remove`. */
+  const containerCalls: Array<string> = [];
 
   const port = Layer.effect(
     FactoryStepPort,
@@ -525,7 +527,19 @@ export const setup = Effect.fn("setup")(function* (files: Record<string, string>
               outside: fresh.filter(outside),
             };
           }),
-        runEnded: () => Effect.void,
+        runEnded: () =>
+          Effect.sync(() => {
+            containerCalls.push("remove");
+          }),
+        isolate: (_p, _runId, stage) =>
+          Effect.sync(() => {
+            containerCalls.push(`enter:${stage}`);
+            return true;
+          }),
+        pause: () =>
+          Effect.sync(() => {
+            containerCalls.push("pause");
+          }),
       });
     }),
   ).pipe(Layer.provide(stores));
@@ -666,6 +680,7 @@ export const setup = Effect.fn("setup")(function* (files: Record<string, string>
     startOverrides,
     baselineRuns,
     followUps,
+    containerCalls,
     home,
   };
 });

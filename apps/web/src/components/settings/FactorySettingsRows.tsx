@@ -8,6 +8,7 @@ import { useGT } from "gt-react";
 import { useEnvironmentScopeDenied } from "~/state/session";
 import { Input } from "../ui/input";
 import { NumberField, NumberFieldGroup, NumberFieldInput } from "../ui/number-field";
+import { Textarea } from "../ui/textarea";
 import { commitNumberFieldOnEnter } from "./commitNumberFieldOnEnter";
 import { ScopedSwitch } from "./ScopedSwitch";
 import { useOptionalSettingsScope } from "./SettingsScopeContext";
@@ -27,7 +28,98 @@ export function FactorySettingsRows() {
       <SealedInstanceRow />
       <MaxConcurrentRunsRow />
       <CommitAuthorRow />
+      <OutboundAllowListRow />
+      <AllowedAddressesRow />
     </>
+  );
+}
+
+/** Why an allow-list row cannot change now: the server refuses it without terminal access. */
+function useAllowListBlocked() {
+  const gt = useGT();
+  const { spansSeveral, environment } = useSingleServerTarget();
+  const terminalDenied = useEnvironmentScopeDenied(
+    spansSeveral ? null : (environment?.environmentId ?? null),
+    AuthTerminalOperateScope,
+  );
+  return spansSeveral
+    ? gt("Each server keeps its own allow-list. Select one environment to change this.")
+    : terminalDenied
+      ? gt("Changing this needs terminal access on {environment}.", {
+          environment: environment?.label ?? "",
+        })
+      : undefined;
+}
+
+function OutboundAllowListRow() {
+  const searchableSetting = useSearchableSetting();
+  const settings = useScopedSettings();
+  const updateSettings = useUpdateScopedSettings();
+  const gt = useGT();
+  return (
+    <SettingsRow
+      serverScoped
+      {...searchableSetting("factory-outbound-allow-list")}
+      settingKeys={["factoryOutboundAllowListEnabled"]}
+      managed={useAllowListBlocked()}
+      description={gt(
+        "Every address a factory task reaches is listed on its page. Turn on to let tasks reach only the addresses below; the others are refused and listed too.",
+      )}
+      control={
+        <ScopedSwitch
+          settingKeys={["factoryOutboundAllowListEnabled"]}
+          checked={settings.factoryOutboundAllowListEnabled}
+          onCheckedChange={(checked) =>
+            updateSettings({ factoryOutboundAllowListEnabled: Boolean(checked) })
+          }
+          aria-label={gt("Only allowed addresses")}
+        />
+      }
+    />
+  );
+}
+
+function AllowedAddressesRow() {
+  const searchableSetting = useSearchableSetting();
+  const settings = useScopedSettings();
+  const updateSettings = useUpdateScopedSettings();
+  const mixed = useScopedSettingsMixed(["factoryOutboundAllowList"]);
+  const gt = useGT();
+  const current = settings.factoryOutboundAllowList.join("\n");
+  return (
+    <SettingsRow
+      serverScoped
+      {...searchableSetting("factory-allowed-addresses")}
+      settingKeys={["factoryOutboundAllowList"]}
+      managed={useAllowListBlocked()}
+      description={gt(
+        "One per line: a host such as registry.npmjs.org, a domain and its names such as *.github.com, either with a port when only that port is allowed.",
+      )}
+      control={
+        <div className="w-72">
+          <Textarea
+            key={`${mixed}:${current}`}
+            size="sm"
+            rows={4}
+            aria-label={gt("Allowed addresses")}
+            autoCapitalize="none"
+            spellCheck={false}
+            // oxlint-disable-next-line t3code/no-untranslated-copy -- host names stay as typed.
+            placeholder={mixed ? gt("Mixed") : "registry.npmjs.org\n*.github.com"}
+            defaultValue={mixed ? "" : current}
+            onBlur={(event) => {
+              const list = event.target.value
+                .split("\n")
+                .map((line) => line.trim())
+                .filter((line) => line.length > 0);
+              if (mixed || list.join("\n") !== current) {
+                updateSettings({ factoryOutboundAllowList: list });
+              }
+            }}
+          />
+        </div>
+      }
+    />
   );
 }
 

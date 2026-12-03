@@ -1,0 +1,101 @@
+import { assert, describe, it } from "@effect/vitest";
+
+import {
+  containerHolding,
+  egressArgs,
+  execArgs,
+  killArgs,
+  runArgs,
+} from "./taskContainerCommands.ts";
+
+const spec = {
+  taskId: "task/1",
+  image: "registry.example/t3code-server:sha-1",
+  worktree: "/data/t3/worktrees/shop/sh-1",
+  gitDir: "/data/projects/shop/.git",
+  scratch: "/data/t3/factory/tasks/task-1",
+  home: "/data/home",
+  readOnly: ["/data/t3/factory/plugins", "/data/t3/attachments/brief.pdf"],
+  dockerSocket: "/data/t3/factory/sockets/task-1",
+  user: "1000:1000",
+  memoryMb: 2048,
+  cpus: 1.5,
+};
+
+const mounts = (args: ReadonlyArray<string>) =>
+  args.flatMap((arg, i) => (args[i - 1] === "-v" ? [arg] : []));
+
+describe("a task's container", () => {
+  it("holds only its own worktree, git store, folder, logins and read-only files", () => {
+    assert.deepStrictEqual(mounts(runArgs(spec)), [
+      "/data/t3/factory/sockets/task-1:/var/run/t3-task:ro",
+      "/data/t3/worktrees/shop/sh-1:/data/t3/worktrees/shop/sh-1:rw",
+      "/data/projects/shop/.git:/data/projects/shop/.git:rw",
+      "/data/t3/factory/tasks/task-1:/data/t3/factory/tasks/task-1:rw",
+      "/data/home:/data/home:rw",
+      "/data/t3/factory/plugins:/data/t3/factory/plugins:ro",
+      "/data/t3/attachments/brief.pdf:/data/t3/attachments/brief.pdf:ro",
+    ]);
+    const args = runArgs(spec);
+    // Nothing of the server's state folder beyond those: no database, no other worktree.
+    assert.notInclude(mounts(args).join(" "), "/data/t3/userdata");
+    assert.notInclude(mounts(args).join(" "), "/data/t3/worktrees/shop:");
+  });
+
+  it("is sized from the instance's settings and reaches Docker through its own socket", () => {
+    const args = runArgs(spec);
+    const after = (flag: string) => args[args.indexOf(flag) + 1];
+    assert.strictEqual(after("--name"), "t3-factory-task-1");
+    assert.strictEqual(after("--memory"), "2048m");
+    assert.strictEqual(after("--memory-swap"), "2048m");
+    assert.strictEqual(after("--cpus"), "1.5");
+    assert.include(args, "DOCKER_HOST=unix:///var/run/t3-task/docker.sock");
+    assert.notInclude(args, "--privileged");
+  });
+
+  it("is entered with the server's environment by name, never by value", () => {
+    const args = execArgs({
+      container: "t3-factory-task-1",
+      cwd: "/data/t3/worktrees/shop/sh-1",
+      env: { ANTHROPIC_API_KEY: "secret-value", PATH: "/usr/bin", DOCKER_HOST: "unix:///x" },
+      extra: { HTTPS_PROXY: "http://t3-task:token@127.0.0.1:41000" },
+      token: "claude-abc",
+      command: "claude",
+      args: ["--print"],
+    });
+    assert.notInclude(args.join(" "), "secret-value");
+    assert.include(args, "ANTHROPIC_API_KEY");
+    // The container's own Docker socket stays its own.
+    assert.notInclude(args, "DOCKER_HOST");
+    assert.include(args, "HTTPS_PROXY=http://t3-task:token@127.0.0.1:41000");
+    assert.deepStrictEqual(args.slice(-3), ["claude-abc", "claude", "--print"]);
+  });
+
+  it("stops an agent's whole process group by its token", () => {
+    const args = killArgs("t3-factory-task-1", "claude-abc");
+    assert.strictEqual(args[1], "t3-factory-task-1");
+    assert.include(args.at(-2) ?? "", 'kill -KILL -- -"$(cat "$f")"');
+    assert.strictEqual(args.at(-1), "claude-abc");
+  });
+
+  it("rules egress by the container's cgroup, as root on the engine's network", () => {
+    const args = egressArgs("image:1", 4242);
+    for (const flag of ["--network", "--pid", "--cgroupns"]) {
+      assert.strictEqual(args[args.indexOf(flag) + 1], "host");
+    }
+    const script = args.at(-3) ?? "";
+    assert.include(script, '-m cgroup --path "$cg" -o lo -j RETURN');
+    assert.include(script, '-m cgroup --path "$cg" -j REJECT');
+    assert.strictEqual(args.at(-1), "4242");
+  });
+
+  it("is found by any folder inside its worktree, and not by a sibling's", () => {
+    const held = new Map([["/data/t3/worktrees/shop/sh-1", "t3-factory-task-1"]]);
+    assert.strictEqual(
+      containerHolding(held, "/data/t3/worktrees/shop/sh-1/src"),
+      "t3-factory-task-1",
+    );
+    assert.strictEqual(containerHolding(held, "/data/t3/worktrees/shop/sh-10"), undefined);
+    assert.strictEqual(containerHolding(held, "/data/projects/shop"), undefined);
+  });
+});
