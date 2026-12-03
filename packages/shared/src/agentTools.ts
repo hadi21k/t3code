@@ -3,7 +3,7 @@ import type { ServerSettings, ThreadToolOverrides } from "@t3tools/contracts";
 import { mergeProjectDisabledSkills } from "./projectSettings.ts";
 
 type EffectiveTools = Pick<ServerSettings, "disabledSkills" | "mcpServers">;
-type OverrideKind = keyof ThreadToolOverrides;
+type OverrideKind = "mcpServers" | "skills";
 
 export function isSkillDisabled(disabledSkills: ReadonlyArray<string>, name: string): boolean {
   const lowered = name.toLowerCase();
@@ -27,8 +27,13 @@ export function threadToolOverridesEqual(
   left: ThreadToolOverrides | undefined,
   right: ThreadToolOverrides | undefined,
 ): boolean {
+  const leftTools = new Set(left?.factoryTools);
+  const rightTools = new Set(right?.factoryTools);
   return (
-    switchesEqual(left?.mcpServers, right?.mcpServers) && switchesEqual(left?.skills, right?.skills)
+    switchesEqual(left?.mcpServers, right?.mcpServers) &&
+    switchesEqual(left?.skills, right?.skills) &&
+    leftTools.size === rightTools.size &&
+    [...leftTools].every((name) => rightTools.has(name))
   );
 }
 

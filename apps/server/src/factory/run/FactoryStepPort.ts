@@ -86,6 +86,8 @@ export interface StageLaunch {
   readonly toolOverrides: ThreadToolOverrides;
   /** What the instance offers this stage, read at launch (D37). Absent in older journals. */
   readonly instanceNote?: string | null;
+  /** The Tool Room's lines for that note: the project's tools, by name and one line (D46). */
+  readonly toolNote?: string | null;
   /** The task's images for the stage's first message, as copies its thread claims. */
   readonly attachments?: ReadonlyArray<ChatAttachment>;
   /** Every task file by name and where it is stored, for the brief. */

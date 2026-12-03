@@ -37,6 +37,7 @@ import {
 } from "./FactoryStepPort.ts";
 import { lowerMode } from "./factoryTask.ts";
 import { probeInstance } from "./instanceNote.ts";
+import { roomOf } from "./toolRoom.ts";
 import { factoryDeniedToolNames } from "./t3ToolPolicy.ts";
 
 const TAIL_CHARS = 2_000;
@@ -364,6 +365,9 @@ export const layer = Layer.effect(
                 files,
                 pluginSkillsOf(definition, agent),
               ).pipe(Effect.mapError(failed("prepare the agent's skills")));
+        const instanceServers = [
+          ...new Set([...Object.keys(current.mcpServers), ...projectServers]),
+        ];
         const launch = stageLaunchOf({
           definition,
           stage,
@@ -371,20 +375,25 @@ export const layer = Layer.effect(
           role,
           instance: {
             cap: setup.cap,
-            mcpServers: [...new Set([...Object.keys(current.mcpServers), ...projectServers])],
+            mcpServers: instanceServers,
             supportsProfiles: () => supported,
             deniedTools: factoryDeniedToolNames(),
+            room: roomOf(current, instanceServers),
           },
         });
         // The coordinator only reads the record; a stage that does the work gets the note.
         if (role === "coordinator" || launch.blocked !== null) return launch;
         const stageFiles = yield* taskFiles.forStage(setup.attachments ?? []);
+        const probed = yield* probeInstance(runner, {
+          runtimeMode: launch.runtimeMode,
+          fakeForge: FAKE_FORGE,
+        });
         return {
           ...launch,
-          instanceNote: yield* probeInstance(runner, {
-            runtimeMode: launch.runtimeMode,
-            fakeForge: FAKE_FORGE,
-          }),
+          instanceNote:
+            launch.toolNote === undefined || launch.toolNote === null
+              ? probed
+              : `${probed}\n${launch.toolNote}`,
           ...(stageFiles.images.length === 0 ? {} : { attachments: stageFiles.images }),
           ...(stageFiles.files.length === 0 ? {} : { files: stageFiles.files }),
         };

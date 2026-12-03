@@ -25,6 +25,7 @@ import {
 } from "./baseSchemas.ts";
 import { UsageLimitSourceId } from "./usageLimitSourceId.ts";
 import { UsageModelFilter } from "./usage.ts";
+import { FactoryTool, FactoryTools } from "./factoryTools.ts";
 import { SecretProviderId, SecretProviderSlug } from "./secretReference.ts";
 import { containsSecretReference, SettingsSecretValue } from "./settingsSecretValue.ts";
 import { EnvironmentMachineKind, ThreadEnvMode, WorktreeSubmodules } from "./environment.ts";
@@ -1579,6 +1580,8 @@ export const ServerSettings = Schema.Struct({
   /** The author of factory agents' commits. Empty: filled from the forge login on the first run. */
   factoryCommitName: FactoryCommitText.pipe(Schema.withDecodingDefault(Effect.succeed(""))),
   factoryCommitEmail: FactoryCommitText.pipe(Schema.withDecodingDefault(Effect.succeed(""))),
+  /** The factory's Tool Room: tools described once for every project that opts in (D46). */
+  factoryTools: FactoryTools.pipe(Schema.withDecodingDefault(Effect.succeed({}))),
   /** Beta: Claude and Codex predict the next prompt after completed turns. Codex follows a change at once; open Claude threads after they restart. */
   promptSuggestionsEnabled: Schema.Boolean.pipe(Schema.withDecodingDefault(Effect.succeed(false))),
   sidebarAutoSettleKeepPullRequests: Schema.Boolean.pipe(
@@ -2027,6 +2030,8 @@ export const ServerSettingsPatch = Schema.Struct({
   factoryMaxConcurrentRuns: Schema.optionalKey(FactoryMaxConcurrentRuns),
   factoryCommitName: Schema.optionalKey(FactoryCommitText),
   factoryCommitEmail: Schema.optionalKey(FactoryCommitText),
+  /** Each entry replaces one tool; `null` removes it. Sensitive variables as in `mcpServers`. */
+  factoryTools: Schema.optionalKey(Schema.Record(McpServerName, Schema.NullOr(FactoryTool))),
   promptSuggestionsEnabled: Schema.optionalKey(Schema.Boolean),
   backgroundActivity: Schema.optionalKey(
     Schema.Struct({
@@ -2142,7 +2147,9 @@ export function requiredScopesForServerSettingsPatch(
       key === "textGenerators" ||
       key === "secretProviders" ||
       // A server is a command T3 runs for every agent, like a provider binary.
-      key === "mcpServers"
+      key === "mcpServers" ||
+      // So is a room tool, and its keys reach the factory's agents.
+      key === "factoryTools"
     ) {
       changesProviders = true;
     } else {

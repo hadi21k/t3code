@@ -3,6 +3,7 @@ import {
   type AgentToolsMcpServer,
   type AgentToolsSkill,
   mcpServerTransportSummary,
+  mcpServerVariableRecord,
   type ProjectId,
   type ProviderInstanceId,
   type ResolvedMcpServer,
@@ -33,19 +34,43 @@ export function resolveAgentTools(
     .filter(([, server]) => server.enabled)
     .map(([name, server]) => ({ name, transport: server.transport }))
     .toSorted((left, right) => left.name.localeCompare(right.name));
-  return agentTools(servers, effective.disabledSkills);
+  return agentTools(
+    servers,
+    effective.disabledSkills,
+    factoryToolEnvironment(settings, threadOverrides?.factoryTools ?? []),
+  );
+}
+
+/** The variables of the room's command-line and API tools a thread was given, by name. */
+function factoryToolEnvironment(
+  settings: ServerSettings,
+  names: ReadonlyArray<string>,
+): Record<string, string> {
+  const environment: Record<string, string> = {};
+  for (const name of [...names].toSorted()) {
+    const tool = settings.factoryTools[name];
+    if (tool === undefined || tool.kind === "mcp") continue;
+    Object.assign(environment, mcpServerVariableRecord(tool.env));
+  }
+  return environment;
 }
 
 export function agentTools(
   servers: ReadonlyArray<ResolvedMcpServer>,
   skills: ReadonlyArray<string>,
+  environment: Readonly<Record<string, string>> = {},
 ): McpProviderSessionTools {
   const disabledSkills = [...new Set(skills)].toSorted();
+  const hasEnvironment = Object.keys(environment).length > 0;
   const fingerprint =
-    servers.length === 0 && disabledSkills.length === 0
+    servers.length === 0 && disabledSkills.length === 0 && !hasEnvironment
       ? ""
-      : JSON.stringify({ servers, disabledSkills });
-  return { servers, disabledSkills, fingerprint };
+      : JSON.stringify({
+          servers,
+          disabledSkills,
+          ...(hasEnvironment ? { environment } : {}),
+        });
+  return { servers, disabledSkills, ...(hasEnvironment ? { environment } : {}), fingerprint };
 }
 
 const byName = (left: { readonly name: string }, right: { readonly name: string }) =>

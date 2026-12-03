@@ -1,0 +1,55 @@
+import { DEFAULT_SERVER_SETTINGS, FactoryTool, type ServerSettings } from "@t3tools/contracts";
+import * as Schema from "effect/Schema";
+import { describe, expect, it } from "vite-plus/test";
+
+import { resolveAgentTools } from "../../mcp/resolveAgentTools.ts";
+import {
+  materializeMcpServerSecrets,
+  planMcpServerSecrets,
+  redactMcpServerSecrets,
+} from "../../mcpServerSecrets.ts";
+
+const b64 = (text: string) => Buffer.from(text, "utf8").toString("base64url");
+const decodeTool = Schema.decodeUnknownSync(FactoryTool);
+const settingsWith = (deploy: unknown): ServerSettings => ({
+  ...DEFAULT_SERVER_SETTINGS,
+  factoryTools: { deploy: decodeTool(deploy) },
+});
+
+describe("a room tool's keys", () => {
+  it("live in the secret store, reach clients blank, and reach only a thread given the tool", () => {
+    const typed = settingsWith({
+      kind: "command",
+      description: "Deploys the app.",
+      changes: true,
+      command: "kubectl",
+      env: [
+        { name: "KUBE_TOKEN", value: "kube-secret", sensitive: true },
+        { name: "KUBE_CONTEXT", value: "staging" },
+      ],
+    });
+    const secretName = `mcp-factory-tool-${b64("deploy")}-env-${b64("KUBE_TOKEN")}`;
+
+    const planned = planMcpServerSecrets(DEFAULT_SERVER_SETTINGS, typed);
+    expect(planned.changes).toEqual([{ kind: "write", secretName, value: "kube-secret" }]);
+    // What is saved to the settings file holds no value for the key.
+    expect(JSON.stringify(planned.settings)).not.toContain("kube-secret");
+    expect(redactMcpServerSecrets(planned.settings).factoryTools.deploy?.env).toEqual([
+      { name: "KUBE_TOKEN", value: "", sensitive: true, valueRedacted: true },
+      { name: "KUBE_CONTEXT", value: "staging", sensitive: false },
+    ]);
+
+    const materialized = materializeMcpServerSecrets(
+      planned.settings,
+      new Map([[secretName, "kube-secret"]]),
+    );
+    expect(resolveAgentTools(materialized, null, { factoryTools: ["deploy"] }).environment).toEqual(
+      { KUBE_TOKEN: "kube-secret", KUBE_CONTEXT: "staging" },
+    );
+    expect(resolveAgentTools(materialized, null, {}).environment).toBeUndefined();
+    // Removing the tool removes its key.
+    expect(planMcpServerSecrets(planned.settings, DEFAULT_SERVER_SETTINGS).changes).toEqual([
+      { kind: "remove", secretName },
+    ]);
+  });
+});

@@ -302,6 +302,29 @@ const factoryShape: Shape = {
       }),
     ),
     context: list(relativePath, { max: 10 }),
+    tools: deep((p, f, a, v) => {
+      if (!isObj(v)) {
+        p.error("invalid-value", f, `In ${f}, ${a} should be a set of tools by name.`, a);
+        return;
+      }
+      if (Object.keys(v).length > 30)
+        p.error("invalid-value", f, `In ${f}, ${a} lists more than 30.`, a);
+      for (const [tool, use] of Object.entries(v)) {
+        const message = mcpServerName(tool, `${a}.${tool}`);
+        if (message !== null)
+          p.error(
+            "invalid-value",
+            f,
+            `In ${f}, the tool "${tool}" ${message.replace("an MCP server name", "a tool name")}.`,
+            `${a}.${tool}`,
+          );
+        // `name:` with nothing after it opts in with no grant.
+        if (use !== null)
+          checkObject(p, f, `${a}.${tool}`, use, {
+            fields: { grantedTo: list(name, { max: 10 }) },
+          });
+      }
+    }),
   },
 };
 
@@ -708,6 +731,19 @@ export function checkFactoryDefinition(
       `The coordinator uses the agent "${coordinator}", but agents/${coordinator}.md does not exist.`,
       "coordinator.agent",
     );
+
+  // Room tools: a grant names agents of this setup. The room itself is checked at run start.
+  for (const [tool, use] of Object.entries(isObj(factoryObj.tools) ? factoryObj.tools : {})) {
+    for (const agent of stageList(isObj(use) ? use.grantedTo : undefined)) {
+      if (!agents.has(agent))
+        problems.error(
+          "unknown-agent",
+          "factory.yaml",
+          `The tool ${tool} is granted to the agent "${agent}", but agents/${agent}.md does not exist.`,
+          `tools.${tool}.grantedTo`,
+        );
+    }
+  }
 
   // Permission requests: no agent asks for more than the project's own cap.
   const permissions = isObj(factoryObj.permissions) ? factoryObj.permissions : {};
