@@ -113,3 +113,8 @@ apps/web/src/components/settings/ScheduledTasksSettings.tsx
 # The factory setup is a Settings page, listed in the sidebar only while the factory is on
 # (its path, label and scope live in settingsSearch.ts, listed above)
 apps/web/src/components/settings/SettingsSidebarNav.tsx
+
+# Factory run record: the read-only `t3 factory query` command, and the factory's reports page
+# built from the Usage page's metric
+apps/server/src/binCli.ts
+apps/web/src/components/usage/UsagePage.tsx
