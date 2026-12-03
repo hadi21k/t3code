@@ -151,7 +151,11 @@ const FIELD_WORDS: Readonly<Record<string, string>> = {
   commands: msg("Checks", { $context: "setup field" }),
   stages: msg("Stages", { $context: "setup field" }),
   context: msg("Project guides", { $context: "setup field" }),
+  format: msg("Setup format", { $context: "setup field" }),
 };
+
+/** Fields whose keys are names the owner chose, never field names. */
+const MAP_FIELDS: ReadonlySet<string> = new Set(["env", "options", "stages", "mcpServers"]);
 
 const PROBLEM_TEXT: Readonly<Record<string, string>> = {
   duplicate: msg("Two entries have the same name."),
@@ -164,7 +168,9 @@ const PROBLEM_TEXT: Readonly<Record<string, string>> = {
   "no-pr-stage": msg("The workflow has no pull request stage."),
   "gate-bypass": msg("A stage can go around a gate."),
   "gate-no-approve": msg("A gate has no way to approve."),
-  "gate-on-changes": msg("A gate sends changes back to a stage it cannot reach."),
+  "gate-on-changes": msg(
+    "A gate lets you request changes but names no stage to send them back to.",
+  ),
   "gate-optional": msg("A gate can't be skipped."),
   "gate-reason": msg("A gate asks for a reason on a choice it does not offer."),
   "missing-context": msg("A project guide it names is not in the repository."),
@@ -172,7 +178,6 @@ const PROBLEM_TEXT: Readonly<Record<string, string>> = {
   "invalid-skill": msg("A skill file is outside its skill."),
   "unused-agent": msg("No stage uses this agent."),
   "unused-check": msg("No stage runs these checks."),
-  format: msg("It was made for another version of the setup."),
   "unknown-file": msg("The factory does not read this part."),
   "unknown-agent": msg("It names an agent the setup does not have."),
   "unknown-skill": msg("It names a skill the setup does not have."),
@@ -200,15 +205,16 @@ export function factoryProblemText(
   problem: Pick<FactoryDefinitionProblem, "code" | "path">,
   resolve: MessageResolver,
 ): string {
-  const known = PROBLEM_TEXT[problem.code];
+  const known = Object.hasOwn(PROBLEM_TEXT, problem.code) ? PROBLEM_TEXT[problem.code] : undefined;
   if (known !== undefined && problem.code !== "missing-field") return resolve(known);
-  // `stages.build.next`, `commands[0].timeout`: the last key names the field.
+  // `stages.build.next`, `commands[0].timeout`: the last key names the field, unless it is a
+  // name the owner chose inside a map field (`commands[0].env.CI`), where the map is the field.
+  const keys = problem.path?.replace(/\[\d+\]/g, "").split(".") ?? [];
   const key =
-    problem.path
-      ?.replace(/\[\d+\]/g, "")
-      .split(".")
-      .at(-1) ?? "";
-  const field = FIELD_WORDS[key];
+    keys.length > 1 && MAP_FIELDS.has(keys.at(-2) ?? "")
+      ? (keys.at(-2) ?? "")
+      : (keys.at(-1) ?? "");
+  const field = Object.hasOwn(FIELD_WORDS, key) ? FIELD_WORDS[key] : undefined;
   if (field === undefined)
     return resolve(known ?? msg("A value here is not one the factory can use."));
   return problem.code === "missing-field"

@@ -709,7 +709,7 @@ export function FactoryChecksSection(props: SectionProps) {
                     />
                     <FactoryRowMenu
                       label={gt("Actions for {check}", { check: command.name })}
-                      disabled={disabled}
+                      readOnly={disabled}
                       onEdit={() => setEditing({ path: file.path, index })}
                       onRemove={
                         checks.commands.length < 2

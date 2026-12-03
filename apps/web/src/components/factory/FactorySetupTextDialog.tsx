@@ -104,11 +104,11 @@ function SetupTextDialog({
   );
   useUnsavedChangesGuard(!busy && changed.length > 0);
   const plainLabels = sorted.map((entry) => factorySetupFileLabel(entry.path, resolve));
-  // Two files of one part (a skill's extra file, a second checks file) also show their file name.
+  // Two files of one part (a skill's extra files) also show their path inside that part.
   const labelOf = (at: string) => {
     const label = factorySetupFileLabel(at, resolve);
     return plainLabels.filter((other) => other === label).length > 1
-      ? `${label}: ${at.split("/").at(-1) ?? at}`
+      ? `${label}: ${at.replace(/^skills\/[^/]+\//, "")}`
       : label;
   };
   const submit = async () => {

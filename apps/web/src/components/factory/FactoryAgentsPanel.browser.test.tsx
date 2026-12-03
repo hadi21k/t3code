@@ -142,9 +142,13 @@ describe("FactoryAgentsPanel", () => {
     await using screen = await renderPanel(FILES, save);
     await expect.element(screen.getByText("Coordinator · Runs Build")).toBeVisible();
     await userEvent.keyboard("{Escape}");
+    // A yes to any confirmation, so only the refusal can keep the agent from being removed.
+    const confirm = vi.spyOn(window, "confirm").mockReturnValue(true);
     await screen.getByRole("button", { name: "Actions for builder" }).click();
     await browserPage.getByRole("menuitem", { name: "Remove" }).click();
+    expect(confirm).not.toHaveBeenCalled();
     expect(save).not.toHaveBeenCalled();
+    confirm.mockRestore();
   });
 
   it("picks the model with the app's model picker and writes it as the file's model", async () => {

@@ -7,21 +7,20 @@ import { Menu, MenuItem, MenuPopup, MenuSeparator, MenuTrigger } from "~/compone
 /** A record row's actions, as the scheduled task rows: Edit, then Remove after a separator. */
 export function FactoryRowMenu({
   label,
-  disabled = false,
+  readOnly = false,
   onEdit,
   onRemove,
 }: {
   readonly label: string;
-  readonly disabled?: boolean;
+  /** Edit still opens the record to read; only Remove waits for a change to be possible. */
+  readonly readOnly?: boolean;
   readonly onEdit: () => void;
   /** Left out when the record cannot be removed (the last check, say). */
   readonly onRemove?: (() => void) | undefined;
 }) {
   return (
     <Menu>
-      <MenuTrigger
-        render={<Button size="icon-sm" variant="ghost" disabled={disabled} aria-label={label} />}
-      >
+      <MenuTrigger render={<Button size="icon-sm" variant="ghost" aria-label={label} />}>
         <MoreHorizontalIcon className="size-4" />
       </MenuTrigger>
       <MenuPopup align="end">
@@ -32,7 +31,7 @@ export function FactoryRowMenu({
         {onRemove === undefined ? null : (
           <>
             <MenuSeparator />
-            <MenuItem onClick={onRemove}>
+            <MenuItem disabled={readOnly} onClick={onRemove}>
               <Trash2Icon />
               <T context="verb, remove a setup record">Remove</T>
             </MenuItem>

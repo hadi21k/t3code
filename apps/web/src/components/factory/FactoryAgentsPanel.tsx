@@ -156,7 +156,7 @@ export function FactoryAgentsPanel({
                 )}
                 <FactoryRowMenu
                   label={gt("Actions for {agent}", { agent: entry.name })}
-                  disabled={readOnly}
+                  readOnly={readOnly}
                   onEdit={() => setEditing({ kind: "agent", name: entry.name })}
                   onRemove={() => void removeAgent(entry)}
                 />

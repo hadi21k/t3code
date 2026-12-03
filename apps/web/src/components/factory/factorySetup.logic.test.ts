@@ -24,6 +24,15 @@ describe("setup problems in words", () => {
     expect(factoryProblemArea({ file: "checks/project.yaml" }, english)).toBe("Checks");
   });
 
+  it("blames a map field, not a name the owner chose inside it", () => {
+    expect(
+      factoryProblemText({ code: "invalid-value", path: "commands[0].env.run" }, english),
+    ).toBe("Environment variables has a value the factory can't use.");
+    expect(
+      factoryProblemText({ code: "invalid-value", path: "commands[0].env.constructor" }, english),
+    ).toBe("Environment variables has a value the factory can't use.");
+  });
+
   it("never falls back to the server's sentence", () => {
     for (const code of ["unreachable-stage", "gate-bypass", "unknown-check", "something-new"]) {
       const text = factoryProblemText({ code }, english);
