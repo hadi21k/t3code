@@ -172,7 +172,13 @@ export const FactoryReports = Schema.Struct({
   runs: NonNegativeInt,
   time: Schema.Struct({
     stages: Schema.Array(
-      Schema.Struct({ stage: Schema.String, ms: NonNegativeInt, count: NonNegativeInt }),
+      Schema.Struct({
+        stage: Schema.String,
+        /** The stage's title in the project's setup, written by its owner. */
+        title: Schema.String,
+        ms: NonNegativeInt,
+        count: NonNegativeInt,
+      }),
     ),
     waits: Schema.Array(
       Schema.Struct({ kind: FactoryWaitKind, ms: NonNegativeInt, count: NonNegativeInt }),
@@ -184,7 +190,12 @@ export const FactoryReports = Schema.Struct({
     pending: NonNegativeInt,
     tokens: NonNegativeInt,
     stages: Schema.Array(
-      Schema.Struct({ stage: Schema.String, usd: Schema.Finite, tokens: NonNegativeInt }),
+      Schema.Struct({
+        stage: Schema.String,
+        title: Schema.String,
+        usd: Schema.Finite,
+        tokens: NonNegativeInt,
+      }),
     ),
     models: Schema.Array(Schema.Struct({ model: Schema.String, usd: Schema.Finite })),
   }),

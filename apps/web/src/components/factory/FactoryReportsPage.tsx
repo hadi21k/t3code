@@ -1,0 +1,357 @@
+import type {
+  EnvironmentId,
+  FactoryFailureReason,
+  FactoryReports,
+  FactoryWaitKind,
+  ProjectId,
+} from "@t3tools/contracts";
+import { formatDuration } from "@t3tools/shared/orchestrationTimingCopy";
+import { formatPercent, formatTokens, formatUsd } from "@t3tools/shared/usageFormat";
+import { SquareKanbanIcon } from "lucide-react";
+import { msg, T, useGT, useLocale, useMessages } from "gt-react";
+import type { ReactNode } from "react";
+
+import { Metric } from "~/components/usage/UsagePage";
+import { type ShareSegment, UsageShareBar } from "~/components/usage/UsageShareBar";
+import { Button } from "~/components/ui/button";
+import {
+  Empty,
+  EmptyContent,
+  EmptyDescription,
+  EmptyHeader,
+  EmptyMedia,
+  EmptyTitle,
+} from "~/components/ui/empty";
+import { RefreshIcon } from "~/components/ui/refresh-icon";
+import { Skeleton } from "~/components/ui/skeleton";
+import { formatBytes } from "~/lib/formatBytes";
+import { cn } from "~/lib/utils";
+import { factory } from "~/state/factory";
+
+import { FACTORY_STOP_REASON_WORDS } from "./factoryBoard.logic";
+import { type FactoryQueryView, useFactoryQuery } from "./factoryFailure";
+import { FactoryPage, type FactoryPageTarget, useFactoryPageTarget } from "./FactoryPage";
+
+/** Shades of the foreground, as Usage draws its share bars: state colors stay for state. */
+const ink = (percent: number) =>
+  `color-mix(in oklab, var(--foreground) ${percent}%, var(--background))`;
+const SHADES = [100, 72, 56, 44, 30, 20] as const;
+const shade = (index: number) => ink(SHADES[index % SHADES.length] ?? 100);
+
+const WAIT_WORDS: Record<FactoryWaitKind, string> = {
+  owner: msg("Waiting for you"),
+  queue: msg("Waiting for a run slot"),
+  "pull-request": msg("Waiting on the pull request"),
+  machine: msg("Machine retries"),
+};
+
+const FAILURE_WORDS: Record<FactoryFailureReason, string> = {
+  ...FACTORY_STOP_REASON_WORDS,
+  rejected: msg("You rejected it"),
+  "pr-closed": msg("The pull request was closed"),
+  cancelled: msg("You cancelled it"),
+};
+
+/** The factory's reports page, a sibling of T3 Code's Usage page (D40). */
+export function FactoryReportsPage() {
+  const target = useFactoryPageTarget();
+  const crumb = <T context="page title, the software factory's reports">Reports</T>;
+  if (target.kind !== "ready")
+    return (
+      <FactoryPage target={target} page={crumb} width="wide">
+        {target.kind === "loading" ? <FactoryReportsLoading /> : null}
+      </FactoryPage>
+    );
+  return (
+    <FactoryReportsReady
+      target={target}
+      crumb={crumb}
+      environmentId={target.environmentId}
+      projectId={target.projectId}
+    />
+  );
+}
+
+function FactoryReportsReady({
+  target,
+  crumb,
+  environmentId,
+  projectId,
+}: {
+  readonly target: FactoryPageTarget;
+  readonly crumb: ReactNode;
+  readonly environmentId: EnvironmentId;
+  readonly projectId: ProjectId;
+}) {
+  const gt = useGT();
+  const reports = useFactoryQuery(factory.reports({ environmentId, input: { projectId } }));
+  return (
+    <FactoryPage
+      target={target}
+      page={crumb}
+      width="wide"
+      headerActions={
+        <Button
+          size="icon-sm"
+          variant="ghost-muted"
+          aria-label={gt("Refresh")}
+          onClick={reports.refresh}
+          disabled={reports.isPending}
+        >
+          <RefreshIcon size="md" refreshing={reports.isPending} />
+        </Button>
+      }
+    >
+      <FactoryReportsContent reports={reports} />
+    </FactoryPage>
+  );
+}
+
+function FactoryReportsContent({
+  reports,
+}: {
+  readonly reports: FactoryQueryView<FactoryReports, unknown>;
+}) {
+  if (reports.data === null) {
+    if (reports.error === null) return <FactoryReportsLoading />;
+    return (
+      <Empty>
+        <EmptyMedia variant="icon">
+          <SquareKanbanIcon />
+        </EmptyMedia>
+        <EmptyHeader>
+          <EmptyTitle>
+            <T>Could not load the reports</T>
+          </EmptyTitle>
+          <EmptyDescription>{reports.error}</EmptyDescription>
+        </EmptyHeader>
+        <EmptyContent>
+          <Button variant="outline" onClick={reports.refresh} disabled={reports.isPending}>
+            <RefreshIcon size="md" refreshing={reports.isPending} />
+            <T>Retry</T>
+          </Button>
+        </EmptyContent>
+      </Empty>
+    );
+  }
+  return <FactoryReportsView reports={reports.data} refreshing={reports.isPending} />;
+}
+
+function FactoryReportsView({
+  reports,
+  refreshing,
+}: {
+  readonly reports: FactoryReports;
+  readonly refreshing: boolean;
+}) {
+  const gt = useGT();
+  const m = useMessages();
+  const locale = useLocale();
+  const duration = (ms: number) => formatDuration(ms, m);
+  const usd = (value: number) => formatUsd(value, locale);
+  const disk =
+    reports.disk === null ? null : (
+      <Metric
+        loading={refreshing}
+        label={gt("Free space")}
+        value={gt("{free} of {total}", {
+          free: formatBytes(reports.disk.freeBytes),
+          total: formatBytes(reports.disk.totalBytes),
+        })}
+      />
+    );
+
+  if (reports.runs === 0) {
+    return (
+      <div className="flex flex-col gap-6">
+        <Empty>
+          <EmptyMedia variant="icon">
+            <SquareKanbanIcon />
+          </EmptyMedia>
+          <EmptyHeader>
+            <EmptyTitle>
+              <T>No finished runs</T>
+            </EmptyTitle>
+            <EmptyDescription>
+              {gt(
+                "Reports fill in as tasks run. Nothing ended in this project in the last {days} days.",
+                { days: reports.days },
+              )}
+            </EmptyDescription>
+          </EmptyHeader>
+        </Empty>
+        {disk === null ? null : <dl className="grid grid-cols-2 gap-x-6 md:grid-cols-4">{disk}</dl>}
+      </div>
+    );
+  }
+
+  const stageSegments: ReadonlyArray<ShareSegment> = reports.time.stages.map((stage, index) => ({
+    label: stage.title,
+    value: stage.ms,
+    color: shade(index),
+  }));
+  const waitSegments: ReadonlyArray<ShareSegment> = reports.time.waits.map((wait, index) => ({
+    label: WAIT_WORDS[wait.kind],
+    value: wait.ms,
+    color: shade(index),
+  }));
+  const modelSegments: ReadonlyArray<ShareSegment> = reports.cost.models.map((model, index) => ({
+    label: model.model,
+    value: model.usd,
+    color: shade(index),
+  }));
+  // A stage that spent nothing (checks run no model) has no place in a cost ranking.
+  const costedStages = reports.cost.stages.filter((stage) => stage.usd > 0 || stage.tokens > 0);
+  const peak = costedStages.reduce((max, stage) => Math.max(max, stage.usd), 0);
+
+  return (
+    <div className="flex flex-col gap-6">
+      <div className="flex flex-col gap-1">
+        <p
+          className={cn(
+            "text-4xl font-semibold text-foreground tabular-nums transition-opacity",
+            refreshing && "opacity-40 delay-150",
+          )}
+        >
+          {usd(reports.cost.usd)}
+        </p>
+        <p className="text-xs text-muted-foreground">
+          {gt("{count, plural, one {# task run} other {# task runs}} in the last {days} days", {
+            count: reports.runs,
+            days: reports.days,
+          })}
+          {` · ${gt("API estimate")}`}
+          {reports.cost.pending > 0
+            ? ` · ${gt(
+                "{count, plural, one {# step is} other {# steps are}} still being priced; their tokens are counted.",
+                { count: reports.cost.pending },
+              )}`
+            : null}
+        </p>
+      </div>
+
+      <section className="flex flex-col gap-2">
+        <h2 className="text-sm font-medium text-foreground">
+          <T>Totals</T>
+        </h2>
+        <dl className="grid grid-cols-2 gap-x-6 gap-y-4 py-1 md:grid-cols-4">
+          <Metric
+            loading={refreshing}
+            label={gt("Processed tokens")}
+            value={formatTokens(reports.cost.tokens)}
+          />
+          <Metric
+            loading={refreshing}
+            label={gt("First pass")}
+            value={gt("{share} ({count} of {runs})", {
+              share: formatPercent(reports.firstPass / reports.runs),
+              count: reports.firstPass,
+              runs: reports.runs,
+            })}
+          />
+          {disk}
+        </dl>
+      </section>
+
+      <section className="grid gap-x-12 gap-y-8 lg:grid-cols-2">
+        <UsageShareBar label={gt("Time in stages")} segments={stageSegments} format={duration} />
+        <UsageShareBar label={gt("Time waiting")} segments={waitSegments} format={duration} />
+        <UsageShareBar label={gt("Cost by model")} segments={modelSegments} format={usd} />
+      </section>
+
+      <section className="flex flex-col gap-3">
+        <h2 className="text-sm font-medium text-foreground">
+          <T>Cost by stage</T>
+        </h2>
+        <table className="w-full text-sm">
+          <thead>
+            <tr className="border-b border-border text-right text-xs text-muted-foreground">
+              <th className="py-2 pr-3 pl-2 text-left font-normal">#</th>
+              <th className="w-full py-2 text-left font-normal">
+                <T>Stage</T>
+              </th>
+              <th className="py-2 pl-6 font-normal">
+                <T>Cost</T>
+              </th>
+              <th className="hidden py-2 pl-6 font-normal sm:table-cell">
+                <T context="column heading, percentage share">Share</T>
+              </th>
+              <th className="py-2 pr-2 pl-6 font-normal">
+                <T>Tokens</T>
+              </th>
+            </tr>
+          </thead>
+          <tbody>
+            {costedStages.map((stage, index) => (
+              <tr
+                key={stage.stage}
+                className="border-b border-border/50 text-right whitespace-nowrap text-muted-foreground tabular-nums"
+              >
+                <td className="py-2.5 pr-3 pl-2 text-left text-xs">{index + 1}</td>
+                <td className="py-2.5 text-left whitespace-normal text-foreground">
+                  {stage.title}
+                  {stage.usd > 0 && peak > 0 ? (
+                    <div aria-hidden className="mt-1.5 h-0.5 max-w-48">
+                      <div
+                        className="h-full rounded-full"
+                        style={{
+                          width: `max(0.5rem, ${(stage.usd / peak) * 100}%)`,
+                          backgroundColor: ink(100),
+                        }}
+                      />
+                    </div>
+                  ) : null}
+                </td>
+                <td className="py-2.5 pl-6 text-foreground">{usd(stage.usd)}</td>
+                <td className="hidden py-2.5 pl-6 sm:table-cell">
+                  {reports.cost.usd > 0 ? formatPercent(stage.usd / reports.cost.usd) : "-"}
+                </td>
+                <td className="py-2.5 pr-2 pl-6">{formatTokens(stage.tokens)}</td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      </section>
+
+      <section className="flex flex-col gap-2">
+        <h2 className="text-sm font-medium text-foreground">
+          <T>Why tasks stopped</T>
+        </h2>
+        {reports.failures.length === 0 ? (
+          <p className="text-sm text-muted-foreground">
+            <T>No task stopped for you or failed in this window.</T>
+          </p>
+        ) : (
+          <dl className="grid grid-cols-2 gap-x-6 gap-y-4 py-1 md:grid-cols-4">
+            {reports.failures.map((failure) => (
+              <Metric
+                key={failure.reason}
+                loading={refreshing}
+                label={m(FAILURE_WORDS[failure.reason])}
+                value={String(failure.count)}
+              />
+            ))}
+          </dl>
+        )}
+      </section>
+    </div>
+  );
+}
+
+function FactoryReportsLoading() {
+  const gt = useGT();
+  return (
+    <div role="status" aria-label={gt("Loading the reports")} className="flex flex-col gap-6">
+      <div className="grid grid-cols-2 gap-x-6 gap-y-4 md:grid-cols-4">
+        {[0, 1, 2, 3].map((index) => (
+          <div key={index} className="flex flex-col gap-1.5">
+            <Skeleton className="h-3 w-20" />
+            <Skeleton className="h-5 w-16" />
+          </div>
+        ))}
+      </div>
+      <Skeleton className="h-2 w-full" />
+      <Skeleton className="h-32 w-full" />
+    </div>
+  );
+}

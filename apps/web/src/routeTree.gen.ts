@@ -57,6 +57,7 @@ import { Route as ChatDraftDraftIdRouteImport } from './routes/_chat.draft.$draf
 import { Route as ChatEnvironmentIdThreadIdRouteImport } from './routes/_chat.$environmentId.$threadId'
 import { Route as ChatProjectsProjectKeyFactoryIndexRouteImport } from './routes/_chat.projects.$projectKey.factory.index'
 import { Route as ChatProjectsProjectKeyFactorySetupRouteImport } from './routes/_chat.projects.$projectKey.factory.setup'
+import { Route as ChatProjectsProjectKeyFactoryReportsRouteImport } from './routes/_chat.projects.$projectKey.factory.reports'
 import { Route as ChatProjectsProjectKeyFactoryNumberRouteImport } from './routes/_chat.projects.$projectKey.factory.$number'
 import { Route as ChatLinkedViaEnvironmentIdLinkedEnvironmentIdLinkedThreadIdRouteImport } from './routes/_chat.linked.$viaEnvironmentId.$linkedEnvironmentId.$linkedThreadId'
 
@@ -307,6 +308,12 @@ const ChatProjectsProjectKeyFactorySetupRoute =
     path: '/projects/$projectKey/factory/setup',
     getParentRoute: () => ChatRoute,
   } as any)
+const ChatProjectsProjectKeyFactoryReportsRoute =
+  ChatProjectsProjectKeyFactoryReportsRouteImport.update({
+    id: '/projects/$projectKey/factory/reports',
+    path: '/projects/$projectKey/factory/reports',
+    getParentRoute: () => ChatRoute,
+  } as any)
 const ChatProjectsProjectKeyFactoryNumberRoute =
   ChatProjectsProjectKeyFactoryNumberRouteImport.update({
     id: '/projects/$projectKey/factory/$number',
@@ -370,6 +377,7 @@ export interface FileRoutesByFullPath {
   '/threads/$environmentId/$threadId': typeof ThreadsEnvironmentIdThreadIdRoute
   '/linked/$viaEnvironmentId/$linkedEnvironmentId/$linkedThreadId': typeof ChatLinkedViaEnvironmentIdLinkedEnvironmentIdLinkedThreadIdRoute
   '/projects/$projectKey/factory/$number': typeof ChatProjectsProjectKeyFactoryNumberRoute
+  '/projects/$projectKey/factory/reports': typeof ChatProjectsProjectKeyFactoryReportsRoute
   '/projects/$projectKey/factory/setup': typeof ChatProjectsProjectKeyFactorySetupRoute
   '/projects/$projectKey/factory/': typeof ChatProjectsProjectKeyFactoryIndexRoute
 }
@@ -421,6 +429,7 @@ export interface FileRoutesByTo {
   '/threads/$environmentId/$threadId': typeof ThreadsEnvironmentIdThreadIdRoute
   '/linked/$viaEnvironmentId/$linkedEnvironmentId/$linkedThreadId': typeof ChatLinkedViaEnvironmentIdLinkedEnvironmentIdLinkedThreadIdRoute
   '/projects/$projectKey/factory/$number': typeof ChatProjectsProjectKeyFactoryNumberRoute
+  '/projects/$projectKey/factory/reports': typeof ChatProjectsProjectKeyFactoryReportsRoute
   '/projects/$projectKey/factory/setup': typeof ChatProjectsProjectKeyFactorySetupRoute
   '/projects/$projectKey/factory': typeof ChatProjectsProjectKeyFactoryIndexRoute
 }
@@ -474,6 +483,7 @@ export interface FileRoutesById {
   '/threads/$environmentId/$threadId': typeof ThreadsEnvironmentIdThreadIdRoute
   '/_chat/linked/$viaEnvironmentId/$linkedEnvironmentId/$linkedThreadId': typeof ChatLinkedViaEnvironmentIdLinkedEnvironmentIdLinkedThreadIdRoute
   '/_chat/projects/$projectKey/factory/$number': typeof ChatProjectsProjectKeyFactoryNumberRoute
+  '/_chat/projects/$projectKey/factory/reports': typeof ChatProjectsProjectKeyFactoryReportsRoute
   '/_chat/projects/$projectKey/factory/setup': typeof ChatProjectsProjectKeyFactorySetupRoute
   '/_chat/projects/$projectKey/factory/': typeof ChatProjectsProjectKeyFactoryIndexRoute
 }
@@ -527,6 +537,7 @@ export interface FileRouteTypes {
     | '/threads/$environmentId/$threadId'
     | '/linked/$viaEnvironmentId/$linkedEnvironmentId/$linkedThreadId'
     | '/projects/$projectKey/factory/$number'
+    | '/projects/$projectKey/factory/reports'
     | '/projects/$projectKey/factory/setup'
     | '/projects/$projectKey/factory/'
   fileRoutesByTo: FileRoutesByTo
@@ -578,6 +589,7 @@ export interface FileRouteTypes {
     | '/threads/$environmentId/$threadId'
     | '/linked/$viaEnvironmentId/$linkedEnvironmentId/$linkedThreadId'
     | '/projects/$projectKey/factory/$number'
+    | '/projects/$projectKey/factory/reports'
     | '/projects/$projectKey/factory/setup'
     | '/projects/$projectKey/factory'
   id:
@@ -630,6 +642,7 @@ export interface FileRouteTypes {
     | '/threads/$environmentId/$threadId'
     | '/_chat/linked/$viaEnvironmentId/$linkedEnvironmentId/$linkedThreadId'
     | '/_chat/projects/$projectKey/factory/$number'
+    | '/_chat/projects/$projectKey/factory/reports'
     | '/_chat/projects/$projectKey/factory/setup'
     | '/_chat/projects/$projectKey/factory/'
   fileRoutesById: FileRoutesById
@@ -984,6 +997,13 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof ChatProjectsProjectKeyFactorySetupRouteImport
       parentRoute: typeof ChatRoute
     }
+    '/_chat/projects/$projectKey/factory/reports': {
+      id: '/_chat/projects/$projectKey/factory/reports'
+      path: '/projects/$projectKey/factory/reports'
+      fullPath: '/projects/$projectKey/factory/reports'
+      preLoaderRoute: typeof ChatProjectsProjectKeyFactoryReportsRouteImport
+      parentRoute: typeof ChatRoute
+    }
     '/_chat/projects/$projectKey/factory/$number': {
       id: '/_chat/projects/$projectKey/factory/$number'
       path: '/projects/$projectKey/factory/$number'
@@ -1079,6 +1099,7 @@ interface ChatRouteChildren {
   ChatDraftDraftIdRoute: typeof ChatDraftDraftIdRoute
   ChatLinkedViaEnvironmentIdLinkedEnvironmentIdLinkedThreadIdRoute: typeof ChatLinkedViaEnvironmentIdLinkedEnvironmentIdLinkedThreadIdRoute
   ChatProjectsProjectKeyFactoryNumberRoute: typeof ChatProjectsProjectKeyFactoryNumberRoute
+  ChatProjectsProjectKeyFactoryReportsRoute: typeof ChatProjectsProjectKeyFactoryReportsRoute
   ChatProjectsProjectKeyFactorySetupRoute: typeof ChatProjectsProjectKeyFactorySetupRoute
   ChatProjectsProjectKeyFactoryIndexRoute: typeof ChatProjectsProjectKeyFactoryIndexRoute
 }
@@ -1097,6 +1118,8 @@ const ChatRouteChildren: ChatRouteChildren = {
     ChatLinkedViaEnvironmentIdLinkedEnvironmentIdLinkedThreadIdRoute,
   ChatProjectsProjectKeyFactoryNumberRoute:
     ChatProjectsProjectKeyFactoryNumberRoute,
+  ChatProjectsProjectKeyFactoryReportsRoute:
+    ChatProjectsProjectKeyFactoryReportsRoute,
   ChatProjectsProjectKeyFactorySetupRoute:
     ChatProjectsProjectKeyFactorySetupRoute,
   ChatProjectsProjectKeyFactoryIndexRoute:

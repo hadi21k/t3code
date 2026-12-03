@@ -24,6 +24,7 @@ import * as NodeFSP from "node:fs/promises";
 import { resolveClaudeHomePath } from "../../provider/Drivers/ClaudeHome.ts";
 import { ProcessRunner } from "../../processRunner.ts";
 import * as ServerSettings from "../../serverSettings.ts";
+import { FactoryStore } from "../FactoryStore.ts";
 import { coordinatorStageOf, fixerStageOf } from "../run/agentProfile.ts";
 import type { CheckCommandResult, PullRequestLook } from "../run/FactoryStepPort.ts";
 import { filesOf, freezeDefinition, type FrozenDefinition, stageOf } from "../run/frozen.ts";
@@ -905,6 +906,30 @@ export const layer = Layer.effect(
             const reason = failureOf(run.outcome, run.reason);
             if (reason !== null) failures.set(reason, (failures.get(reason) ?? 0) + 1);
           }
+          // Each stage by the title its owner gave it, the newest version's where they differ.
+          const titles = new Map<string, string>([["coordinator", "Coordinator"]]);
+          const versions = yield* sql<{ readonly content_json: string }>`
+          SELECT content_json FROM factory_definition_versions
+          WHERE project_id = ${projectId} ORDER BY ordinal
+        `;
+          for (const version of versions) {
+            try {
+              const content = JSON.parse(version.content_json) as {
+                readonly stages?: ReadonlyArray<{
+                  readonly name?: unknown;
+                  readonly title?: unknown;
+                }>;
+              };
+              for (const stage of content.stages ?? []) {
+                if (typeof stage.name === "string" && typeof stage.title === "string") {
+                  titles.set(stage.name, stage.title);
+                }
+              }
+            } catch {
+              // A version kept before its content was stored as JSON names no titles.
+            }
+          }
+          const titleOf = (stage: string) => titles.get(stage) ?? stage;
           const disk = yield* Effect.tryPromise(() => NodeFSP.statfs(files.volume)).pipe(
             Effect.map((stats) => ({
               freeBytes: stats.bavail * stats.bsize,
@@ -918,6 +943,7 @@ export const layer = Layer.effect(
             time: {
               stages: stages.map((row) => ({
                 stage: row.stage,
+                title: titleOf(row.stage),
                 ms: Math.round(row.ms),
                 count: row.n,
               })),
@@ -930,7 +956,12 @@ export const layer = Layer.effect(
               usd: costs.reduce((total, row) => total + row.usd, 0),
               pending: costs.reduce((total, row) => total + Number(row.pending ?? 0), 0),
               tokens: costs.reduce((total, row) => total + row.tokens, 0),
-              stages: costs.map((row) => ({ stage: row.stage, usd: row.usd, tokens: row.tokens })),
+              stages: costs.map((row) => ({
+                stage: row.stage,
+                title: titleOf(row.stage),
+                usd: row.usd,
+                tokens: row.tokens,
+              })),
               models: models.map((row) => ({ model: row.model, usd: row.usd })),
             },
             failures: FACTORY_FAILURE_REASONS.flatMap((reason) => {
@@ -954,9 +985,13 @@ export const layer = Layer.effect(
 export const layerSettle = Layer.effectDiscard(
   Effect.gen(function* () {
     const record = yield* FactoryRunRecord;
+    const store = yield* FactoryStore;
     const settings = yield* ServerSettings.ServerSettingsService;
     yield* settings.getSettings.pipe(
-      Effect.flatMap((current) => (current.factoryEnabled ? record.settle : Effect.succeed(0))),
+      Effect.flatMap((current) =>
+        // The factory's tables exist once its store is ready.
+        current.factoryEnabled ? Effect.andThen(store.ready, record.settle) : Effect.succeed(0),
+      ),
       Effect.catchCause((cause) =>
         Effect.logWarning("The factory could not load the cost Claude wrote", { cause }),
       ),

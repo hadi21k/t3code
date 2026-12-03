@@ -1128,7 +1128,7 @@ function figureClass(loading: boolean) {
   return cn("transition-opacity", loading && "opacity-40 delay-150");
 }
 
-function Metric({
+export function Metric({
   label,
   value,
   loading,
