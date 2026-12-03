@@ -197,21 +197,16 @@ export function FactoryCard({
         (isDragging || pending) && "opacity-45",
       )}
     >
-      <div className="flex items-start gap-2">
-        <Link
-          to="/projects/$projectKey/factory/$number"
-          params={{ projectKey, number: String(card.number) }}
-          search={{ env: environmentId }}
-          className="min-w-0 flex-1 text-foreground leading-snug outline-none after:absolute after:inset-0"
-        >
-          {card.title}
-        </Link>
-        {card.failed ? (
-          <Badge variant="error" size="sm" className="shrink-0">
-            <XIcon aria-hidden />
-            <T context="task marker: the run failed">Failed</T>
-          </Badge>
-        ) : null}
+      <Link
+        to="/projects/$projectKey/factory/$number"
+        params={{ projectKey, number: String(card.number) }}
+        search={{ env: environmentId }}
+        className="min-w-0 text-foreground leading-snug outline-none after:absolute after:inset-0"
+      >
+        {card.title}
+      </Link>
+      {/* Over the corner, so the title keeps the row's full width as in the issue rows. */}
+      <div className="absolute end-1.5 top-1.5 z-10">
         {hasActions ? (
           offline ? (
             <Tooltip>
@@ -227,44 +222,52 @@ export function FactoryCard({
           )
         ) : null}
       </div>
-      <div className="flex flex-wrap items-center gap-x-2 gap-y-1 text-muted-foreground text-xs">
-        <span className="tabular-nums">{card.key}</span>
-        <FactoryPriorityBars priority={card.priority} />
-        {card.stageLabel === null ? null : (
-          <Badge
-            variant={
-              card.failed
-                ? "error"
-                : card.column === "done"
-                  ? "success"
-                  : card.column === "needs-you"
-                    ? "warning"
-                    : "info"
-            }
-            size="sm"
-          >
-            {card.failed ? (
+      <div className="flex items-start gap-2 text-muted-foreground text-xs">
+        <div className="flex min-w-0 flex-1 flex-wrap items-center gap-x-2 gap-y-1">
+          <span className="tabular-nums">{card.key}</span>
+          <FactoryPriorityBars priority={card.priority} />
+          {card.failed ? (
+            <Badge variant="error" size="sm">
               <XIcon aria-hidden />
-            ) : card.column === "done" ? (
-              <CheckIcon aria-hidden />
-            ) : (
-              <CirclePlayIcon aria-hidden />
-            )}
-            {card.stageLabel}
-          </Badge>
-        )}
-        {card.labels.map((label) => (
-          <Badge key={label} variant="outline" size="sm">
-            {label}
-          </Badge>
-        ))}
+              <T context="task marker: the run failed">Failed</T>
+            </Badge>
+          ) : null}
+          {card.stageLabel === null ? null : (
+            <Badge
+              variant={
+                card.failed
+                  ? "error"
+                  : card.column === "done"
+                    ? "success"
+                    : card.column === "needs-you"
+                      ? "warning"
+                      : "info"
+              }
+              size="sm"
+            >
+              {card.failed ? (
+                <XIcon aria-hidden />
+              ) : card.column === "done" ? (
+                <CheckIcon aria-hidden />
+              ) : (
+                <CirclePlayIcon aria-hidden />
+              )}
+              {card.stageLabel}
+            </Badge>
+          )}
+          {card.labels.map((label) => (
+            <Badge key={label} variant="outline" size="sm">
+              {label}
+            </Badge>
+          ))}
+        </div>
         {card.criteria.total > 0 ? (
           <span
             aria-label={gt("{passed} of {total} acceptance criteria passed", {
               passed: card.criteria.passed,
               total: card.criteria.total,
             })}
-            className="ms-auto tabular-nums"
+            className="shrink-0 pt-px tabular-nums"
           >
             {card.criteria.passed}/{card.criteria.total}
           </span>
