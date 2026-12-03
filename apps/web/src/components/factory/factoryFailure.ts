@@ -48,6 +48,8 @@ export interface FactoryQueryView<A, E> {
   readonly error: string | null;
   readonly failure: E | null;
   readonly isPending: boolean;
+  /** False when no atom was given: the read is off, so nothing is loading. */
+  readonly enabled: boolean;
   readonly refresh: () => void;
 }
 
@@ -60,17 +62,26 @@ export function useFactoryQuery<A, E>(
   const result = useAtomValue(selected);
   const refresh = useAtomRefresh(selected);
   const failed = result._tag === "Failure";
+  const data = AsyncResult.getOrElse(result, () => null);
+  // An interrupted refresh changes nothing on screen; an interrupted first read has nothing to
+  // show, so it offers Retry instead of loading forever.
+  const reason = failed ? factoryFailureReason(result.cause, resolve) : null;
   return {
-    data: AsyncResult.getOrElse(result, () => null),
+    data,
     dataUpdatedAt:
       result._tag === "Success"
         ? result.timestamp
         : failed
           ? (Option.getOrNull(result.previousSuccess)?.timestamp ?? 0)
           : 0,
-    error: failed ? factoryFailureReason(result.cause, resolve) : null,
+    error:
+      reason ??
+      (failed && data === null && !result.waiting
+        ? resolve(msg("The request stopped before it finished."))
+        : null),
     failure: failed ? Option.getOrNull(Cause.findErrorOption(result.cause)) : null,
     isPending: atom !== null && result.waiting,
+    enabled: atom !== null,
     refresh,
   };
 }

@@ -16,7 +16,7 @@ import {
   writeFactoryAgent,
 } from "@t3tools/shared/factoryAgentFile";
 import { T, useGT, useMessages } from "gt-react";
-import { PencilIcon, PlusIcon } from "lucide-react";
+import { PlusIcon } from "lucide-react";
 import { type ReactNode, useState } from "react";
 
 import { SettingsRow, SettingsSection } from "~/components/settings/settingsLayout";
@@ -56,10 +56,14 @@ import {
   type FactoryAgentSummary,
   factoryAgentsOf,
   modeLabel,
+  factoryProblemArea,
+  factoryProblemText,
   splitFactoryAgentProblems,
 } from "./factorySetup.logic";
 import { FactoryModelPicker, useFactoryModelName } from "./FactoryModelPicker";
 import { type FactorySave, FactoryProblemList } from "./FactoryProblemList";
+import { FactoryRowMenu, FieldProblem } from "./FactorySetupControls";
+import { factoryFailureToast } from "./factoryToast";
 import { useUnsavedChangesGuard } from "./useUnsavedChangesGuard";
 
 /** The dialog's subject: an agent by name, or a new one. */
@@ -91,6 +95,25 @@ export function FactoryAgentsPanel({
     editing?.kind === "agent"
       ? (agents.find((entry) => entry.name === editing.name) ?? null)
       : null;
+  const resolve = useMessages();
+  const removeAgent = async (entry: FactoryAgentSummary) => {
+    // The fixer's role comes from its own name, so nothing else holds it.
+    const heldBy = (uses.get(entry.name) ?? []).filter((use) => use.kind !== "fixer");
+    if (heldBy.length > 0) return refuseAgentInUse(gt, entry.name, heldBy, "remove");
+    const message = gt("Remove {agent}? Stages can no longer run it.", { agent: entry.name });
+    const confirmed =
+      (await requestConfirmDialog(message, { variant: "destructive" })) ?? window.confirm(message);
+    if (!confirmed) return;
+    const outcome = await save([{ path: entry.path, content: null }]);
+    if (outcome.kind !== "invalid") return;
+    const first = outcome.problems.find((problem) => problem.severity === "error");
+    factoryFailureToast(
+      gt("Could not remove {agent}", { agent: entry.name }),
+      first === undefined
+        ? gt("The setup would not work without it.")
+        : `${factoryProblemArea(first, resolve)}: ${factoryProblemText(first, resolve)}`,
+    );
+  };
 
   return (
     <SettingsSection
@@ -131,14 +154,12 @@ export function FactoryAgentsPanel({
                     )}
                   </span>
                 )}
-                <Button
-                  size="icon-xs"
-                  variant="ghost-muted"
-                  aria-label={gt("Edit {agent}", { agent: entry.name })}
-                  onClick={() => setEditing({ kind: "agent", name: entry.name })}
-                >
-                  <PencilIcon />
-                </Button>
+                <FactoryRowMenu
+                  label={gt("Actions for {agent}", { agent: entry.name })}
+                  disabled={readOnly}
+                  onEdit={() => setEditing({ kind: "agent", name: entry.name })}
+                  onRemove={() => void removeAgent(entry)}
+                />
               </>
             }
           />
@@ -229,18 +250,7 @@ function AgentDialog({
     !busy && (name !== (agent?.name ?? "") || JSON.stringify(draft) !== JSON.stringify(loaded)),
   );
 
-  const refuseInUse = (action: "remove" | "rename") => {
-    toastManager.add({
-      type: "error",
-      title:
-        action === "remove"
-          ? gt("{agent} is still in use, so it can't be removed.", { agent: agent?.name ?? "" })
-          : gt("{agent} is still in use, so it can't be renamed.", { agent: agent?.name ?? "" }),
-      description: gt("Used by: {uses}. Point them at another agent first.", {
-        uses: labelsOfUses(heldBy, gt).join(", "),
-      }),
-    });
-  };
+  const refuseInUse = (action: "rename") => refuseAgentInUse(gt, agent?.name ?? "", heldBy, action);
 
   const submit = async () => {
     if (!FACTORY_AGENT_NAME.test(name)) {
@@ -263,20 +273,6 @@ function AgentDialog({
       ...(renamed ? [{ path: agent.path, content: null }] : []),
       { path, content },
     ]);
-    setBusy(false);
-    if (outcome.kind === "invalid") setProblems(outcome.problems);
-    else if (outcome.kind === "written") onClose();
-  };
-
-  const remove = async () => {
-    if (agent === null) return;
-    if (heldBy.length > 0) return refuseInUse("remove");
-    const message = gt("Remove {agent}? Stages can no longer run it.", { agent: agent.name });
-    const confirmed =
-      (await requestConfirmDialog(message, { variant: "destructive" })) ?? window.confirm(message);
-    if (!confirmed) return;
-    setBusy(true);
-    const outcome = await save([{ path: agent.path, content: null }]);
     setBusy(false);
     if (outcome.kind === "invalid") setProblems(outcome.problems);
     else if (outcome.kind === "written") onClose();
@@ -528,18 +524,6 @@ function AgentDialog({
           </form>
         </DialogPanel>
         <DialogFooter>
-          {isNew ? null : (
-            <Button
-              type="button"
-              variant="ghost-destructive"
-              size="sm"
-              className="sm:me-auto"
-              disabled={readOnly || busy}
-              onClick={() => void remove()}
-            >
-              <T>Remove agent</T>
-            </Button>
-          )}
           <DialogClose render={<Button variant="outline" size="sm" disabled={busy} />}>
             <T>Cancel</T>
           </DialogClose>
@@ -553,18 +537,23 @@ function AgentDialog({
   );
 }
 
-/** A field's problems as T3 Code's inline form error line. */
-export function FieldProblem({
-  problems,
-}: {
-  readonly problems: ReadonlyArray<string> | undefined;
-}) {
-  if (problems === undefined || problems.length === 0) return null;
-  return (
-    <p role="alert" className="text-destructive text-xs">
-      {problems.join(" ")}
-    </p>
-  );
+/** Says who still names the agent, so the owner points them elsewhere first. */
+function refuseAgentInUse(
+  gt: ReturnType<typeof useGT>,
+  agent: string,
+  heldBy: ReadonlyArray<FactoryAgentUse>,
+  action: "remove" | "rename",
+) {
+  toastManager.add({
+    type: "error",
+    title:
+      action === "remove"
+        ? gt("{agent} is still in use, so it can't be removed.", { agent })
+        : gt("{agent} is still in use, so it can't be renamed.", { agent }),
+    description: gt("Used by: {uses}. Point them at another agent first.", {
+      uses: labelsOfUses(heldBy, gt).join(", "),
+    }),
+  });
 }
 
 function CheckList({

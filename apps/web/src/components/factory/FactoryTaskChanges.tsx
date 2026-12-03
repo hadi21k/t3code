@@ -45,6 +45,8 @@ export function FactoryTaskWork({
 }) {
   const gt = useGT();
   const data = query.data;
+  // A task that never started has no branch to read.
+  if (!query.enabled) return null;
   const warning =
     query.error === null ? null : (
       <FactoryWarningLine refreshing={query.isPending} onRetry={query.refresh}>

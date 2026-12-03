@@ -47,6 +47,7 @@ import { RefreshIcon } from "~/components/ui/refresh-icon";
 import { Skeleton } from "~/components/ui/skeleton";
 import { toastManager } from "~/components/ui/toast";
 import { Toggle, ToggleGroup } from "~/components/ui/toggle-group";
+import { Tooltip, TooltipPopup, TooltipTrigger } from "~/components/ui/tooltip";
 import { useClientSettings } from "~/hooks/useSettings";
 import { m } from "~/i18n/messages";
 import { shortcutLabelForCommand } from "~/keybindings";
@@ -588,12 +589,17 @@ function FactoryTask({
               <T>Cancel run</T>
             </Button>
           ) : controls.cancelState === "pull-request-open" ? (
-            <span className="ms-auto max-w-80 text-muted-foreground text-xs">
-              <T>
-                The pull request is open, so the run cannot be cancelled here. Close it on the forge
-                to stop this task.
-              </T>
-            </span>
+            // A control that cannot act now stays in place, inert, with the reason beside it.
+            <Tooltip>
+              <TooltipTrigger render={<span className="ms-auto" />}>
+                <Button size="sm" variant="outline" disabled>
+                  <T>Cancel run</T>
+                </Button>
+              </TooltipTrigger>
+              <TooltipPopup>
+                <T>The pull request is open. Close it to stop this task.</T>
+              </TooltipPopup>
+            </Tooltip>
           ) : null}
         </div>
         {task.pipeline.length > 0 ? (
@@ -602,7 +608,7 @@ function FactoryTask({
               const StepIcon = STEP_ICON[step.state];
               return (
                 <li key={step.stage}>
-                  <Badge size="lg" variant={STEP_STATE[step.state].variant}>
+                  <Badge variant={STEP_STATE[step.state].variant}>
                     <StepIcon aria-hidden />
                     {step.title}
                     <span className="sr-only">, {resolve(STEP_STATE[step.state].word)}</span>
@@ -729,7 +735,10 @@ function FactoryTask({
                           {criterion.evidence === null ? null : (
                             <span className="whitespace-pre-line text-muted-foreground text-xs">
                               {criterion.fromStage === null ? null : (
-                                <span className="me-1.5 font-medium">{criterion.fromStage}</span>
+                                <span className="me-1.5 font-medium">
+                                  {task.pipeline.find((step) => step.stage === criterion.fromStage)
+                                    ?.title ?? criterion.fromStage}
+                                </span>
                               )}
                               {criterion.evidence}
                             </span>

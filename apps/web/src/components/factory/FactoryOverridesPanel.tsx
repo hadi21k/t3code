@@ -22,7 +22,7 @@ import { factory } from "~/state/factory";
 import { useAtomCommand } from "~/state/use-atom-command";
 
 import { newFactoryRequestId } from "./factoryBoard.logic";
-import { FactoryModelPicker } from "./FactoryModelPicker";
+import { FactoryModelPicker, FactoryModelReset, useFactoryModelName } from "./FactoryModelPicker";
 import { FACTORY_RUNTIME_MODES, factoryAgentsOf, modeLabel } from "./factorySetup.logic";
 import { factoryFailureToast } from "./factoryToast";
 
@@ -87,6 +87,7 @@ export function FactoryOverridesPanel({
     noAutoStart: data.overrides.runs?.autoStart === false,
   }));
   const [busy, setBusy] = useState(false);
+  const modelName = useFactoryModelName(environmentId, projectId);
   const effective = data.effective;
 
   if (effective === null) return null;
@@ -164,8 +165,28 @@ export function FactoryOverridesPanel({
               title={agent.name}
               description={
                 repository?.model
-                  ? gt("The setup uses {model}.", { model: repository.model })
+                  ? gt("The setup uses {model}.", { model: modelName(repository) })
                   : gt("The setup uses the project's default model.")
+              }
+              resetAction={
+                <FactoryModelReset
+                  value={override}
+                  emptyLabel={gt("Same as the setup")}
+                  resetLabel={gt("Use the setup's model for {agent}", {
+                    agent: agent.name,
+                  })}
+                  readOnly={locked}
+                  onReset={() =>
+                    void apply({
+                      ...draft,
+                      models: new Map(draft.models).set(agent.name, {
+                        ...override,
+                        instanceId: "",
+                        model: "",
+                      }),
+                    })
+                  }
+                />
               }
               control={
                 <FactoryModelPicker
@@ -178,6 +199,7 @@ export function FactoryOverridesPanel({
                   })}
                   ariaLabel={gt("Model for {agent} on this instance", { agent: agent.name })}
                   readOnly={locked}
+                  inRow
                   onChange={(model) =>
                     void apply({
                       ...draft,

@@ -130,7 +130,7 @@ function FactoryColumnSection({
       aria-label={name}
       data-testid={`factory-column-${column}`}
       className={cn(
-        "flex min-h-[min(620px,70dvh)] w-68 shrink-0 flex-col gap-1 rounded-md",
+        "flex min-h-[min(620px,70dvh)] min-w-44 flex-1 basis-0 flex-col gap-1 rounded-md",
         isOver && "outline-2 outline-primary/40",
       )}
     >
@@ -439,7 +439,6 @@ export function FactoryBoard({
         </Button>
         <OfflineHint offline={offline}>
           <Button
-            size="sm"
             disabled={offline || !canOperate || state === null}
             onClick={() => setFormOpen(true)}
           >

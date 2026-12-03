@@ -126,4 +126,23 @@ describe("factorySetupFile", () => {
   it("refuses text that is not a YAML map", () => {
     expect(editFactoryYaml("stages: [", [{ path: ["start"], value: "x" }])).toBeNull();
   });
+
+  it("refuses an edit under a key that holds no map, instead of throwing", () => {
+    expect(editFactoryYaml("runs:\n", [{ path: ["runs", "autoStart"], value: false }])).toBeNull();
+    expect(
+      editFactoryYaml("coordinator: coordinator\n", [
+        { path: ["coordinator", "agent"], value: "builder" },
+      ]),
+    ).toBeNull();
+  });
+
+  it("edits one field of a check and keeps the fields and comments it does not show", () => {
+    const text = "commands:\n  - name: tests\n    run: npm test\n    cwd: packages/app  # sub\n";
+    const edited = editFactoryYaml(text, [
+      { path: ["commands", 0, "timeout"], value: "5 minutes" },
+      { path: ["commands", 0, "env"], value: undefined },
+    ]);
+    expect(edited).toContain("cwd: packages/app # sub");
+    expect(edited).toContain("timeout: 5 minutes");
+  });
 });

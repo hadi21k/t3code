@@ -122,6 +122,8 @@ function FactorySetup({
     reportFailure: false,
   });
   const [conflict, setConflict] = useState(false);
+  // Every change is saved over the version shown, so the next one waits for it.
+  const [saving, setSaving] = useState(false);
   // When a written save's answer came: until a newer read lands (or a read fails), edits wait.
   const [savedAt, setSavedAt] = useState<number | null>(null);
 
@@ -198,7 +200,7 @@ function FactorySetup({
   const refreshing =
     savedAt !== null && definition.dataUpdatedAt < savedAt && definition.error === null;
   // A change waits for the read after the last one, so it is made over the version shown.
-  const readOnly = offline || !canSave || refreshing;
+  const readOnly = offline || !canSave || refreshing || saving;
   const reload = () => {
     setSavedAt(Date.now());
     definition.refresh();
@@ -206,6 +208,7 @@ function FactorySetup({
     refreshHistory();
   };
   const save: FactorySave = async (changes) => {
+    setSaving(true);
     const result = await saveDefinition({
       environmentId,
       input: {
@@ -215,6 +218,7 @@ function FactorySetup({
         changes: changes.map((change) => ({ path: change.path, content: change.content })),
       },
     });
+    setSaving(false);
     if (result._tag === "Failure") {
       const failed = squashAtomCommandFailure(result) as { readonly reason?: string } | null;
       if (failed?.reason === "save-conflict") setConflict(true);

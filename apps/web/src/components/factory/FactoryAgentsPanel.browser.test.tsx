@@ -84,7 +84,8 @@ const renderPanel = async (
       save={save}
     />,
   );
-  await screen.getByRole("button", { name: "Edit builder" }).click();
+  await screen.getByRole("button", { name: "Actions for builder" }).click();
+  await browserPage.getByRole("menuitem", { name: "Edit" }).click();
   return screen;
 };
 
@@ -123,7 +124,7 @@ describe("FactoryAgentsPanel", () => {
     await browserPage.getByRole("button", { name: "Save" }).click();
 
     await expect
-      .element(browserPage.getByText("A value here is not one the factory can use."))
+      .element(browserPage.getByText("Description has a value the factory can't use."))
       .toBeVisible();
     await expect
       .element(browserPage.getByText("it should be text of 1 to 200 characters", { exact: false }))
@@ -140,7 +141,9 @@ describe("FactoryAgentsPanel", () => {
     const save = vi.fn<FactorySave>(async () => ({ kind: "written" }));
     await using screen = await renderPanel(FILES, save);
     await expect.element(screen.getByText("Coordinator · Runs Build")).toBeVisible();
-    await browserPage.getByRole("button", { name: "Remove agent" }).click();
+    await userEvent.keyboard("{Escape}");
+    await screen.getByRole("button", { name: "Actions for builder" }).click();
+    await browserPage.getByRole("menuitem", { name: "Remove" }).click();
     expect(save).not.toHaveBeenCalled();
   });
 

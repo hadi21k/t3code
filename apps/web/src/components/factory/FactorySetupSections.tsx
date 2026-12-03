@@ -17,7 +17,7 @@ import {
   readFactoryWorkflow,
 } from "@t3tools/shared/factorySetupFile";
 import { T, useGT, useLocale, useMessages } from "gt-react";
-import { PencilIcon, PlusIcon } from "lucide-react";
+import { PlusIcon } from "lucide-react";
 import { useState } from "react";
 
 import { SettingsRow, SettingsSection } from "~/components/settings/settingsLayout";
@@ -48,8 +48,8 @@ import { Switch } from "~/components/ui/switch";
 import { Textarea } from "~/components/ui/textarea";
 import { requestConfirmDialog } from "~/confirmDialog";
 
-import { FieldProblem } from "./FactoryAgentsPanel";
-import { FactoryModelPicker } from "./FactoryModelPicker";
+import { FactoryRowMenu, FieldProblem } from "./FactorySetupControls";
+import { FactoryModelPicker, FactoryModelReset } from "./FactoryModelPicker";
 import type { FactorySave, FactorySaveOutcome } from "./FactoryProblemList";
 import {
   FACTORY_RUNTIME_MODES,
@@ -116,11 +116,14 @@ function CommitInput({
   readonly placeholder?: string;
   readonly disabled: boolean;
   readonly inputMode?: "numeric";
-  readonly onCommit: (value: string) => void;
+  /** Applies the value; a value it refuses or fails to save goes back to the one shown before. */
+  readonly onCommit: (value: string) => Promise<FactorySaveOutcome> | null;
 }) {
   const [draft, setDraft] = useState(value);
-  const commit = () => {
-    if (draft.trim() !== value) onCommit(draft.trim());
+  const commit = async () => {
+    if (draft.trim() === value) return;
+    const outcome = await onCommit(draft.trim());
+    if (outcome === null || outcome.kind !== "written") setDraft(value);
   };
   return (
     <Input
@@ -132,20 +135,12 @@ function CommitInput({
       disabled={disabled}
       inputMode={inputMode}
       onChange={(event) => setDraft(event.target.value)}
-      onBlur={commit}
+      onBlur={() => void commit()}
       onKeyDown={(event) => {
-        if (event.key === "Enter") commit();
+        if (event.key === "Enter") void commit();
         if (event.key === "Escape") setDraft(value);
       }}
     />
-  );
-}
-
-function EditButton({ label, onClick }: { readonly label: string; readonly onClick: () => void }) {
-  return (
-    <Button size="icon-xs" variant="ghost-muted" aria-label={label} onClick={onClick}>
-      <PencilIcon />
-    </Button>
   );
 }
 
@@ -162,7 +157,7 @@ export function FactoryProjectSection({
   const project = readFactoryProject(content);
   const agents = factoryAgentsOf(props.files).map((agent) => agent.name);
   const set = (path: ReadonlyArray<string>, value: unknown) =>
-    void apply(FACTORY_PROJECT_PATH, [{ path, value }]);
+    apply(FACTORY_PROJECT_PATH, [{ path, value }]);
   const disabled = props.readOnly;
   return (
     <SettingsSection title={gt("Project defaults")}>
@@ -174,7 +169,7 @@ export function FactoryProjectSection({
             checked={project.autoStart}
             disabled={disabled}
             aria-label={gt("Start Ready tasks on their own")}
-            onCheckedChange={(on) => set(["runs", "autoStart"], on)}
+            onCheckedChange={(on) => void set(["runs", "autoStart"], on)}
           />
         }
       />
@@ -186,7 +181,7 @@ export function FactoryProjectSection({
             checked={project.backlogToReady}
             disabled={disabled}
             aria-label={gt("Move new tasks to Ready")}
-            onCheckedChange={(on) => set(["runs", "backlogToReady"], on)}
+            onCheckedChange={(on) => void set(["runs", "backlogToReady"], on)}
           />
         }
       />
@@ -198,7 +193,7 @@ export function FactoryProjectSection({
             value={project.maxRuntimeMode}
             disabled={disabled}
             onValueChange={(value) => {
-              if (value) set(["permissions", "maxRuntimeMode"], value);
+              if (value) void set(["permissions", "maxRuntimeMode"], value);
             }}
           >
             <SelectTrigger size="sm" aria-label={gt("Highest permission")}>
@@ -217,6 +212,17 @@ export function FactoryProjectSection({
       <SettingsRow
         title={gt("Default model")}
         description={gt("For agents that do not pick their own.")}
+        resetAction={
+          <FactoryModelReset
+            value={project.model}
+            emptyLabel={gt("Not set")}
+            resetLabel={gt("Clear the default model")}
+            readOnly={disabled}
+            onReset={() =>
+              void apply(FACTORY_PROJECT_PATH, [{ path: ["defaults", "model"], value: undefined }])
+            }
+          />
+        }
         control={
           <FactoryModelPicker
             environmentId={environmentId}
@@ -226,6 +232,7 @@ export function FactoryProjectSection({
             resetLabel={gt("Clear the default model")}
             ariaLabel={gt("Default model")}
             readOnly={disabled}
+            inRow
             onChange={(model) =>
               void apply(
                 FACTORY_PROJECT_PATH,
@@ -262,7 +269,7 @@ export function FactoryProjectSection({
             value={project.coordinator}
             disabled={disabled}
             onValueChange={(value) => {
-              if (value) set(["coordinator", "agent"], value);
+              if (value) void set(["coordinator", "agent"], value);
             }}
           >
             <SelectTrigger size="sm" aria-label={gt("Coordinator")}>
@@ -305,17 +312,31 @@ export function FactoryWorkflowSection(props: SectionProps) {
   const workflow = readFactoryWorkflow(content);
   const stages = workflow.stages;
   const disabled = props.readOnly;
+  const setLimit = (key: "maxIterations" | "retries", value: string, min: number, max: number) => {
+    if (value !== "" && !(/^\d+$/.test(value) && Number(value) >= min && Number(value) <= max)) {
+      factoryFailureToast(
+        gt("Could not change the setup"),
+        gt("Use a whole number from {min} to {max}.", { min, max }),
+      );
+      return null;
+    }
+    return apply(path, [
+      { path: ["limits", key], value: value === "" ? undefined : Number(value) },
+    ]);
+  };
   const describe = (stage: FactoryStageDraft) => {
     const next = titlesOf(stage.next, stages, locale);
     switch (stage.kind) {
       case "agent":
         return next === ""
-          ? gt("Run by {agent}.", { agent: stage.agent })
-          : gt("Run by {agent}, then {next}.", { agent: stage.agent, next });
+          ? gt("Runs the agent {agent}.", { agent: stage.agent })
+          : gt("Runs the agent {agent}, then {next}.", { agent: stage.agent, next });
       case "check":
         return next === "" ? gt("Runs the checks.") : gt("Runs the checks, then {next}.", { next });
       case "gate":
-        return gt("Stops for your approval, then {next}.", { next });
+        return next === ""
+          ? gt("Stops for your approval.")
+          : gt("Stops for your approval, then {next}.", { next });
       case "pr":
         return gt("Opens the pull request and follows its review.");
       default:
@@ -349,9 +370,9 @@ export function FactoryWorkflowSection(props: SectionProps) {
                   }
                 />
               ) : null}
-              <EditButton
-                label={gt("Edit {stage}", { stage: entry.title || entry.name })}
-                onClick={() => setEditing(entry.name)}
+              <FactoryRowMenu
+                label={gt("Actions for {stage}", { stage: entry.title || entry.name })}
+                onEdit={() => setEditing(entry.name)}
               />
             </>
           }
@@ -367,14 +388,7 @@ export function FactoryWorkflowSection(props: SectionProps) {
             ariaLabel={gt("Coordinator turns per run")}
             inputMode="numeric"
             disabled={disabled}
-            onCommit={(value) =>
-              void apply(path, [
-                {
-                  path: ["limits", "maxIterations"],
-                  value: value === "" ? undefined : Number(value),
-                },
-              ])
-            }
+            onCommit={(value) => setLimit("maxIterations", value, 1, 200)}
           />
         }
       />
@@ -388,11 +402,7 @@ export function FactoryWorkflowSection(props: SectionProps) {
             ariaLabel={gt("Rounds of fixes per stage")}
             inputMode="numeric"
             disabled={disabled}
-            onCommit={(value) =>
-              void apply(path, [
-                { path: ["limits", "retries"], value: value === "" ? undefined : Number(value) },
-              ])
-            }
+            onCommit={(value) => setLimit("retries", value, 0, 10)}
           />
         }
       />
@@ -444,10 +454,15 @@ function StageDialog({
     setBusy(true);
     const outcome = await apply([
       { path: at("title"), value: draft.title.trim() === "" ? undefined : draft.title.trim() },
-      {
-        path: at("guidance"),
-        value: draft.guidance.trim() === "" ? undefined : draft.guidance.trim(),
-      },
+      // Guidance is often a block of lines; untouched, it keeps its form.
+      ...(draft.guidance === stage.guidance
+        ? []
+        : [
+            {
+              path: at("guidance"),
+              value: draft.guidance.trim() === "" ? undefined : draft.guidance.trim(),
+            },
+          ]),
       { path: at("next"), value: [...draft.next] },
       { path: at("onFail"), value: draft.onFail === "" ? undefined : draft.onFail },
       ...(stage.kind === "agent" ? [{ path: at("agent"), value: draft.agent }] : []),
@@ -641,6 +656,12 @@ export function FactoryChecksSection(props: SectionProps) {
   const checkFiles = props.files.filter((file) => factoryChecksNameOf(file.path) !== null);
   if (checkFiles.length === 0) return null;
   const disabled = props.readOnly;
+  const removeCheck = async (path: string, index: number, name: string) => {
+    const message = gt("Remove {check}? Tasks no longer run it.", { check: name });
+    const confirmed =
+      (await requestConfirmDialog(message, { variant: "destructive" })) ?? window.confirm(message);
+    if (confirmed) await apply(path, [{ path: ["commands", index], value: undefined }]);
+  };
   return (
     <>
       {checkFiles.map((file) => {
@@ -686,9 +707,15 @@ export function FactoryChecksSection(props: SectionProps) {
                         ])
                       }
                     />
-                    <EditButton
-                      label={gt("Edit {check}", { check: command.name })}
-                      onClick={() => setEditing({ path: file.path, index })}
+                    <FactoryRowMenu
+                      label={gt("Actions for {check}", { check: command.name })}
+                      disabled={disabled}
+                      onEdit={() => setEditing({ path: file.path, index })}
+                      onRemove={
+                        checks.commands.length < 2
+                          ? undefined
+                          : () => void removeCheck(file.path, index, command.name)
+                      }
                     />
                   </>
                 }
@@ -704,22 +731,27 @@ export function FactoryChecksSection(props: SectionProps) {
                   .filter((_, index) => index !== editingHere.index)
                   .map((command) => command.name)}
                 readOnly={disabled}
-                apply={(value) =>
-                  apply(file.path, [
-                    {
-                      path: ["commands", editingHere.index ?? checks.commands.length],
-                      value,
-                    },
-                  ])
-                }
-                onRemove={
-                  editingHere.index === null || checks.commands.length < 2
-                    ? null
-                    : () =>
-                        apply(file.path, [
-                          { path: ["commands", editingHere.index ?? 0], value: undefined },
-                        ])
-                }
+                apply={(fields) => {
+                  const at = editingHere.index;
+                  // A new check is written whole; an edited one field by field, so the fields
+                  // the dialog does not show (a working folder, comments) stay as written.
+                  return apply(
+                    file.path,
+                    at === null
+                      ? [
+                          {
+                            path: ["commands", checks.commands.length],
+                            value: Object.fromEntries(
+                              Object.entries(fields).filter(([, value]) => value !== undefined),
+                            ),
+                          },
+                        ]
+                      : Object.entries(fields).map(([key, value]) => ({
+                          path: ["commands", at, key],
+                          value,
+                        })),
+                  );
+                }}
                 onClose={() => setEditing(null)}
               />
             )}
@@ -749,15 +781,13 @@ function CheckDialog({
   taken,
   readOnly,
   apply,
-  onRemove,
   onClose,
 }: {
   readonly command: FactoryCheckCommand | null;
   readonly taken: ReadonlyArray<string>;
   readonly readOnly: boolean;
-  readonly apply: (value: Record<string, unknown>) => Promise<FactorySaveOutcome>;
-  /** Null when this is the last check, which the setup needs. */
-  readonly onRemove: (() => Promise<FactorySaveOutcome>) | null;
+  /** Each field's new value; `undefined` leaves the field out. */
+  readonly apply: (fields: Record<string, unknown>) => Promise<FactorySaveOutcome>;
   readonly onClose: () => void;
 }) {
   const gt = useGT();
@@ -799,21 +829,10 @@ function CheckDialog({
     const outcome = await apply({
       name,
       run: run.trim(),
-      ...(timeout.trim() === "" ? {} : { timeout: timeout.trim() }),
-      ...(Object.keys(variables).length === 0 ? {} : { env: variables }),
-      ...(required ? {} : { required: false }),
+      timeout: timeout.trim() === "" ? undefined : timeout.trim(),
+      env: Object.keys(variables).length === 0 ? undefined : variables,
+      required: required ? undefined : false,
     });
-    setBusy(false);
-    if (outcome.kind === "written") onClose();
-  };
-  const remove = async () => {
-    if (onRemove === null || command === null) return;
-    const message = gt("Remove {check}? Tasks no longer run it.", { check: command.name });
-    const confirmed =
-      (await requestConfirmDialog(message, { variant: "destructive" })) ?? window.confirm(message);
-    if (!confirmed) return;
-    setBusy(true);
-    const outcome = await onRemove();
     setBusy(false);
     if (outcome.kind === "written") onClose();
   };
@@ -895,18 +914,6 @@ function CheckDialog({
           </form>
         </DialogPanel>
         <DialogFooter>
-          {onRemove === null ? null : (
-            <Button
-              type="button"
-              variant="ghost-destructive"
-              size="sm"
-              className="sm:me-auto"
-              disabled={readOnly || busy}
-              onClick={() => void remove()}
-            >
-              <T>Remove check</T>
-            </Button>
-          )}
           <DialogClose render={<Button variant="outline" size="sm" disabled={busy} />}>
             <T>Cancel</T>
           </DialogClose>
@@ -920,8 +927,11 @@ function CheckDialog({
   );
 }
 
-const skillDescriptionOf = (content: string) =>
-  /^---\r?\n[\s\S]*?^description:\s*(.+)$/m.exec(content)?.[1]?.replace(/^["']|["']$/g, "") ?? "";
+/** The `description` of a skill's front matter, never a line of its body. */
+const skillDescriptionOf = (content: string) => {
+  const front = /^---\r?\n([\s\S]*?)\r?\n---/.exec(content)?.[1] ?? "";
+  return /^description:\s*(.+)$/m.exec(front)?.[1]?.replace(/^["']|["']$/g, "") ?? "";
+};
 
 export function FactorySkillsSection({
   files,

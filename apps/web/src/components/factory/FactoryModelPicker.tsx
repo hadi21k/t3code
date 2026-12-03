@@ -45,6 +45,7 @@ export function FactoryModelPicker({
   resetLabel,
   ariaLabel,
   readOnly,
+  inRow = false,
   onChange,
 }: {
   readonly environmentId: EnvironmentId;
@@ -54,6 +55,8 @@ export function FactoryModelPicker({
   readonly resetLabel: string;
   readonly ariaLabel: string;
   readonly readOnly: boolean;
+  /** In a settings row, whose title carries the reset (`FactoryModelReset`), not the control. */
+  readonly inRow?: boolean;
   readonly onChange: (value: FactoryModelValue | null) => void;
 }) {
   const gt = useGT();
@@ -105,7 +108,7 @@ export function FactoryModelPicker({
           {gt("Not available here")}
         </Badge>
       ) : null}
-      {set && !readOnly ? (
+      {set && !readOnly && !inRow ? (
         <SettingResetButton
           ariaLabel={resetLabel}
           tooltip={gt("Back to: {choice}", { choice: emptyLabel })}
@@ -113,5 +116,31 @@ export function FactoryModelPicker({
         />
       ) : null}
     </div>
+  );
+}
+
+/** The reset a settings row shows beside its title when its model is set. */
+export function FactoryModelReset({
+  value,
+  emptyLabel,
+  resetLabel,
+  readOnly,
+  onReset,
+}: {
+  readonly value: FactoryModelValue | null;
+  readonly emptyLabel: string;
+  readonly resetLabel: string;
+  readonly readOnly: boolean;
+  readonly onReset: () => void;
+}) {
+  const gt = useGT();
+  const set = value !== null && (value.instanceId !== "" || value.model !== "");
+  if (!set || readOnly) return null;
+  return (
+    <SettingResetButton
+      ariaLabel={resetLabel}
+      tooltip={gt("Back to: {choice}", { choice: emptyLabel })}
+      onClick={onReset}
+    />
   );
 }

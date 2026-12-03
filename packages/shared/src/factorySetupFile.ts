@@ -174,6 +174,22 @@ export function editFactoryYaml(
   const document = parseDocument(content);
   if (document.errors.length > 0 || !isMap(document.contents)) return null;
   let changed = false;
+  try {
+    changed = applyEdits(document, edits);
+  } catch {
+    // A key on the path holds a value where a map is needed (`runs:` left empty, say).
+    return null;
+  }
+  if (!changed) return content;
+  // No line width: a long value nobody touched is never folded onto a new line.
+  return document.toString({ flowCollectionPadding: false, lineWidth: 0 });
+}
+
+function applyEdits(
+  document: ReturnType<typeof parseDocument>,
+  edits: ReadonlyArray<FactoryYamlEdit>,
+): boolean {
+  let changed = false;
   for (const edit of edits) {
     if (edit.value === undefined) {
       if (document.hasIn(edit.path)) {
@@ -191,7 +207,5 @@ export function editFactoryYaml(
     document.setIn(edit.path, node);
     changed = true;
   }
-  if (!changed) return content;
-  // No line width: a long value nobody touched is never folded onto a new line.
-  return document.toString({ flowCollectionPadding: false, lineWidth: 0 });
+  return changed;
 }

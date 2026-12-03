@@ -103,7 +103,14 @@ function SetupTextDialog({
     ([at, content]) => sorted.find((entry) => entry.path === at)?.content !== content,
   );
   useUnsavedChangesGuard(!busy && changed.length > 0);
-  const labelOf = (at: string) => factorySetupFileLabel(at, resolve);
+  const plainLabels = sorted.map((entry) => factorySetupFileLabel(entry.path, resolve));
+  // Two files of one part (a skill's extra file, a second checks file) also show their file name.
+  const labelOf = (at: string) => {
+    const label = factorySetupFileLabel(at, resolve);
+    return plainLabels.filter((other) => other === label).length > 1
+      ? `${label}: ${at.split("/").at(-1) ?? at}`
+      : label;
+  };
   const submit = async () => {
     if (changed.length === 0) return;
     setBusy(true);

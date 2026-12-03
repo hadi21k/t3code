@@ -53,6 +53,7 @@ export function FactorySetupImportButton({
   baseSetupHash,
   disabled,
   size = "sm",
+  variant = "outline",
   onImported,
 }: {
   readonly environmentId: EnvironmentId;
@@ -60,6 +61,8 @@ export function FactorySetupImportButton({
   readonly baseSetupHash: string;
   readonly disabled: boolean;
   readonly size?: "xs" | "sm";
+  /** In a section header it is a quiet action, as T3 Code's other section actions. */
+  readonly variant?: "outline" | "ghost-muted";
   readonly onImported: () => void;
 }) {
   const gt = useGT();
@@ -129,7 +132,7 @@ export function FactorySetupImportButton({
         }}
       />
       <Button
-        variant="outline"
+        variant={variant}
         size={size}
         disabled={disabled || !allowed || busy}
         onClick={() => input.current?.click()}
@@ -245,6 +248,7 @@ export function FactorySetupHistory({
               baseSetupHash={setupHash}
               disabled={readOnly}
               size="xs"
+              variant="ghost-muted"
               onImported={changed}
             />
           </div>
@@ -332,6 +336,25 @@ export function FactorySetupHistory({
   );
 }
 
+/** A version's changed files as the parts of the setup they belong to, one row per part. */
+function changesByPart(
+  changes: ReadonlyArray<{
+    readonly path: string;
+    readonly before: string | null;
+    readonly after: string | null;
+  }>,
+  labelOf: (path: string) => string,
+): ReadonlyArray<{ readonly label: string; readonly kind: "added" | "removed" | "changed" }> {
+  const parts = new Map<string, "added" | "removed" | "changed">();
+  for (const change of changes) {
+    const label = labelOf(change.path);
+    const kind = change.before === null ? "added" : change.after === null ? "removed" : "changed";
+    const seen = parts.get(label);
+    parts.set(label, seen === undefined || seen === kind ? kind : "changed");
+  }
+  return [...parts].map(([label, kind]) => ({ label, kind }));
+}
+
 function FactorySetupVersionChanges({
   environmentId,
   projectId,
@@ -377,14 +400,14 @@ function FactorySetupVersionChanges({
           description={gt("The same as the version before it.")}
         />
       ) : (
-        changes.map((change) => (
+        changesByPart(changes, (path) => factorySetupFileLabel(path, resolve)).map((part) => (
           <SettingsRow
-            key={change.path}
-            title={factorySetupFileLabel(change.path, resolve)}
+            key={part.label}
+            title={part.label}
             description={
-              change.before === null
+              part.kind === "added"
                 ? gt("Added in this version")
-                : change.after === null
+                : part.kind === "removed"
                   ? gt("Removed in this version")
                   : gt("Changed in this version")
             }

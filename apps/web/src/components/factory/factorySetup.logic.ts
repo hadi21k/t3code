@@ -109,17 +109,71 @@ export function factoryProblemArea(
   if (agent !== null) return resolve(msg("Agent {name}", { name: agent }));
   const skill = /^skills\/([^/]+)/.exec(file)?.[1];
   if (skill !== undefined) return resolve(msg("Skill {name}", { name: skill }));
-  if (file.startsWith("workflows/")) return resolve(msg("Workflow", { $context: "setup area" }));
-  if (file.startsWith("checks/")) return resolve(msg("Checks", { $context: "setup area" }));
+  const workflow = /^workflows\/([^/]+)\.ya?ml$/.exec(file)?.[1];
+  if (workflow !== undefined)
+    return workflow === "default"
+      ? resolve(msg("Workflow", { $context: "setup area" }))
+      : resolve(msg("Workflow {name}", { name: workflow }));
+  const checks = /^checks\/([^/]+)\.ya?ml$/.exec(file)?.[1];
+  if (checks !== undefined)
+    return checks === "project"
+      ? resolve(msg("Checks", { $context: "setup area" }))
+      : resolve(msg("Checks {name}", { name: checks }));
   if (file === "factory.yaml") return resolve(msg("Project defaults", { $context: "setup area" }));
   return resolve(msg("Setup", { $context: "setup area" }));
 }
+
+/** The fields a problem can point at, in the words the setup screens use for them. */
+const FIELD_WORDS: Readonly<Record<string, string>> = {
+  title: msg("Title", { $context: "setup field" }),
+  timeout: msg("Time limit", { $context: "setup field" }),
+  next: msg("Then", { $context: "setup field: the stages that may follow" }),
+  onFail: msg("When it fails", { $context: "setup field" }),
+  agent: msg("Agent", { $context: "setup field" }),
+  check: msg("Checks", { $context: "setup field" }),
+  guidance: msg("Guidance", { $context: "setup field" }),
+  maxIterations: msg("Coordinator turns per run"),
+  retries: msg("Rounds of fixes per stage"),
+  run: msg("Command", { $context: "setup field" }),
+  name: msg("Name", { $context: "setup field" }),
+  env: msg("Environment variables"),
+  description: msg("Description", { $context: "setup field" }),
+  model: msg("Model", { $context: "setup field" }),
+  runtimeMode: msg("Permission asked for"),
+  maxRuntimeMode: msg("Highest permission"),
+  autoStart: msg("Start Ready tasks on their own"),
+  backlogToReady: msg("Move new tasks to Ready"),
+  skills: msg("Skills", { $context: "setup field" }),
+  mcpServers: msg("MCP servers"),
+  canLaunch: msg("Helpers it may launch"),
+  disallowedTools: msg("Tools it may not use"),
+  tools: msg("Only these tools"),
+  commands: msg("Checks", { $context: "setup field" }),
+  stages: msg("Stages", { $context: "setup field" }),
+  context: msg("Project guides", { $context: "setup field" }),
+};
 
 const PROBLEM_TEXT: Readonly<Record<string, string>> = {
   duplicate: msg("Two entries have the same name."),
   "empty-instructions": msg("The agent has no instructions."),
   "invalid-name": msg("A name should use lowercase letters, digits and hyphens."),
   "missing-field": msg("A required field is empty."),
+  "unknown-field": msg("It has a field the factory does not know."),
+  "unknown-check": msg("It names checks the setup does not have."),
+  "unreachable-stage": msg("A stage can never be reached."),
+  "no-pr-stage": msg("The workflow has no pull request stage."),
+  "gate-bypass": msg("A stage can go around a gate."),
+  "gate-no-approve": msg("A gate has no way to approve."),
+  "gate-on-changes": msg("A gate sends changes back to a stage it cannot reach."),
+  "gate-optional": msg("A gate can't be skipped."),
+  "gate-reason": msg("A gate asks for a reason on a choice it does not offer."),
+  "missing-context": msg("A project guide it names is not in the repository."),
+  "missing-file": msg("A part of the setup is missing."),
+  "invalid-skill": msg("A skill file is outside its skill."),
+  "unused-agent": msg("No stage uses this agent."),
+  "unused-check": msg("No stage runs these checks."),
+  format: msg("It was made for another version of the setup."),
+  "unknown-file": msg("The factory does not read this part."),
   "unknown-agent": msg("It names an agent the setup does not have."),
   "unknown-skill": msg("It names a skill the setup does not have."),
   "unknown-stage": msg("It names a stage the workflow does not have."),
@@ -143,8 +197,21 @@ const PROBLEM_TEXT: Readonly<Record<string, string>> = {
 
 /** What is wrong, in one plain sentence that names no file or key. */
 export function factoryProblemText(
-  problem: Pick<FactoryDefinitionProblem, "code">,
+  problem: Pick<FactoryDefinitionProblem, "code" | "path">,
   resolve: MessageResolver,
 ): string {
-  return resolve(PROBLEM_TEXT[problem.code] ?? msg("A value here is not one the factory can use."));
+  const known = PROBLEM_TEXT[problem.code];
+  if (known !== undefined && problem.code !== "missing-field") return resolve(known);
+  // `stages.build.next`, `commands[0].timeout`: the last key names the field.
+  const key =
+    problem.path
+      ?.replace(/\[\d+\]/g, "")
+      .split(".")
+      .at(-1) ?? "";
+  const field = FIELD_WORDS[key];
+  if (field === undefined)
+    return resolve(known ?? msg("A value here is not one the factory can use."));
+  return problem.code === "missing-field"
+    ? resolve(msg("{field} is required.", { field: resolve(field) }))
+    : resolve(msg("{field} has a value the factory can't use.", { field: resolve(field) }));
 }
