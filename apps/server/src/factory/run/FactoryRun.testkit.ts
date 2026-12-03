@@ -265,7 +265,9 @@ const testForge = () => {
     /** The body as last opened or pushed. */
     body: string;
   }> = [];
-  return { pullRequests };
+  /** Logins without write access to the repository. */
+  const readers: Array<string> = [];
+  return { pullRequests, readers };
 };
 
 const commandResult = (command: CommandScript): CheckCommandResult => ({
@@ -350,6 +352,8 @@ export const setup = Effect.fn("setup")(function* (files: Record<string, string>
   const checks = [...script.checks];
   const baselineRuns = { count: 0 };
   const followUps: Array<{ name: string; baseCommit: string; tail: string }> = [];
+  /** What the run asked of the task's container: `enter:<stage>`, `pause`, `remove`. */
+  const containerCalls: Array<string> = [];
 
   const port = Layer.effect(
     FactoryStepPort,
@@ -520,12 +524,28 @@ export const setup = Effect.fn("setup")(function* (files: Record<string, string>
         lookPullRequest: (_p, pullRequest, seen) =>
           Effect.sync(() => {
             const found = forge.pullRequests.find((pr) => pr.url === pullRequest.url)!;
+            const fresh = found.comments.filter((comment) => !seen.includes(comment.id));
+            const outside = (comment: ReviewComment) =>
+              comment.author === null || forge.readers.includes(comment.author);
             return {
               state: found.state,
-              comments: found.comments.filter((comment) => !seen.includes(comment.id)),
+              comments: fresh.filter((comment) => !outside(comment)),
+              outside: fresh.filter(outside),
             };
           }),
-        runEnded: () => Effect.void,
+        runEnded: () =>
+          Effect.sync(() => {
+            containerCalls.push("remove");
+          }),
+        isolate: (_p, _runId, stage, kind) =>
+          Effect.sync(() => {
+            containerCalls.push(kind === "agent" ? `enter:${stage}` : `enter:${kind}:${stage}`);
+            return true;
+          }),
+        pause: () =>
+          Effect.sync(() => {
+            containerCalls.push("pause");
+          }),
       });
     }),
   ).pipe(Layer.provide(stores));
@@ -666,6 +686,7 @@ export const setup = Effect.fn("setup")(function* (files: Record<string, string>
     startOverrides,
     baselineRuns,
     followUps,
+    containerCalls,
     home,
   };
 });

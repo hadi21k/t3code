@@ -14,6 +14,7 @@ import * as Path from "effect/Path";
 import * as ServerConfig from "../../config.ts";
 import { ProcessRunner } from "../../processRunner.ts";
 import * as PullRequests from "../../pullRequest/PullRequestService.ts";
+import { taskGitEnv, taskGitOf } from "../containers/taskGit.ts";
 import { FactoryStore } from "../FactoryStore.ts";
 import { FactoryRunStore } from "./FactoryRunStore.ts";
 
@@ -66,8 +67,22 @@ export const layer = Layer.effect(
     const fileSystem = yield* FileSystem.FileSystem;
     const path = yield* Path.Path;
     const git = (cwd: string, args: ReadonlyArray<string>) => gitOutput(runner, cwd, args);
-    const worktreeDiff = (worktree: string, base: string) =>
-      worktreeDiffOf({ runner, fileSystem, path }, worktree, base);
+    // A task can repoint its worktree's `.git` inside its container (D49); git here reads the
+    // folders the server made for it.
+    const worktreeDiff = (root: string, worktree: string, base: string) =>
+      taskGitOf(root, worktree).pipe(
+        Effect.orElseSucceed(() => null),
+        Effect.flatMap((taskGit) =>
+          worktreeDiffOf(
+            { runner, fileSystem, path },
+            worktree,
+            base,
+            taskGit === null ? {} : taskGitEnv(taskGit, worktree),
+          ),
+        ),
+        Effect.provideService(FileSystem.FileSystem, fileSystem),
+        Effect.provideService(Path.Path, path),
+      );
     return FactoryChanges.of({
       read: Effect.fn("FactoryChanges.read")(function* (project, number) {
         const task = yield* store.getTaskByNumber(project.projectId, number).pipe(Effect.orDie);
@@ -99,7 +114,7 @@ export const layer = Layer.effect(
             .pipe(Effect.orElseSucceed(() => false)));
         const live =
           range !== null && worktree !== null && hasWorktree
-            ? yield* worktreeDiff(worktree, task.value.baseBranch)
+            ? yield* worktreeDiff(project.workspaceRoot, worktree, task.value.baseBranch)
             : null;
         const numstat =
           live !== null
@@ -217,10 +232,12 @@ export const worktreeDiffOf = Effect.fn("FactoryChanges.worktreeDiff")(function*
   },
   worktree: string,
   base: string,
+  /** Which git folders to use, when the worktree's own `.git` pointer is not to be trusted. */
+  gitEnv: Readonly<Record<string, string>> = {},
 ) {
   const { runner, fileSystem, path } = tools;
   const git = (args: ReadonlyArray<string>, options?: Parameters<typeof gitOutput>[3]) =>
-    gitOutput(runner, worktree, args, options);
+    gitOutput(runner, worktree, args, { ...options, env: { ...gitEnv, ...options?.env } });
   const mergeBase = (yield* git(["merge-base", base, "HEAD"]))?.trim();
   if (mergeBase === undefined || mergeBase.length === 0) return null;
   const scratch = yield* fileSystem
