@@ -80,6 +80,30 @@ const splitByWriteAccess = Effect.fn("FactoryForge.splitByWriteAccess")(function
   return { comments: writers, outside };
 });
 
+/** GitHub's own answer for a commenter; anything else (another forge, an error) is no access. */
+const gitHubWriteAccess =
+  (runner: ProcessRunner["Service"]) =>
+  (host: string | undefined, repository: string) =>
+  (login: string) =>
+    runner
+      .run({
+        command: "gh",
+        args: [
+          "api",
+          ...(host === undefined || host === "github.com" ? [] : ["--hostname", host]),
+          `repos/${repository}/collaborators/${encodeURIComponent(login)}/permission`,
+          "--jq",
+          ".permission",
+        ],
+        timeout: "20 seconds",
+      })
+      .pipe(
+        Effect.map(
+          (output) => Number(output.code ?? 1) === 0 && WRITE_PERMISSIONS.has(output.stdout.trim()),
+        ),
+        Effect.orElseSucceed(() => false),
+      );
+
 /** T3's own source control: `commit_push_pr` on the worktree, then the PR service to read it. */
 export const layer = Layer.effect(
   FactoryForge,
@@ -87,28 +111,7 @@ export const layer = Layer.effect(
     const git = yield* GitWorkflow.GitWorkflowService;
     const manager = yield* GitManager.GitManager;
     const pullRequests = yield* PullRequests.PullRequestService;
-    const runner = yield* ProcessRunner;
-    // GitHub's own answer for the commenter; anything else (another forge, an error) is no access.
-    const canWrite = (host: string | undefined, repository: string) => (login: string) =>
-      runner
-        .run({
-          command: "gh",
-          args: [
-            "api",
-            ...(host === undefined || host === "github.com" ? [] : ["--hostname", host]),
-            `repos/${repository}/collaborators/${encodeURIComponent(login)}/permission`,
-            "--jq",
-            ".permission",
-          ],
-          timeout: "20 seconds",
-        })
-        .pipe(
-          Effect.map(
-            (output) =>
-              Number(output.code ?? 1) === 0 && WRITE_PERMISSIONS.has(output.stdout.trim()),
-          ),
-          Effect.orElseSucceed(() => false),
-        );
+    const canWrite = gitHubWriteAccess(yield* ProcessRunner);
     const refOf = (projectId: ProjectId, pullRequest: PullRequestOpened) => {
       const match = PULL_URL.exec(pullRequest.url);
       return {
@@ -223,6 +226,8 @@ interface FakeState {
   readonly pullRequests: Array<FakePullRequest>;
   /** Logins without write access to the repository; everyone else has it. */
   readonly readers?: ReadonlyArray<string>;
+  /** A GitHub repository (`owner/name`) whose real permissions decide who has write access. */
+  readonly repository?: string;
 }
 
 const stateText = (state: FakeState) => JSON.stringify(state, null, 2);
@@ -329,7 +334,9 @@ export const layerFake = (file: string | null) =>
             state: found.state,
             ...(yield* splitByWriteAccess(
               found.comments.filter((comment) => !known.has(comment.id)),
-              (login) => Effect.succeed(!readers.has(login)),
+              state.repository === undefined
+                ? (login) => Effect.succeed(!readers.has(login))
+                : gitHubWriteAccess(runner)(undefined, state.repository),
             )),
           };
         }),
