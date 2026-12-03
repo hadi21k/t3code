@@ -1,6 +1,8 @@
 import {
   type EnvironmentId,
   FACTORY_COORDINATOR_STAGE,
+  FACTORY_REPORT_DAYS,
+  type FactoryReportDays,
   type FactoryFailureReason,
   type FactoryReports,
   type FactoryWaitKind,
@@ -10,9 +12,10 @@ import { formatDuration } from "@t3tools/shared/orchestrationTimingCopy";
 import { formatPercent, formatTokens, formatUsd } from "@t3tools/shared/usageFormat";
 import { SquareKanbanIcon } from "lucide-react";
 import { msg, T, useGT, useLocale, useMessages, Var } from "gt-react";
-import type { ReactNode } from "react";
+import { type ReactNode, useState } from "react";
 
 import { figureClass, Metric } from "~/components/usage/Metric";
+import { UsagePeriodToggle } from "~/components/usage/UsagePeriodToggle";
 import { UsageShareBar } from "~/components/usage/UsageShareBar";
 import { Button } from "~/components/ui/button";
 import {
@@ -87,22 +90,33 @@ function FactoryReportsReady({
   readonly projectId: ProjectId;
 }) {
   const gt = useGT();
-  const reports = useFactoryQuery(factory.reports({ environmentId, input: { projectId } }));
+  const [days, setDays] = useState<FactoryReportDays>(30);
+  const reports = useFactoryQuery(factory.reports({ environmentId, input: { projectId, days } }));
   return (
     <FactoryPage
       target={target}
       page={crumb}
       width="wide"
       headerActions={
-        <Button
-          size="icon-sm"
-          variant="ghost-muted"
-          aria-label={gt("Refresh")}
-          onClick={reports.refresh}
-          disabled={reports.isPending}
-        >
-          <RefreshIcon size="md" refreshing={reports.isPending} />
-        </Button>
+        <>
+          <UsagePeriodToggle
+            label={gt("Reports period")}
+            value={days}
+            onValueChange={(next) => {
+              const known = FACTORY_REPORT_DAYS.find((option) => option === next);
+              if (known !== undefined) setDays(known);
+            }}
+          />
+          <Button
+            size="icon-sm"
+            variant="ghost-muted"
+            aria-label={gt("Refresh")}
+            onClick={reports.refresh}
+            disabled={reports.isPending}
+          >
+            <RefreshIcon size="md" refreshing={reports.isPending} />
+          </Button>
+        </>
       }
     >
       <FactoryReportsContent reports={reports} />
@@ -192,10 +206,14 @@ function FactoryReportsView({
               <T>No finished runs</T>
             </EmptyTitle>
             <EmptyDescription>
-              {gt(
-                "Reports fill in as tasks run. Nothing ended in this project in the last {days} days.",
-                { days: reports.days },
-              )}
+              {reports.days === 1
+                ? gt(
+                    "Reports fill in as tasks run. Nothing ended in this project in the past 24 hours.",
+                  )
+                : gt(
+                    "Reports fill in as tasks run. Nothing ended in this project in the last {days} days.",
+                    { days: reports.days },
+                  )}
             </EmptyDescription>
           </EmptyHeader>
         </Empty>
@@ -244,10 +262,14 @@ function FactoryReportsView({
           {usd(reports.cost.usd)}
         </p>
         <p className="text-xs text-muted-foreground">
-          {gt("{count, plural, one {# task run} other {# task runs}} in the last {days} days", {
-            count: reports.runs,
-            days: reports.days,
-          })}
+          {reports.days === 1
+            ? gt("{count, plural, one {# task run} other {# task runs}} in the past 24 hours", {
+                count: reports.runs,
+              })
+            : gt("{count, plural, one {# task run} other {# task runs}} in the last {days} days", {
+                count: reports.runs,
+                days: reports.days,
+              })}
           {` · ${gt("API estimate")}`}
           {reports.cost.pending > 0
             ? ` · ${gt(

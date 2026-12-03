@@ -95,6 +95,7 @@ export class FactoryRpc extends Context.Service<
     /** The board's reports from the run record (D40), over the board's window. */
     readonly reports: (input: {
       readonly projectId: ProjectId;
+      readonly days?: number;
     }) => Effect.Effect<FactoryReports, FactoryRequestError>;
     readonly saveDefinition: (
       input: FactoryDefinitionSaveInput,
@@ -427,7 +428,7 @@ const make = Effect.gen(function* () {
     reports: Effect.fn("FactoryRpc.reports")(function* (input) {
       yield* readableSetup(input.projectId);
       return yield* record
-        .reports(input.projectId, FactoryBoard.OWNER_STOP_DAYS)
+        .reports(input.projectId, input.days ?? FactoryBoard.OWNER_STOP_DAYS)
         .pipe(Effect.orDie);
     }),
     saveDefinition: Effect.fn("FactoryRpc.saveDefinition")(function* (input, session) {

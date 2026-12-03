@@ -8,6 +8,7 @@ import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Path from "effect/Path";
 import * as SqlClient from "effect/sql/SqlClient";
+import * as TestClock from "effect/testing/TestClock";
 
 import * as ServerConfig from "../../config.ts";
 import { runMigrations } from "../../persistence/Migrations.ts";
@@ -363,6 +364,14 @@ describe("FactoryRunRecord", () => {
             ],
           },
         );
+
+        // The window counts back from now: the run ended at 10:04, so a day later it has left the
+        // past 24 hours and is still in the past 7 days.
+        yield* TestClock.setTime(Date.parse(at("09:00:00").replace("12-03", "12-04")));
+        assert.strictEqual((yield* record.reports("project-1", 1)).runs, 1);
+        yield* TestClock.setTime(Date.parse(at("11:00:00").replace("12-03", "12-04")));
+        assert.strictEqual((yield* record.reports("project-1", 1)).runs, 0);
+        assert.strictEqual((yield* record.reports("project-1", 7)).runs, 1);
       }),
     ),
   );

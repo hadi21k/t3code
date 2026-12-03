@@ -167,7 +167,15 @@ export type FactoryFailureReason = typeof FactoryFailureReason.Type;
 /** The run record's stage key for coordinator turns; no stage name can take it. */
 export const FACTORY_COORDINATOR_STAGE = "@coordinator";
 
-export const FactoryReportsInput = Schema.Struct({ projectId: ProjectId });
+/** The windows the reports read, as the Usage page offers them: the past 24 hours to 90 days. */
+export const FACTORY_REPORT_DAYS = [1, 7, 30, 90] as const;
+export type FactoryReportDays = (typeof FACTORY_REPORT_DAYS)[number];
+
+export const FactoryReportsInput = Schema.Struct({
+  projectId: ProjectId,
+  /** Days back from now; 30 when left out. */
+  days: Schema.optional(Schema.Literals(FACTORY_REPORT_DAYS)),
+});
 export type FactoryReportsInput = typeof FactoryReportsInput.Type;
 
 /** The board's reports over its window, read from the run record (D40). */
