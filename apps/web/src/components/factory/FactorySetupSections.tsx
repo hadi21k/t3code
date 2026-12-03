@@ -10,6 +10,7 @@ import {
   type FactoryYamlEdit,
   FACTORY_PROJECT_PATH,
   editFactoryYaml,
+  factoryDockerRunOf,
   factoryChecksNameOf,
   factoryWorkflowPath,
   readFactoryChecks,
@@ -664,6 +665,13 @@ export function FactoryChecksSection(
   const gt = useGT();
   const apply = useApplyEdits(props);
   const [editing, setEditing] = useState<CheckEditing | null>(null);
+  const checkStatusOf = (command: FactoryCheckCommand) => {
+    const docker = factoryDockerRunOf(command.run);
+    const time =
+      command.timeout === "" ? null : gt("Time limit: {timeout}", { timeout: command.timeout });
+    const where = docker === null ? null : gt("Runs in Docker: {image}", { image: docker.image });
+    return time === null && where === null ? undefined : [where, time].filter(Boolean).join(" · ");
+  };
   const checkFiles = props.files.filter((file) => factoryChecksNameOf(file.path) !== null);
   const failedOnBase = props.failedOnBase ?? [];
   if (checkFiles.length === 0)
@@ -727,17 +735,15 @@ export function FactoryChecksSection(
                 title={command.name}
                 description={
                   <>
-                    <span className="break-all font-mono">{command.run}</span>
+                    <span className="break-all font-mono">
+                      {factoryDockerRunOf(command.run)?.run ?? command.run}
+                    </span>
                     {command.source === "" ? null : (
                       <span className="mt-0.5 block">{command.source}</span>
                     )}
                   </>
                 }
-                status={
-                  command.timeout === ""
-                    ? undefined
-                    : gt("Time limit: {timeout}", { timeout: command.timeout })
-                }
+                status={checkStatusOf(command)}
                 control={
                   <>
                     <Switch

@@ -5,6 +5,7 @@
  * anything being installed into the project.
  */
 
+import { factoryDockerRun as inDocker } from "@t3tools/shared/factorySetupFile";
 import { parse as parseYaml } from "yaml";
 
 /** What the starter read from the project's base branch. */
@@ -441,21 +442,6 @@ export function draftChecks(facts: ProjectFacts): ReadonlyArray<DraftCheck> {
   return checks.slice(0, MAX_CHECKS);
 }
 
-const shellQuote = (text: string) => `'${text.replaceAll("'", `'\\''`)}'`;
-
-/**
- * The command as an instance without the check's tool runs it: in the tool's image, in the same
- * folder, its files given back to the instance's user when it ends (D37). The project is not
- * changed and nothing is installed on the instance.
- */
-export const inDocker = (image: string, run: string) =>
-  [
-    'docker run --rm -e FACTORY_OWNER="$(id -u):$(id -g)" -v "$PWD:$PWD" -w "$PWD"',
-    image,
-    "sh -c",
-    shellQuote(`${run}\nstatus=$?\nchown -R "$FACTORY_OWNER" "$PWD"\nexit $status`),
-  ].join(" ");
-
 /** A draft as the instance will run it: as written when it has the tool, else through Docker. */
 export const runnableOn = (
   check: DraftCheck,
@@ -466,3 +452,5 @@ export const runnableOn = (
   if (!instance.docker || check.image === null) return null;
   return { run: inDocker(check.image, check.run), inDocker: true };
 };
+
+export { inDocker };
