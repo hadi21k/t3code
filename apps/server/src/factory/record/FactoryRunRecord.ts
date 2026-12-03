@@ -89,6 +89,9 @@ const fileLineOf = (text: string) => {
 
 const SEVERITIES = ["high", "medium", "low"] as const;
 
+/** How long after a turn its cost is looked for; Claude writes it minutes after the turn. */
+const SETTLE_WINDOW_HOURS = 24;
+
 /** A pool place and the step it was taken for start within moments of each other. */
 const PLACE_TO_STEP_MS = 1_000;
 
@@ -743,6 +746,11 @@ export const layer = Layer.effect(
     );
 
     const settle = Effect.gen(function* () {
+      // A process that never ended cleanly never writes its cost; its turn keeps its tokens and
+      // stays pending rather than being read again forever.
+      const since = DateTime.formatIso(
+        DateTime.subtract(yield* DateTime.now, { hours: SETTLE_WINDOW_HOURS }),
+      );
       const pending = yield* sql<{
         readonly task_id: string;
         readonly run_id: string;
@@ -752,7 +760,7 @@ export const layer = Layer.effect(
         readonly ended_at: string;
       }>`
         SELECT task_id, run_id, step_name, thread_id, started_at, ended_at FROM factory_stage_runs
-        WHERE usage = 'pending' AND thread_id IS NOT NULL
+        WHERE usage = 'pending' AND thread_id IS NOT NULL AND ended_at >= ${since}
       `;
       for (const row of pending) {
         yield* writeUsage(
