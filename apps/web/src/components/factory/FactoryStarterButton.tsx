@@ -187,9 +187,11 @@ export function FactoryStarterApproval({
             title={command.name}
             description={
               <>
-                <span className="break-all font-mono">{command.run}</span>
+                <span className="block break-all whitespace-pre-wrap font-mono">{command.run}</span>
                 {command.fallback === undefined ? null : (
-                  <span className="mt-0.5 block break-all font-mono">{command.fallback}</span>
+                  <span className="mt-0.5 block break-all whitespace-pre-wrap font-mono">
+                    {command.fallback}
+                  </span>
                 )}
                 <span className="mt-0.5 block">{command.source}</span>
               </>
