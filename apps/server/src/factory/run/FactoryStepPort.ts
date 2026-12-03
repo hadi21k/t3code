@@ -157,8 +157,13 @@ export interface ReviewComment {
 
 export interface PullRequestLook {
   readonly state: "open" | "merged" | "closed";
-  /** Comments not in the `seen` list it was given. */
+  /** Comments not in the `seen` list it was given, from people with write access (D49). */
   readonly comments: ReadonlyArray<ReviewComment>;
+  /**
+   * New comments from people without write access to the repository: shown on the task, never
+   * sent to an agent. Absent in looks recorded before D49.
+   */
+  readonly outside?: ReadonlyArray<ReviewComment>;
 }
 
 export interface ApprovalRecord {

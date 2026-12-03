@@ -6,6 +6,7 @@ import * as Layer from "effect/Layer";
 import * as GitManager from "../../git/GitManager.ts";
 import * as GitWorkflow from "../../git/GitWorkflowService.ts";
 import * as PullRequests from "../../pullRequest/PullRequestService.ts";
+import { ProcessRunner } from "../../processRunner.ts";
 import * as FactoryForge from "./FactoryForge.ts";
 
 it.effect("opens a task's pull request against its base branch, as a draft when asked", () =>
@@ -40,6 +41,7 @@ it.effect("opens a task's pull request against its base branch, as a draft when 
         }),
       ),
       Layer.provide(Layer.mock(PullRequests.PullRequestService)({})),
+      Layer.provide(Layer.mock(ProcessRunner)({})),
     );
     const result = yield* Effect.gen(function* () {
       const forge = yield* FactoryForge.FactoryForge;
@@ -62,5 +64,76 @@ it.effect("opens a task's pull request against its base branch, as a draft when 
       [["develop", true, "The task's description."]],
     );
     assert.equal(result.number, 7);
+  }),
+);
+
+it.effect("comments from people without write access come back apart from the agents' work", () =>
+  Effect.gen(function* () {
+    const asked: Array<string> = [];
+    const permission: Record<string, string> = { owner: "admin", dev: "write", visitor: "read" };
+    const comment = (id: string, login: string | null) => ({
+      id,
+      author: login === null ? null : { login },
+      body: `comment ${id}`,
+      path: null,
+      url: `https://github.com/owner/repo/pull/7#${id}`,
+    });
+    const layer = FactoryForge.layer.pipe(
+      Layer.provide(Layer.mock(GitWorkflow.GitWorkflowService)({})),
+      Layer.provide(Layer.mock(GitManager.GitManager)({})),
+      Layer.provide(
+        Layer.mock(PullRequests.PullRequestService)({
+          detail: () => Effect.succeed({ state: "open" } as never),
+          activity: () =>
+            Effect.succeed({
+              comments: [
+                comment("c-1", "owner"),
+                comment("c-2", "visitor"),
+                comment("c-3", "dev"),
+                comment("c-4", null),
+                comment("c-5", "visitor"),
+              ],
+              reviewThreads: [],
+            } as never),
+        }),
+      ),
+      Layer.provide(
+        Layer.mock(ProcessRunner)({
+          run: (input) => {
+            const route = input.args?.[1] ?? "";
+            asked.push(route);
+            const login = /collaborators\/([^/]+)\/permission/.exec(route)?.[1];
+            const answer = login === undefined ? undefined : permission[login];
+            return Effect.succeed({
+              stdout: answer === undefined ? "" : `${answer}\n`,
+              stderr: answer === undefined ? "Not Found" : "",
+              code: answer === undefined ? 1 : 0,
+            } as never);
+          },
+        }),
+      ),
+    );
+    const look = yield* Effect.gen(function* () {
+      const forge = yield* FactoryForge.FactoryForge;
+      return yield* forge.look(
+        ProjectId.make("project-1"),
+        { number: 7, url: "https://github.com/owner/repo/pull/7", commit: null, pushed: true },
+        [],
+      );
+    }).pipe(Effect.provide(layer));
+    assert.deepEqual(
+      look.comments.map((c) => c.id),
+      ["c-1", "c-3"],
+    );
+    assert.deepEqual(
+      (look.outside ?? []).map((c) => c.id),
+      ["c-2", "c-4", "c-5"],
+    );
+    // GitHub is asked about the repository, once per person.
+    assert.deepEqual(asked, [
+      "repos/owner/repo/collaborators/owner/permission",
+      "repos/owner/repo/collaborators/visitor/permission",
+      "repos/owner/repo/collaborators/dev/permission",
+    ]);
   }),
 );

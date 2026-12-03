@@ -54,6 +54,32 @@ const failed = (operation: string) => (cause: unknown) =>
 
 const PULL_URL = /^https?:\/\/([^/]+)\/(.+)\/(?:pull|merge_requests|pull-requests)\/(\d+)/;
 
+/** GitHub's repository permissions that include write access (`collaborators/{user}/permission`). */
+const WRITE_PERMISSIONS = new Set(["admin", "maintain", "write"]);
+
+/**
+ * Splits new comments into those from people with write access, which become agent work, and the
+ * rest, which are only shown on the task (D49). A comment with no known author has no access.
+ */
+const splitByWriteAccess = Effect.fn("FactoryForge.splitByWriteAccess")(function* (
+  comments: ReadonlyArray<ReviewComment>,
+  canWrite: (login: string) => Effect.Effect<boolean>,
+) {
+  const answers = new Map<string, boolean>();
+  const writers: Array<ReviewComment> = [];
+  const outside: Array<ReviewComment> = [];
+  for (const comment of comments) {
+    const login = comment.author;
+    let writes = false;
+    if (login !== null) {
+      writes = answers.get(login) ?? (yield* canWrite(login));
+      answers.set(login, writes);
+    }
+    (writes ? writers : outside).push(comment);
+  }
+  return { comments: writers, outside };
+});
+
 /** T3's own source control: `commit_push_pr` on the worktree, then the PR service to read it. */
 export const layer = Layer.effect(
   FactoryForge,
@@ -61,6 +87,28 @@ export const layer = Layer.effect(
     const git = yield* GitWorkflow.GitWorkflowService;
     const manager = yield* GitManager.GitManager;
     const pullRequests = yield* PullRequests.PullRequestService;
+    const runner = yield* ProcessRunner;
+    // GitHub's own answer for the commenter; anything else (another forge, an error) is no access.
+    const canWrite = (host: string | undefined, repository: string) => (login: string) =>
+      runner
+        .run({
+          command: "gh",
+          args: [
+            "api",
+            ...(host === undefined || host === "github.com" ? [] : ["--hostname", host]),
+            `repos/${repository}/collaborators/${encodeURIComponent(login)}/permission`,
+            "--jq",
+            ".permission",
+          ],
+          timeout: "20 seconds",
+        })
+        .pipe(
+          Effect.map(
+            (output) =>
+              Number(output.code ?? 1) === 0 && WRITE_PERMISSIONS.has(output.stdout.trim()),
+          ),
+          Effect.orElseSucceed(() => false),
+        );
     const refOf = (projectId: ProjectId, pullRequest: PullRequestOpened) => {
       const match = PULL_URL.exec(pullRequest.url);
       return {
@@ -142,11 +190,12 @@ export const layer = Layer.effect(
               url: comment.url,
             })),
           );
+        const fresh = [...conversation, ...threads].filter(
+          (comment) => !known.has(comment.id) && comment.body.trim().length > 0,
+        );
         return {
           state: detail.state,
-          comments: [...conversation, ...threads].filter(
-            (comment) => !known.has(comment.id) && comment.body.trim().length > 0,
-          ),
+          ...(yield* splitByWriteAccess(fresh, canWrite(ref.host, ref.repository))),
         };
       }),
     });
@@ -172,6 +221,8 @@ export interface FakePullRequest {
 interface FakeState {
   next: number;
   readonly pullRequests: Array<FakePullRequest>;
+  /** Logins without write access to the repository; everyone else has it. */
+  readonly readers?: ReadonlyArray<string>;
 }
 
 const stateText = (state: FakeState) => JSON.stringify(state, null, 2);
@@ -273,9 +324,13 @@ export const layerFake = (file: string | null) =>
             });
           }
           const known = new Set(seen);
+          const readers = new Set(state.readers ?? []);
           return {
             state: found.state,
-            comments: found.comments.filter((comment) => !known.has(comment.id)),
+            ...(yield* splitByWriteAccess(
+              found.comments.filter((comment) => !known.has(comment.id)),
+              (login) => Effect.succeed(!readers.has(login)),
+            )),
           };
         }),
       });

@@ -1098,6 +1098,20 @@ export const factoryTask = (port: FactoryStepPort["Service"], version: 1 | 2 | 3
               { returns: json<PullRequestLook>() },
               port_.lookPullRequest(p, opened, pos.seen),
             );
+            // Shown on the task and never sent to an agent (D49).
+            for (const comment of look.outside ?? []) {
+              yield* event(p, run.id, `ev:pr:outside:${comment.id}`, {
+                kind: "pr.comment.outside",
+                actor: "factory",
+                data: {
+                  number: opened.number,
+                  author: comment.author,
+                  url: comment.url,
+                  excerpt: comment.body.trim().split("\n")[0]?.slice(0, 160) ?? "",
+                },
+              });
+              pos.seen.push(comment.id);
+            }
             if (look.state !== "open" || look.comments.length > 0) break;
           }
           if (look.state === "merged") {
