@@ -66,6 +66,23 @@ export function factoryAgentsOf(
     .toSorted((a, b) => (a.name < b.name ? -1 : 1));
 }
 
+/**
+ * The version number the owner sees for a setup: the first save that had it. Every save is a
+ * version of its own, and a task names the setup it started with by this number.
+ */
+export function setupVersionNumber(
+  entries: ReadonlyArray<{ readonly number: number; readonly version: { readonly hash: string } }>,
+  version: { readonly hash: string },
+): number | null {
+  return entries.reduce<number | null>(
+    (first, entry) =>
+      entry.version.hash === version.hash && (first === null || entry.number < first)
+        ? entry.number
+        : first,
+    null,
+  );
+}
+
 /** A setup file named in the owner's words, for the text view's file list. */
 export function factorySetupFileLabel(path: string, resolve: MessageResolver): string {
   const skill = /^skills\/([^/]+)\//.exec(path)?.[1];

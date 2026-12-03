@@ -82,6 +82,7 @@ import {
   openFactoryTaskPullRequest,
 } from "./FactoryTaskThreadPanel";
 import { FactoryTaskWork, useFactoryTaskChanges } from "./FactoryTaskChanges";
+import { setupVersionNumber } from "./factorySetup.logic";
 import { FactoryWarningLine } from "./FactoryWarningLine";
 import { FactoryTaskAttachments } from "./FactoryTaskFiles";
 import { factoryFailureToast } from "./factoryToast";
@@ -223,6 +224,10 @@ function FactoryTask({
   // A number no task could have is not asked for; it is shown as not found.
   const page = useFactoryQuery(
     number > 0 ? factory.task({ environmentId, input: { projectId, number } }) : null,
+  );
+  // The setup's versions number every save; a task names the first that had its setup.
+  const setupHistory = useFactoryQuery(
+    factory.definitionHistory({ environmentId, input: { projectId } }),
   );
   const canOperate = useAtomValue(factory.moveTask.permissionAtom(environmentId));
   const moveTask = useAtomCommand(factory.moveTask, {
@@ -498,7 +503,11 @@ function FactoryTask({
       gt("Setup", { $context: "the factory setup version a task uses" }),
       task.definition === null
         ? gt("No working setup yet")
-        : gt("Version {ordinal}", { ordinal: task.definition.ordinal }),
+        : setupVersionNumber(setupHistory.data?.entries ?? [], task.definition) === null
+          ? gt("Version {ordinal}", { ordinal: task.definition.ordinal })
+          : gt("Version {number}", {
+              number: setupVersionNumber(setupHistory.data?.entries ?? [], task.definition),
+            }),
     ],
     [gt("Instance", { $context: "the server that runs the factory" }), task.instanceLabel],
   ];

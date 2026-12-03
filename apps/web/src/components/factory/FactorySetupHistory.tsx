@@ -27,6 +27,7 @@ import {
   factoryProblemArea,
   factoryProblemText,
   factorySetupFileLabel,
+  setupVersionNumber,
 } from "./factorySetup.logic";
 import {
   factorySetupChanges,
@@ -108,9 +109,7 @@ export function FactorySetupImportButton({
       type: "success",
       title: gt("Setup imported"),
       description: result.value.current
-        ? gt("Version {ordinal} is now in use for new tasks.", {
-            ordinal: result.value.current.ordinal,
-          })
+        ? gt("New tasks start with the imported setup.")
         : undefined,
     });
     onImported();
@@ -198,7 +197,7 @@ export function FactorySetupHistory({
     if (result._tag === "Failure") {
       const failed = squashAtomCommandFailure(result) as { readonly reason?: string } | null;
       factoryFailureToast(
-        gt("Could not return to version {ordinal}", { ordinal: entry.version.ordinal }),
+        gt("Could not return to version {number}", { number: entry.number }),
         failed?.reason === "save-conflict"
           ? gt("The setup changed since this page loaded it. Reload, then try again.")
           : result,
@@ -208,8 +207,8 @@ export function FactorySetupHistory({
     }
     toastManager.add({
       type: "success",
-      title: gt("Version {ordinal} is now in use for new tasks.", {
-        ordinal: entry.version.ordinal,
+      title: gt("New tasks start with the setup of version {number}.", {
+        number: entry.number,
       }),
       description: gt("Tasks already started keep the version they started with."),
     });
@@ -283,7 +282,7 @@ export function FactorySetupHistory({
               title={
                 <span className="inline-flex items-center gap-2">
                   <T>
-                    Version <Var>{entry.version.ordinal}</Var>
+                    Version <Var>{entry.number}</Var>
                   </T>
                   {entry === current ? (
                     <Badge variant="success">
@@ -292,6 +291,12 @@ export function FactorySetupHistory({
                   ) : null}
                 </span>
               }
+              status={(() => {
+                const first = firstWithSetup(entries, entry);
+                return first === entry.number
+                  ? undefined
+                  : gt("The same setup as version {number}.", { number: first });
+              })()}
               description={
                 <span>
                   {m(HOW[entry.kind])} · <RelativeTime timestamp={entry.at} />
@@ -336,6 +341,17 @@ export function FactorySetupHistory({
   );
 }
 
+/**
+ * The first version that had this version's setup. Every save is a version of its own; one that
+ * brings back an earlier setup (a switch flipped back, a return) says which.
+ */
+function firstWithSetup(
+  entries: ReadonlyArray<FactorySetupHistoryEntry>,
+  entry: Pick<FactorySetupHistoryEntry, "number" | "version">,
+): number {
+  return setupVersionNumber(entries, entry.version) ?? entry.number;
+}
+
 /** A version's changed files as the parts of the setup they belong to, one row per part. */
 function changesByPart(
   changes: ReadonlyArray<{
@@ -371,7 +387,7 @@ function FactorySetupVersionChanges({
   );
   const data = version.data;
   const changes = data === null ? [] : factorySetupChanges(data.previousFiles, data.files);
-  const title = gt("Changes in version {ordinal}", { ordinal: entry.version.ordinal });
+  const title = gt("Changes in version {number}", { number: entry.number });
   return (
     <SettingsSection title={title}>
       {data === null ? (
