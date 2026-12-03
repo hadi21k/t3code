@@ -7,6 +7,7 @@ import {
   factoryPermissionThread,
   factoryQuestionChoices,
   factoryQuestionSource,
+  factoryTaskEnvironmentName,
 } from "./factoryTask.logic";
 
 const question = (
@@ -144,5 +145,23 @@ describe("factoryPermissionThread", () => {
         pipeline,
       )?.threadId,
     ).toBe("t-1");
+  });
+});
+
+describe("factoryTaskEnvironmentName", () => {
+  // The server once named itself by its host, which in a container is a machine id.
+  const hostId = "ca3f52c6222c";
+  const server = { environmentId: "env-1", label: "server" };
+
+  it("shows nothing with one environment, so the raw host id never reaches the page", () => {
+    expect(factoryTaskEnvironmentName("env-1", [server])).toBeNull();
+    expect(factoryTaskEnvironmentName("env-1", [])).toBeNull();
+  });
+
+  it("names the task's environment as T3 Code does when there are several", () => {
+    const laptop = { environmentId: "env-2", label: "Laptop" };
+    expect(factoryTaskEnvironmentName("env-1", [server, laptop])).toBe("server");
+    expect(factoryTaskEnvironmentName("env-1", [server, laptop])).not.toBe(hostId);
+    expect(factoryTaskEnvironmentName("env-3", [server, laptop])).toBeNull();
   });
 });

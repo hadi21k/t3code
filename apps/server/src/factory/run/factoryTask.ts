@@ -11,6 +11,7 @@ import * as Schema from "effect/Schema";
 import {
   sleep,
   step,
+  StepFailed,
   stop,
   subject,
   tags,
@@ -129,6 +130,22 @@ export const factoryTask = (port: FactoryStepPort["Service"], version: 1 | 2 | 3
   const gated = version >= 4;
   const event = (p: FactoryRunPayload, runId: string, name: string, write: FactoryEventWrite) =>
     step(name, { returns: nothing }, port.event(p, runId, name, write));
+  /** The task's container for `stage`, entered on every replay; a failure pauses the run. */
+  const isolate = (
+    p: FactoryRunPayload,
+    runId: string,
+    stage: string,
+    kind: "agent" | "coordinator" | "fixer",
+    worktree: string,
+    setup: RunSetup,
+  ) =>
+    port
+      .isolate(p, runId, stage, kind, worktree, setup)
+      .pipe(
+        Effect.mapError(
+          (error) => new StepFailed({ step: `container:${kind}:${stage}`, reason: error.message }),
+        ),
+      );
 
   /**
    * Asks the owner and passes only on the factory's own approval row for that asking. An answer
@@ -168,6 +185,8 @@ export const factoryTask = (port: FactoryStepPort["Service"], version: 1 | 2 | 3
           ...(question.data as object),
         },
       });
+      // The task leaves its running state: its container stops until the next stage (D49).
+      yield* port.pause(p);
       const answered = yield* ask(asking, {
         title: question.title,
         kind: question.kind,
@@ -295,6 +314,13 @@ export const factoryTask = (port: FactoryStepPort["Service"], version: 1 | 2 | 3
         { returns: json<StageLaunch>() },
         port.launch(p, definition, definition.coordinatorAgent, setup, "coordinator"),
       );
+      // On a sealed instance the coordinator reads from inside the task's container, in its
+      // worktree, like every other agent of the task (D49); elsewhere from the project root.
+      const contained =
+        launch.blocked === null && setup.sealed === true ? yield* worktreeOf(p, setup, pos) : null;
+      if (contained !== null) {
+        yield* isolate(p, runId, "coordinator", "coordinator", contained, setup);
+      }
       // A coordinator that cannot start counts as a refused move (tech-spec 6.1), so the
       // default next stage still comes after three.
       const proposed =
@@ -323,7 +349,14 @@ export const factoryTask = (port: FactoryStepPort["Service"], version: 1 | 2 | 3
                 interactionMode: launch.interactionMode,
                 agentProfile: launch.agentProfile,
                 toolOverrides: launch.toolOverrides,
-                workspace: { type: "root" as const },
+                workspace:
+                  contained === null
+                    ? { type: "root" as const }
+                    : {
+                        type: "existing_worktree" as const,
+                        worktreePath: contained,
+                        branch: setup.branch,
+                      },
               }),
             );
       const move = proposed.outcome === "done" ? proposed.value : null;
@@ -494,6 +527,7 @@ export const factoryTask = (port: FactoryStepPort["Service"], version: 1 | 2 | 3
       });
     }
     const worktree = yield* worktreeOf(p, setup, pos);
+    yield* isolate(p, runId, stage.name, "agent", worktree, setup);
     const briefFor = (onThread: boolean) =>
       buildBrief({
         definition,
@@ -714,6 +748,9 @@ export const factoryTask = (port: FactoryStepPort["Service"], version: 1 | 2 | 3
       data: { stage: stage.name, title: stage.title, round: k },
     });
     const worktree = yield* worktreeOf(p, setup, pos);
+    if (launch.blocked === null) {
+      yield* isolate(p, runId, stage.name, "fixer", worktree, setup);
+    }
     const failures = pos.history
       .filter((record) => record.stage === stage.name && record.outcome !== "pass")
       .slice(-3);
@@ -1098,6 +1135,8 @@ export const factoryTask = (port: FactoryStepPort["Service"], version: 1 | 2 | 3
           }
           pos.pullRequest = opened;
           if (!stage.watch) return { outcome: "opened" as const };
+          // Waiting on reviewers is not running: the container stops until a round of fixes.
+          yield* port_.pause(p);
           let look: PullRequestLook | null = null;
           for (let k = 1; ; k++) {
             yield* sleep(`pr:wait:${n}:${k}`, duration(setup.lookEvery));
@@ -1106,6 +1145,20 @@ export const factoryTask = (port: FactoryStepPort["Service"], version: 1 | 2 | 3
               { returns: json<PullRequestLook>() },
               port_.lookPullRequest(p, opened, pos.seen),
             );
+            // Shown on the task and never sent to an agent (D49).
+            for (const comment of look.outside ?? []) {
+              yield* event(p, run.id, `ev:pr:outside:${comment.id}`, {
+                kind: "pr.comment.outside",
+                actor: "factory",
+                data: {
+                  number: opened.number,
+                  author: comment.author,
+                  url: comment.url,
+                  excerpt: comment.body.trim().split("\n")[0]?.slice(0, 160) ?? "",
+                },
+              });
+              pos.seen.push(comment.id);
+            }
             if (look.state !== "open" || look.comments.length > 0) break;
           }
           if (look.state === "merged") {

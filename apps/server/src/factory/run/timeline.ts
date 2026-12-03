@@ -231,6 +231,15 @@ export function factoryRunEntryOf(
         text: `${comments} new review comment${comments === 1 ? "" : "s"} on #${num(data.number) ?? "?"}, back to Build (round ${num(data.round) ?? 1} of ${num(data.rounds) ?? 3})`,
       };
     }
+    case "pr.comment.outside": {
+      const excerpt = str(data.excerpt);
+      return {
+        ...base,
+        tone: "muted",
+        text: `Comment on #${num(data.number) ?? "?"} by ${str(data.author, "someone")}, who has no write access, not sent to an agent${excerpt.length === 0 ? "" : `: ${excerpt}`}`,
+        link: linkUrl,
+      };
+    }
     case "pr.pushed":
       return {
         ...base,

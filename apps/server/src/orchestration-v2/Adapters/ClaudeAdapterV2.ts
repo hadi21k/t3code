@@ -1828,6 +1828,7 @@ export const layerQueryRunner: Layer.Layer<
               name: "claude",
               threadId: input.threadId,
               env: queryOptions.env,
+              cwd: queryOptions.cwd,
             });
       const options =
         launch === undefined || launch.args.length === 0

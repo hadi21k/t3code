@@ -1424,6 +1424,13 @@ export const MAX_FACTORY_MAX_CONCURRENT_RUNS = 16;
 const FactoryMaxConcurrentRuns = Schema.Int.check(
   Schema.isBetween({ minimum: 1, maximum: MAX_FACTORY_MAX_CONCURRENT_RUNS }),
 );
+const DEFAULT_FACTORY_TASK_MEMORY_MB = 4096;
+const FactoryTaskMemoryMb = Schema.Int.check(Schema.isBetween({ minimum: 512, maximum: 262_144 }));
+const DEFAULT_FACTORY_TASK_CPUS = 2;
+const FactoryTaskCpus = Schema.Number.check(Schema.isBetween({ minimum: 0.25, maximum: 256 }));
+const FactoryOutboundAllowList = Schema.Array(Schema.String.check(Schema.isMaxLength(260))).check(
+  Schema.isMaxLength(500),
+);
 
 const UsageHistoryRetentionDays = Schema.Union([
   Schema.Int.check(Schema.isGreaterThan(0)),
@@ -1582,6 +1589,21 @@ export const ServerSettings = Schema.Struct({
   factoryCommitEmail: FactoryCommitText.pipe(Schema.withDecodingDefault(Effect.succeed(""))),
   /** The factory's Tool Room: tools described once for every project that opts in (D46). */
   factoryTools: FactoryTools.pipe(Schema.withDecodingDefault(Effect.succeed({}))),
+  /** Memory and CPUs each factory task's container may use on a sealed instance. */
+  factoryTaskMemoryMb: FactoryTaskMemoryMb.pipe(
+    Schema.withDecodingDefault(Effect.succeed(DEFAULT_FACTORY_TASK_MEMORY_MB)),
+  ),
+  factoryTaskCpus: FactoryTaskCpus.pipe(
+    Schema.withDecodingDefault(Effect.succeed(DEFAULT_FACTORY_TASK_CPUS)),
+  ),
+  /** On, factory tasks reach only the addresses in `factoryOutboundAllowList`. */
+  factoryOutboundAllowListEnabled: Schema.Boolean.pipe(
+    Schema.withDecodingDefault(Effect.succeed(false)),
+  ),
+  /** Hosts (`registry.npmjs.org`), domains (`*.github.com`), either with an optional `:port`. */
+  factoryOutboundAllowList: FactoryOutboundAllowList.pipe(
+    Schema.withDecodingDefault(Effect.succeed([])),
+  ),
   /** Beta: Claude and Codex predict the next prompt after completed turns. Codex follows a change at once; open Claude threads after they restart. */
   promptSuggestionsEnabled: Schema.Boolean.pipe(Schema.withDecodingDefault(Effect.succeed(false))),
   sidebarAutoSettleKeepPullRequests: Schema.Boolean.pipe(
@@ -2032,6 +2054,10 @@ export const ServerSettingsPatch = Schema.Struct({
   factoryCommitEmail: Schema.optionalKey(FactoryCommitText),
   /** Each entry replaces one tool; `null` removes it. Sensitive variables as in `mcpServers`. */
   factoryTools: Schema.optionalKey(Schema.Record(McpServerName, Schema.NullOr(FactoryToolSave))),
+  factoryTaskMemoryMb: Schema.optionalKey(FactoryTaskMemoryMb),
+  factoryTaskCpus: Schema.optionalKey(FactoryTaskCpus),
+  factoryOutboundAllowListEnabled: Schema.optionalKey(Schema.Boolean),
+  factoryOutboundAllowList: Schema.optionalKey(FactoryOutboundAllowList),
   promptSuggestionsEnabled: Schema.optionalKey(Schema.Boolean),
   backgroundActivity: Schema.optionalKey(
     Schema.Struct({
@@ -2178,6 +2204,11 @@ export function requiredScopesForServerSettingsPatch(
     ...(carriesProjectScripts(patch) ? [AuthOrchestrationOperateScope] : []),
     // Sealing lets unattended factory agents run with full access, which is a shell on the host.
     ...(patch.factorySealedInstance === undefined ? [] : [AuthTerminalOperateScope]),
+    // The allow-list is what unattended agents may reach: loosening it is the same kind of grant.
+    ...(patch.factoryOutboundAllowListEnabled === undefined &&
+    patch.factoryOutboundAllowList === undefined
+      ? []
+      : [AuthTerminalOperateScope]),
   ];
 }
 

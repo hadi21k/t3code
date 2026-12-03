@@ -49,6 +49,7 @@ docker run -d --name t3code --restart unless-stopped \
   --network container:t3code-docker \
   -v t3code-data:/data \
   -v t3code-docker-run:/var/run/t3-docker \
+  -e T3CODE_FACTORY_TASK_IMAGE=ghcr.io/hadi21k/t3code-server:sha-<commit> \
   ghcr.io/hadi21k/t3code-server:sha-<commit>
 ```
 
@@ -119,13 +120,33 @@ Settings → Labs → **Factory tasks at once** is how many factory tasks run at
 
 Settings → Labs → **Factory commit author** is the name and email on the factory's commits. Left empty, the first task fills it from the GitHub sign-in; with no sign-in either, commits use git's own identity on the server, or a placeholder author when git has none, so a task never stops over it.
 
+## Factory task containers
+
+On a sealed instance each factory task runs in a container of its own, started in the instance's Docker engine from the image `T3CODE_FACTORY_TASK_IMAGE` names: the same image and tag as the server, so a task has the same tools. The first task on a new engine pulls it, which takes a few minutes.
+
+- **What a task's container holds.** That task's worktree; the project's git objects and refs, where its commits go (the store's config, hooks and other worktrees' folders read-only); a folder of the task's own; a home of its own with copies of the git, GitHub and SSH settings from `/data/home`; the shared Claude folder, for the sign-in and the sessions the server resumes, with its `settings.json` read-only; and its skills and files read-only. Nothing else of `/data`: not another task's worktree, not the database. Its stage agents (Claude, run as a program), its coordinator and its checks run inside it; a stage set to another provider is stopped with a reason instead of running outside.
+- **Docker inside a task.** A task reaches the engine through a socket of its own that offers what builds, tests and Compose use and refuses the rest: privileged containers, host namespaces, devices, kernel settings, mounts outside the task's worktree and folder, and acting on containers, volumes, networks or execs another task made.
+- **Seeing them.** `docker exec t3code docker ps --filter label=t3code.factory.task` lists them, named `t3-factory-<task>`. A container stops while its task waits on you or on its pull request, starts again for the next stage, and is removed when the task's run ends. After a server restart, a task resumes in its container as its run resumes.
+- **Size.** Each container may use 4096 MB of memory and 2 CPUs by default. Change `factoryTaskMemoryMb` and `factoryTaskCpus` in `/data/t3/userdata/settings.json`; a container takes new limits when it is next made, at its task's next run.
+- **Restarting the engine** stops every task container and drops their network rules; both come back when each task's next stage starts.
+
+## Outbound traffic
+
+A task's container reaches the internet only through a proxy in the server, which records every address per task and stage; the list shows on the task page under Activity. Connections that do not go through the proxy are refused, apart from DNS to the configured resolvers and the server's own `localhost`. Containers a task starts through Docker, and the engine's own image pulls and builds, reach out directly and are not listed.
+
+Settings → Labs → **Only allowed addresses** (off by default) lets tasks reach only the addresses in **Allowed addresses**, one per line: a host (`registry.npmjs.org`), a domain and every name under it (`*.github.com`), either with `:port` to allow only that port. Refused attempts are listed on the task too. Build the list from what the tasks' pages show before turning it on.
+
+## Pull request comments
+
+The factory acts only on pull request comments from people with write access to the repository, as GitHub reports it for the instance's GitHub login. Anyone else's comment shows in the task's activity and is never sent to an agent.
+
 ## Factory setups
 
 Each project's factory setup (agents, workflow, checks, skills) is kept in the server's database, on the volume, with every version. A project whose repository has a `.factory/` folder gets that folder as its first version the first time the factory reads the project; after that the folder is never read, so editing or removing it changes nothing on the server. Change a setup on the project's Setup page; its History section shows each version, returns to an earlier one, and exports or imports a whole setup as one file, for a backup or to move it to another project or server.
 
 ## Factory tools
 
-Tools the factory's agents may use beyond what the image has (the tracker, a wiki, logs and metrics, a database, an internal API) are added once to the server's Tool Room: Settings → Factory with no project selected. Each tool says what it does, whether it can change anything, whether it reaches production and which systems it reaches. An MCP tool is one of T3 Code's own MCP servers: a new one is added there switched off for ordinary chats, and an MCP server the server already runs is described in place, keeping its command and keys. A command-line tool names a command on the server (install it in the image or with `sudo`); an internal API names its address. Their keys are kept in `userdata/secrets`, never in `settings.json`, a project's setup, a stage's brief or the record, and reach only the stages given the tool, as environment variables.
+Tools the factory's agents may use beyond what the image has (the tracker, a wiki, logs and metrics, a database, an internal API) are added once to the server's Tool Room: Settings → Factory with no project selected. Each tool says what it does, whether it can change anything, whether it reaches production and which systems it reaches. An MCP tool is one of T3 Code's own MCP servers: a new one is added there switched off for ordinary chats, and an MCP server the server already runs is described in place, keeping its command and keys. A command-line tool names a command on the server (install it in the image or with `sudo`); an internal API names its address. Their keys are kept in `userdata/secrets`, never in `settings.json`, a project's setup, a stage's brief or the record, and reach only the stages given the tool, as environment variables. On a sealed instance a stage runs in its task's container, so a tool's command or MCP server command must be in the image (or installed with `sudo`), and with **Only allowed addresses** on, a tool's address must be on the list.
 
 A project uses a tool by switching it on in its setup's Tools section. A read-only tool reaches every agent of that project; one that can change things reaches only the agents the project grants it to, and the others see it listed as granted elsewhere, with its server off and without its keys (a command-line tool or internal API that can change things must have a secret key for this reason, and two tools may not use the same key name). Helpers an agent launches work with that agent's tools, so grant a tool to the agent that runs the stage. A tool that reaches production is read-only by rule: give it keys that cannot write, since a change to production stays the owner's. Each stage's note lists its tools by name and one line, and Claude loads a tool's full description only when the agent searches for it.
 
@@ -150,6 +171,7 @@ docker run -d --name t3code --restart unless-stopped \
   --network container:t3code-docker \
   -v t3code-data:/data \
   -v t3code-docker-run:/var/run/t3-docker \
+  -e T3CODE_FACTORY_TASK_IMAGE=ghcr.io/hadi21k/t3code-server:sha-<new-commit> \
   ghcr.io/hadi21k/t3code-server:sha-<new-commit>
 ```
 
@@ -165,6 +187,7 @@ docker run -d --name t3code --restart unless-stopped \
   --network container:t3code-docker \
   -v t3code-data:/data \
   -v t3code-docker-run:/var/run/t3-docker \
+  -e T3CODE_FACTORY_TASK_IMAGE=ghcr.io/hadi21k/t3code-server:sha-<previous-commit> \
   ghcr.io/hadi21k/t3code-server:sha-<previous-commit>
 ```
 

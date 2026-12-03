@@ -1,4 +1,9 @@
-import { FactoryTaskId, ProjectId, ProviderInstanceId } from "@t3tools/contracts";
+import {
+  FactoryTaskId,
+  ProjectId,
+  ProviderDriverKind,
+  ProviderInstanceId,
+} from "@t3tools/contracts";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import * as Clock from "effect/Clock";
 import * as DateTime from "effect/DateTime";
@@ -8,12 +13,16 @@ import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Path from "effect/Path";
 import * as Schema from "effect/Schema";
+import * as SqlClient from "effect/sql/SqlClient";
 
 import * as ServerConfig from "../../config.ts";
 import * as ProjectStore from "../../orchestration-v2/ProjectStore.ts";
 import * as ProviderAdapterRegistry from "../../orchestration-v2/ProviderAdapterRegistry.ts";
 import { ProcessRunner } from "../../processRunner.ts";
 import * as ServerSettings from "../../serverSettings.ts";
+import { resolveAttachmentPath } from "../../attachmentStore.ts";
+import { TaskContainers } from "../containers/TaskContainers.ts";
+import { taskGitEnv, taskGitOf } from "../containers/taskGit.ts";
 import { FactoryStore } from "../FactoryStore.ts";
 import { FactoryTaskFiles } from "../FactoryTaskFiles.ts";
 import { FactoryRunRecord } from "../record/FactoryRunRecord.ts";
@@ -32,6 +41,7 @@ import {
 import {
   type BaselineRun,
   type CheckCommandResult,
+  type FactoryRunPayload,
   FactoryStepError,
   FactoryStepPort,
 } from "./FactoryStepPort.ts";
@@ -85,6 +95,7 @@ export const layer = Layer.effect(
     const config = yield* ServerConfig.ServerConfig;
     const projects = yield* ProjectStore.ProjectStoreV2;
     const adapters = yield* ProviderAdapterRegistry.ProviderAdapterRegistryV2;
+    const containers = yield* TaskContainers;
     const fileSystem = yield* FileSystem.FileSystem;
     const path = yield* Path.Path;
     const record = yield* FactoryRunRecord;
@@ -126,6 +137,19 @@ export const layer = Layer.effect(
       };
     });
 
+    /** The project's own checkout, whose git store the task's worktree belongs to. */
+    const rootOf = Effect.fn("FactoryStepPort.rootOf")(function* (p: FactoryRunPayload) {
+      const project = yield* projects.get(ProjectId.make(p.projectId)).pipe(
+        Effect.mapError(failed("read the project")),
+        // Also read from a run's body, where the engine reads integers as BigInt; its steps do not.
+        Effect.provideService(SqlClient.SafeIntegers, false),
+      );
+      if (Option.isNone(project)) {
+        return yield* new FactoryStepError({ operation: "read the project", detail: "it is gone" });
+      }
+      return project.value.workspaceRoot;
+    });
+
     const supportsProfiles = Effect.fn("FactoryStepPort.supportsProfiles")(function* (
       instanceId: string,
     ) {
@@ -133,6 +157,26 @@ export const layer = Layer.effect(
       if (Option.isNone(adapter)) return false;
       const capabilities = yield* adapter.value.getCapabilities().pipe(Effect.option);
       return Option.isSome(capabilities) && capabilities.value.tools.supportsAgentProfiles === true;
+    });
+
+    /**
+     * Claude's launch enters the task's container by its folder; no other provider's does, and
+     * neither does Claude set to a script, which the SDK runs through node directly.
+     */
+    const entersContainers = Effect.fn("FactoryStepPort.entersContainers")(function* (
+      instanceId: string | null,
+      instances: Readonly<Record<string, { readonly config?: unknown }>>,
+    ) {
+      if (instanceId === null) return false;
+      const adapter = yield* adapters.get(ProviderInstanceId.make(instanceId)).pipe(Effect.option);
+      if (Option.isNone(adapter)) return false;
+      if (adapter.value.driver !== ProviderDriverKind.make("claudeAgent")) return false;
+      const config = instances[instanceId]?.config;
+      const binary =
+        config !== null && typeof config === "object" && "binaryPath" in config
+          ? config.binaryPath
+          : undefined;
+      return !(typeof binary === "string" && /\.(m?js|jsx|tsx?)$/.test(binary.trim()));
     });
 
     /** Copies the agent's skills from the pinned version into a plugin folder outside the repository. */
@@ -177,18 +221,26 @@ export const layer = Layer.effect(
       const results: Array<CheckCommandResult> = [];
       for (const command of commands) {
         const started = yield* Clock.currentTimeMillis;
-        const output = yield* runner
-          .run({
-            command: windows ? "cmd" : "sh",
-            args: windows ? ["/c", command.run] : ["-c", command.run],
-            cwd: command.cwd === null ? cwd : path.join(cwd, command.cwd),
-            env: { ...environment, ...command.env },
-            extendEnv: false,
-            timeout: `${secondsOf(command.timeout, 600)} seconds`,
-            timeoutBehavior: "timedOutResult",
-            outputMode: "truncate",
-          })
-          .pipe(Effect.mapError(failed(`run the check command ${command.name}`)));
+        const output = windows
+          ? yield* runner
+              .run({
+                command: "cmd",
+                args: ["/c", command.run],
+                cwd: command.cwd === null ? cwd : path.join(cwd, command.cwd),
+                env: { ...environment, ...command.env },
+                extendEnv: false,
+                timeout: `${secondsOf(command.timeout, 600)} seconds`,
+                timeoutBehavior: "timedOutResult",
+                outputMode: "truncate",
+              })
+              .pipe(Effect.mapError(failed(`run the check command ${command.name}`)))
+          : // In the task's container when it has one (D49), on the server otherwise.
+            yield* containers.run({
+              command: command.run,
+              cwd: command.cwd === null ? cwd : path.join(cwd, command.cwd),
+              env: { ...environment, ...command.env },
+              timeoutSeconds: secondsOf(command.timeout, 600),
+            });
         const text = `${output.stdout}${output.stderr.length === 0 ? "" : `\n${output.stderr}`}`;
         const logPath = path.join(logs, `${prefix}-${command.name}.log`);
         yield* fileSystem
@@ -381,6 +433,22 @@ export const layer = Layer.effect(
             room: roomOf(current, instanceServers),
           },
         });
+        // A sealed instance runs every agent of a task in the task's container (D49); a provider
+        // that would run on the server instead is refused, never run uncontained.
+        if (
+          launch.blocked === null &&
+          current.factorySealedInstance &&
+          !(yield* entersContainers(
+            launch.model?.instanceId ?? instanceId,
+            current.providerInstances,
+          ))
+        ) {
+          return {
+            ...launch,
+            blocked:
+              "On this sealed instance each factory task runs in a container of its own, which only Claude stages enter, with Claude as a program rather than a script. Pick a Claude model for this agent, or set Claude's program in Providers.",
+          };
+        }
         // The coordinator only reads the record; a stage that does the work gets the note.
         if (role === "coordinator" || launch.blocked !== null) return launch;
         const stageFiles = yield* taskFiles.forStage(setup.attachments ?? []);
@@ -493,6 +561,15 @@ export const layer = Layer.effect(
       }),
       runChecks: Effect.fn("FactoryStepPort.runChecks")(
         function* (p, runId, step, worktree, check, definition) {
+          yield* containers.enter({
+            taskId: p.taskId,
+            runId,
+            stage: check,
+            kind: "check",
+            projectRoot: yield* rootOf(p),
+            worktree,
+            readOnly: [],
+          });
           const results = yield* runCommands(
             definition.checks[check] ?? [],
             worktree,
@@ -516,9 +593,22 @@ export const layer = Layer.effect(
       ),
       baselineChecks: Effect.fn("FactoryStepPort.baselineChecks")(
         function* (p, runId, worktree, check, definition, baseBranch) {
-          const git = (args: ReadonlyArray<string>, cwd = worktree) =>
+          const root = yield* rootOf(p);
+          // The worktree's own `.git` pointer is the task's to change; git here reads the folders
+          // the server made (D49), and makes and removes checkouts from the project itself.
+          const taskGit = yield* taskGitOf(root, worktree).pipe(
+            Effect.provideService(FileSystem.FileSystem, fileSystem),
+            Effect.provideService(Path.Path, path),
+            Effect.orElseSucceed(() => null),
+          );
+          const git = (args: ReadonlyArray<string>, inWorktree = true) =>
             runner
-              .run({ command: "git", args, cwd })
+              .run({
+                command: "git",
+                args,
+                cwd: inWorktree ? worktree : root,
+                ...(inWorktree && taskGit !== null ? { env: taskGitEnv(taskGit, worktree) } : {}),
+              })
               .pipe(Effect.mapError(failed(`run git ${args[0]}`)));
           const found = yield* git(["merge-base", "HEAD", baseBranch]);
           const commit = found.stdout.trim();
@@ -539,13 +629,27 @@ export const layer = Layer.effect(
           const kept = yield* fileSystem.readFileString(cached).pipe(Effect.option);
           const parsed = Option.flatMap(kept, decodeJson);
           if (Option.isSome(parsed)) return parsed.value as BaselineRun;
-          // A checkout of its own: the task's worktree is never moved off its branch.
-          const folder = path.join(factoryHome, "baselines", "worktrees", `${runId}-${check}`);
+          // A checkout of its own: the task's worktree is never moved off its branch. It sits in the
+          // task's own folder, which its container holds (D49).
+          const folder = path.join(
+            containers.scratchOf(p.taskId),
+            "baselines",
+            `${runId}-${check}`,
+          );
+          yield* containers.enter({
+            taskId: p.taskId,
+            runId,
+            stage: check,
+            kind: "baseline",
+            projectRoot: root,
+            worktree,
+            readOnly: [],
+          });
           yield* fileSystem
             .remove(folder, { recursive: true })
             .pipe(Effect.orElseSucceed(() => undefined));
-          yield* git(["worktree", "prune"]);
-          const added = yield* git(["worktree", "add", "--detach", folder, commit]);
+          yield* git(["worktree", "prune"], false);
+          const added = yield* git(["worktree", "add", "--detach", folder, commit], false);
           if (Number(added.code ?? 1) !== 0) {
             return yield* new FactoryStepError({
               operation: "check out the base commit",
@@ -558,7 +662,9 @@ export const layer = Layer.effect(
             path.join(factoryHome, "logs", p.taskId, runId),
             `baseline-${commit.slice(0, 12)}`,
           ).pipe(
-            Effect.ensuring(git(["worktree", "remove", "--force", folder]).pipe(Effect.ignore)),
+            Effect.ensuring(
+              git(["worktree", "remove", "--force", folder], false).pipe(Effect.ignore),
+            ),
           );
           yield* keep(
             "the base check runs",
@@ -661,6 +767,9 @@ export const layer = Layer.effect(
             ? Option.none()
             : Option.some({ number: data.number, url: data.url, commit: null, pushed: false });
         });
+        // The server commits and pushes here with git; nothing of the task may run meanwhile or
+        // have pointed the worktree at git folders of its choosing (D49).
+        yield* containers.secure(p.taskId, yield* rootOf(p), input.worktree);
         return yield* forge.open({
           projectId: ProjectId.make(p.projectId),
           actionId: `factory:${runId}:pr:${input.round}`,
@@ -712,6 +821,37 @@ export const layer = Layer.effect(
           .finishTask(taskId, end.id, event)
           .pipe(Effect.mapError(failed("record the run's end")));
         yield* keep("the run", record.sweep(p.taskId, end.id));
+        // The run is over: its container goes; the worktree stays where the task keeps it.
+        yield* containers.remove(p.taskId, end.id);
+      }),
+      isolate: Effect.fn("FactoryStepPort.isolate")(
+        function* (p, runId, stage, kind, worktree, setup) {
+          // Made here, so the engine never makes it, root-owned, for the mount.
+          yield* fileSystem
+            .makeDirectory(path.join(factoryHome, "plugins"), { recursive: true })
+            .pipe(Effect.mapError(failed("make the skills folder")));
+          // Every stage's container gets all the task's files: whichever stage makes it first.
+          const files = (setup.attachments ?? []).flatMap((attachment) => {
+            const stored = resolveAttachmentPath({
+              attachmentsDir: config.attachmentsDir,
+              attachment,
+            });
+            return stored === null ? [] : [stored];
+          });
+          return yield* containers.enter({
+            taskId: p.taskId,
+            runId,
+            stage,
+            kind,
+            projectRoot: yield* rootOf(p),
+            worktree,
+            // Skills are handed to the provider as plugin folders, the task's files by path.
+            readOnly: [path.join(factoryHome, "plugins"), ...files],
+          });
+        },
+      ),
+      pause: Effect.fn("FactoryStepPort.pause")(function* (p) {
+        yield* containers.pause(p.taskId);
       }),
     });
   }),
