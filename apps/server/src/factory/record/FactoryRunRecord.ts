@@ -17,6 +17,7 @@ import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
+import * as Option from "effect/Option";
 import * as Path from "effect/Path";
 import * as Schedule from "effect/Schedule";
 import * as Schema from "effect/Schema";
@@ -30,7 +31,13 @@ import * as ServerSettings from "../../serverSettings.ts";
 import { FactoryStore } from "../FactoryStore.ts";
 import { coordinatorStageOf, fixerStageOf } from "../run/agentProfile.ts";
 import type { CheckCommandResult, PullRequestLook } from "../run/FactoryStepPort.ts";
-import { filesOf, freezeDefinition, type FrozenDefinition, stageOf } from "../run/frozen.ts";
+import {
+  filesOf,
+  freezeDefinition,
+  type FrozenDefinition,
+  stageOf,
+  type StoredFiles,
+} from "../run/frozen.ts";
 import { OWNER_ASK_EVENTS } from "../run/runView.ts";
 import { type SessionFile, sessionUsageOf } from "./claudeSession.ts";
 import { FactoryFileStore } from "./FactoryFileStore.ts";
@@ -99,6 +106,16 @@ const SETTLE_WINDOW_HOURS = 24;
 const PLACE_TO_STEP_MS = 1_000;
 
 const isProviderInstanceId = Schema.is(ProviderInstanceId);
+
+const decodeJson = Schema.decodeUnknownOption(Schema.fromJsonString(Schema.Unknown));
+
+/** A JSON column read as an object, or null when it holds anything else. */
+const objectOf = (text: unknown): Record<string, unknown> | null => {
+  const value = typeof text === "string" ? Option.getOrNull(decodeJson(text)) : text;
+  return typeof value === "object" && value !== null && !Array.isArray(value)
+    ? (value as Record<string, unknown>)
+    : null;
+};
 
 /** A finding as a stage returned it: prose today; a typed one is kept as given (D42). */
 export const findingOf = (value: unknown) => {
@@ -261,8 +278,11 @@ export const layer = Layer.effect(
       `.pipe(Effect.mapError(failed("read the pinned setup")));
       const stored = rows[0];
       if (stored === undefined) return null;
+      const files = objectOf(stored.files_json);
+      if (files === null) return null;
       return yield* Effect.try({
-        try: (): FrozenDefinition => freezeDefinition(filesOf(JSON.parse(stored.files_json))),
+        // The table holds what `storeFiles` wrote; the setup's own loader checks each file.
+        try: (): FrozenDefinition => freezeDefinition(filesOf(files as StoredFiles)),
         catch: failed("read the pinned setup"),
       }).pipe(Effect.orElseSucceed(() => null));
     });
@@ -325,29 +345,21 @@ export const layer = Layer.effect(
         WHERE thread_id = ${threadId} ORDER BY first_run_ordinal, updated_at
       `.pipe(Effect.mapError(failed("read the stage's provider threads")));
       return rows.flatMap((row) => {
-        try {
-          const payload = JSON.parse(row.payload_json) as {
-            readonly driver?: unknown;
-            readonly providerInstanceId?: unknown;
-            readonly nativeThreadRef?: { readonly nativeId?: unknown } | null;
-          };
-          const id = payload.nativeThreadRef?.nativeId;
-          return payload.driver === "claudeAgent" &&
-            typeof id === "string" &&
-            /^[0-9a-f-]{36}$/.test(id)
-            ? [
-                {
-                  sessionId: id,
-                  instanceId:
-                    typeof payload.providerInstanceId === "string"
-                      ? payload.providerInstanceId
-                      : "claudeAgent",
-                },
-              ]
-            : [];
-        } catch {
-          return [];
-        }
+        const payload = objectOf(row.payload_json);
+        const id = objectOf(payload?.["nativeThreadRef"])?.["nativeId"];
+        return payload?.["driver"] === "claudeAgent" &&
+          typeof id === "string" &&
+          /^[0-9a-f-]{36}$/.test(id)
+          ? [
+              {
+                sessionId: id,
+                instanceId:
+                  typeof payload["providerInstanceId"] === "string"
+                    ? payload["providerInstanceId"]
+                    : "claudeAgent",
+              },
+            ]
+          : [];
       });
     });
 
@@ -597,13 +609,14 @@ export const layer = Layer.effect(
         ORDER BY seq
       `;
       for (const event of retried) {
-        const data = JSON.parse(event.data_json) as {
-          readonly stage?: string;
-          readonly iteration?: number;
-          readonly retry?: number;
-          readonly cause?: string;
-          readonly causeKind?: string;
-          readonly wait?: string | null;
+        const fields = objectOf(event.data_json) ?? {};
+        const text = (key: string) => (typeof fields[key] === "string" ? fields[key] : undefined);
+        const data = {
+          stage: text("stage"),
+          iteration: typeof fields["iteration"] === "number" ? fields["iteration"] : undefined,
+          cause: text("cause"),
+          causeKind: text("causeKind"),
+          wait: fields["wait"] === null ? null : text("wait"),
         };
         // The sleep that followed this retry: its step is numbered by the run's own loop, which
         // keeps counting where the retry count starts again, so it is found by time.
@@ -643,8 +656,8 @@ export const layer = Layer.effect(
         WHERE task_id = ${taskId} AND run_id = ${runId} AND stage_kind = 'agent'
       `;
       for (const result of results) {
-        const output = JSON.parse(result.output_json) as { readonly findings?: unknown } | null;
-        const findings = Array.isArray(output?.findings) ? output.findings : [];
+        const found = objectOf(result.output_json)?.["findings"];
+        const findings: ReadonlyArray<unknown> = Array.isArray(found) ? found : [];
         for (const [index, value] of findings.entries()) {
           const finding = findingOf(value);
           if (finding === null) continue;
@@ -974,7 +987,10 @@ export const layer = Layer.effect(
             if (stage.name !== null && stage.title !== null) titles.set(stage.name, stage.title);
           }
           const titleOf = (stage: string) => titles.get(stage) ?? stage;
-          const disk = yield* Effect.tryPromise(() => NodeFSP.statfs(files.volume)).pipe(
+          const disk = yield* Effect.tryPromise({
+            try: () => NodeFSP.statfs(files.volume),
+            catch: failed("read the data volume's free space"),
+          }).pipe(
             Effect.map((stats) => ({
               freeBytes: stats.bavail * stats.bsize,
               totalBytes: stats.blocks * stats.bsize,
