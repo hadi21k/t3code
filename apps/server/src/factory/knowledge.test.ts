@@ -84,6 +84,36 @@ const withStore = <A, E>(
     );
   }).pipe(Effect.scoped, Effect.provide(NodeServices.layer));
 
+describe("a starter's draft state", () => {
+  const a = ProjectId.make("project-a");
+
+  it.effect("stays with its own run: an earlier run's end leaves a newer draft alone", () =>
+    withStore(
+      Effect.gen(function* () {
+        const store = yield* FactoryStore.FactoryStore;
+        const stateOf = Effect.map(store.starter(a), (row) =>
+          row._tag === "Some" ? [row.value.state, row.value.runId] : null,
+        );
+        assert.isTrue(yield* store.startStarter(a));
+        // Run A fails before it could record itself: its end still closes its draft.
+        yield* store.setStarter(a, "run-a", {
+          kind: "ended",
+          state: "failed",
+          reason: "no commit",
+        });
+        assert.deepStrictEqual(yield* stateOf, ["failed", "run-a"]);
+        assert.isTrue(yield* store.startStarter(a));
+        yield* store.setStarter(a, "run-b", { kind: "run" });
+        yield* store.setStarter(a, "run-a", { kind: "ended", state: "done", reason: null });
+        assert.deepStrictEqual(yield* stateOf, ["drafting", "run-b"]);
+        assert.isFalse(yield* store.startStarter(a));
+        yield* store.setStarter(a, "run-b", { kind: "ended", state: "done", reason: null });
+        assert.deepStrictEqual(yield* stateOf, ["done", "run-b"]);
+      }),
+    ),
+  );
+});
+
 describe("knowledge store", () => {
   const a = ProjectId.make("project-a");
   const b = ProjectId.make("project-b");

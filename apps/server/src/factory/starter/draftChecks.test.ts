@@ -131,8 +131,8 @@ describe("checks drafted from a project's own files", () => {
           "on: push\njobs:\n  test:\n    steps:\n      - run: |\n          go vet ./...\n          go test ./...\n      - run: make lint\n",
       }),
     );
-    expect(checks.map((check) => check.run)).toEqual([
-      "sh -ec 'go vet ./...\ngo test ./...' && make lint",
+    expect(checks.map((check) => [check.run, check.tool])).toEqual([
+      ["sh -ec 'go vet ./...\ngo test ./...' && make lint", "go"],
     ]);
   });
 

@@ -868,6 +868,8 @@ export const FactoryDefinitionReadResult = Schema.Struct({
           source: Schema.String,
           /** False when it could not run on the instance at all. */
           ran: Schema.optionalKey(Schema.Boolean),
+          /** Left out untried: its command is longer than a check holds. */
+          tooLong: Schema.optionalKey(Schema.Boolean),
         }),
       ),
       /** While `approval`: the exact commands it will run once on the base branch. */

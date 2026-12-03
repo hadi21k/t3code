@@ -265,7 +265,8 @@ function fromGitHubWorkflows(facts: ProjectFacts): Array<DraftCheck> {
         .filter((run) => !run.includes("${{") && !NEVER.test(run) && CHECK_WORDS.test(run));
       if (runs.length === 0) continue;
       const run = join(runs);
-      const { tool, image } = toolOf(run, chainOf(job.steps, matrix));
+      // The tool comes from the steps as CI writes them, before any is wrapped in its own shell.
+      const { tool, image } = toolOf(runs.join("\n"), chainOf(job.steps, matrix));
       checks.push({
         name: nameOf(id),
         run,
@@ -298,7 +299,7 @@ function fromGitLab(facts: ProjectFacts): Array<DraftCheck> {
     // The repository writes this name; one that is not a plain image reference is not used.
     const usable = image !== null && isFactoryDockerImage(image) ? image : null;
     const run = join(runs);
-    const found = toolOf(run, {});
+    const found = toolOf(runs.join("\n"), {});
     checks.push({
       name: nameOf(id),
       run,

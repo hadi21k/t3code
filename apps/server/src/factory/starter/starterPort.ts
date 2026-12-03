@@ -19,7 +19,7 @@ import {
 import { FactoryStore } from "../FactoryStore.ts";
 import { FactoryStepError } from "../run/FactoryStepPort.ts";
 import { SECRET_ENV } from "../run/port.ts";
-import { BUILD_FILES, CI_FILES, draftChecks, runnableOn, WORKFLOWS_FOLDER } from "./draftChecks.ts";
+import { BUILD_FILES, CI_FILES, draftChecks, WORKFLOWS_FOLDER } from "./draftChecks.ts";
 import { FactoryStarterPort, type StarterCandidate } from "./factoryStarterRun.ts";
 
 /** Root files fit for every agent's brief, when the project has them. */
@@ -128,8 +128,9 @@ export const layer = Layer.effect(
         Effect.orElseSucceed(() => Option.none<string>()),
       );
 
-    const checkoutOf = (projectId: string) =>
-      path.join(containers.scratchOf(starterTaskIdOf(projectId)), "checkout");
+    /** Each draft's own checkout, so one run's cleanup never removes another's. */
+    const checkoutOf = (projectId: string, runId: string) =>
+      path.join(containers.scratchOf(starterTaskIdOf(projectId)), `checkout-${runId}`);
 
     /** The branch a task would start from: the remote's default, else the checkout's own. */
     const baseOf = Effect.fn("FactoryStarterPort.base")(function* (root: string) {
@@ -149,9 +150,13 @@ export const layer = Layer.effect(
 
     return FactoryStarterPort.of({
       prepare: Effect.fn("FactoryStarterPort.prepare")(function* (p, runId) {
+        // First, so a draft that fails below is still the one its run ends.
+        yield* store
+          .setStarter(ProjectId.make(p.projectId), runId, { kind: "run" })
+          .pipe(Effect.mapError(failed("record the draft")));
         const root = yield* rootOf(p.projectId);
         const base = yield* baseOf(root);
-        const folder = checkoutOf(p.projectId);
+        const folder = checkoutOf(p.projectId, runId);
         yield* fileSystem.remove(folder, { recursive: true }).pipe(Effect.ignore);
         yield* git(root, ["worktree", "prune"]);
         const added = yield* git(root, ["worktree", "add", "--detach", folder, base.commit]);
@@ -191,12 +196,14 @@ export const layer = Layer.effect(
         }
         const textOf = new Map(texts);
         const CUT = "\n[... the rest of this file is left out ...]";
+        const UNREAD = "[not read: the drafting agent's reading limit was reached]";
         // The drafting agent reads at most this much; the run's journal keeps no more.
         let budget = JOURNAL_TEXT_LIMIT;
         const kept = texts.map(([file, text]): readonly [string, string] => {
-          const room = Math.max(0, Math.min(FILE_TEXT_LIMIT, budget));
-          const clipped = text.length <= room ? text : `${text.slice(0, room)}${CUT}`;
-          budget -= Math.min(text.length, room);
+          const room = Math.max(0, Math.min(FILE_TEXT_LIMIT, budget - CUT.length));
+          const clipped =
+            room === 0 ? UNREAD : text.length <= room ? text : `${text.slice(0, room)}${CUT}`;
+          budget -= clipped.length;
           return [file, clipped];
         });
         const sealed = (yield* settings.getSettings.pipe(
@@ -240,9 +247,6 @@ export const layer = Layer.effect(
             Effect.map((capabilities) => capabilities.tools.supportsAgentProfiles === true),
             Effect.orElseSucceed(() => false),
           ));
-        yield* store
-          .setStarter(ProjectId.make(p.projectId), runId, { kind: "run" })
-          .pipe(Effect.mapError(failed("record the draft")));
         return {
           folder,
           base: `${base.branch} at ${base.commit.slice(0, 7)}`,
@@ -257,67 +261,72 @@ export const layer = Layer.effect(
           model: capable ? DRAFTING_MODEL : null,
         };
       }),
-      tryChecks: Effect.fn("FactoryStarterPort.tryChecks")(function* (p, runId, prepared, checks) {
-        const root = yield* rootOf(p.projectId);
-        yield* containers.enter({
-          taskId: starterTaskIdOf(p.projectId),
-          runId,
-          stage: "starter",
-          kind: "baseline",
-          projectRoot: root,
-          worktree: prepared.folder,
-          readOnly: [],
-        });
-        const environment = Object.fromEntries(
-          Object.entries(process.env).filter(([name]) => !SECRET_ENV.test(name)),
-        );
-        const tools = new Set(prepared.tools);
-        const results = [];
-        for (const check of checks) {
-          const runnable = runnableOn(check, { tools, docker: prepared.docker });
-          if (runnable === null) {
+      tryChecks: Effect.fn("FactoryStarterPort.tryChecks")(
+        function* (p, runId, prepared, checks, texts) {
+          const root = yield* rootOf(p.projectId);
+          yield* containers.enter({
+            taskId: starterTaskIdOf(p.projectId),
+            runId,
+            stage: "starter",
+            kind: "baseline",
+            projectRoot: root,
+            worktree: prepared.folder,
+            readOnly: [],
+          });
+          const environment = Object.fromEntries(
+            Object.entries(process.env).filter(([name]) => !SECRET_ENV.test(name)),
+          );
+          const results = [];
+          for (const check of checks) {
+            // Exactly the texts the owner was shown, never worked out again here.
+            const runnable = texts.find((text) => text.name === check.name) ?? null;
+            if (runnable === null) {
+              results.push({
+                name: check.name,
+                passed: false,
+                ran: false,
+                run: check.run,
+                why: prepared.docker
+                  ? `It needs ${check.tool ?? "a program"}, which this instance does not have, and no image was named for it.`
+                  : `It needs ${check.tool ?? "a program"}, which this instance does not have, and there is no Docker to run it in.`,
+              });
+              continue;
+            }
+            const attempt = (run: string) =>
+              containers.run({
+                command: run,
+                cwd: prepared.folder,
+                env: { ...environment, ...check.env },
+                timeoutSeconds: secondsOf(check.timeout),
+              });
+            let run = runnable.run;
+            let output = yield* attempt(run);
+            // The image the project's CI pins, when the instance's own tool did not do: the owner
+            // saw both texts before either ran.
+            if (
+              (output.timedOut || Number(output.code ?? 1) !== 0) &&
+              runnable.fallback !== undefined
+            ) {
+              run = runnable.fallback;
+              output = yield* attempt(run);
+            }
+            const code = output.timedOut ? null : Number(output.code ?? 1);
             results.push({
               name: check.name,
-              passed: false,
-              ran: false,
-              run: check.run,
-              why: prepared.docker
-                ? `It needs ${check.tool ?? "a program"}, which this instance does not have, and no image was named for it.`
-                : `It needs ${check.tool ?? "a program"}, which this instance does not have, and there is no Docker to run it in.`,
+              passed: code === 0,
+              ran: true,
+              run,
+              why:
+                code === null
+                  ? `It did not finish within ${check.timeout}.`
+                  : code === 0
+                    ? ""
+                    : `It exited with ${code}: ${lastLine(`${output.stdout}\n${output.stderr}`) || "no output"}`,
             });
-            continue;
           }
-          const attempt = (run: string) =>
-            containers.run({
-              command: run,
-              cwd: prepared.folder,
-              env: { ...environment, ...check.env },
-              timeoutSeconds: secondsOf(check.timeout),
-            });
-          let run = runnable.run;
-          let output = yield* attempt(run);
-          // The image the project's CI pins, when the instance's own tool did not do: the owner
-          // saw both texts before either ran.
-          if ((output.timedOut || Number(output.code ?? 1) !== 0) && runnable.fallback !== null) {
-            run = runnable.fallback;
-            output = yield* attempt(run);
-          }
-          const code = output.timedOut ? null : Number(output.code ?? 1);
-          results.push({
-            name: check.name,
-            passed: code === 0,
-            ran: true,
-            run,
-            why:
-              code === null
-                ? `It did not finish within ${check.timeout}.`
-                : code === 0
-                  ? ""
-                  : `It exited with ${code}: ${lastLine(`${output.stdout}\n${output.stderr}`) || "no output"}`,
-          });
-        }
-        return results;
-      }),
+          return results;
+        },
+      ),
       awaiting: Effect.fn("FactoryStarterPort.awaiting")(function* (p, runId, change) {
         yield* store
           .setStarter(
@@ -368,6 +377,7 @@ export const layer = Layer.effect(
               name: check.name,
               source: check.source,
               ran: check.ran !== false,
+              ...(check.tooLong === true ? { tooLong: true } : {}),
             })),
           })
           .pipe(Effect.mapError(failed("record the draft")));
@@ -376,7 +386,7 @@ export const layer = Layer.effect(
         const projectId = ProjectId.make(p.projectId);
         yield* containers.remove(starterTaskIdOf(p.projectId), end.id);
         const root = yield* rootOf(p.projectId).pipe(Effect.option);
-        const folder = checkoutOf(p.projectId);
+        const folder = checkoutOf(p.projectId, end.id);
         yield* fileSystem.remove(folder, { recursive: true }).pipe(Effect.ignore);
         if (Option.isSome(root)) yield* git(root.value, ["worktree", "prune"]).pipe(Effect.ignore);
         yield* store

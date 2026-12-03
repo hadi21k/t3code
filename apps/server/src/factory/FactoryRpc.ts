@@ -452,6 +452,7 @@ const make = Effect.gen(function* () {
                   name: check.name,
                   source: check.source,
                   ...(check.ran === false ? { ran: false } : {}),
+                  ...(check.tooLong === true ? { tooLong: true } : {}),
                 })),
                 ...(starter.value.state === "approval"
                   ? {
@@ -503,6 +504,10 @@ const make = Effect.gen(function* () {
             { label: "you", sessionId: session.sessionId },
           )
           .pipe(Effect.orDie);
+        // The page shows the draft going on at once, so the same buttons do not come back.
+        yield* orDieOnStore(
+          store.setStarter(input.projectId, waiting.value.runId, { kind: "resumed" }),
+        );
         return {
           sequence: 0,
           replayed: false,

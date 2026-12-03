@@ -12,7 +12,7 @@ import * as Schema from "effect/Schema";
 
 import { isFactoryDockerImage } from "@t3tools/shared/factorySetupFile";
 
-import { step, workflow } from "../../workflows/workflow.ts";
+import { step, within, workflow } from "../../workflows/workflow.ts";
 import type { AgentModel } from "../../workflows/WorkflowAgents.ts";
 import { agent, ask } from "../../workflows/workflowAgent.ts";
 import type { StarterChecks } from "../factoryStarter.ts";
@@ -70,6 +70,14 @@ export interface StarterPrepared {
   readonly model: AgentModel | null;
 }
 
+/** The text a check runs as, and the one that runs instead when it fails: what the owner sees. */
+export interface StarterCommandText {
+  readonly name: string;
+  readonly run: string;
+  readonly fallback?: string;
+  readonly source: string;
+}
+
 export interface StarterTried {
   readonly name: string;
   readonly passed: boolean;
@@ -112,6 +120,7 @@ export class FactoryStarterPort extends Context.Service<
       runId: string,
       prepared: StarterPrepared,
       checks: ReadonlyArray<StarterCandidate>,
+      texts: ReadonlyArray<StarterCommandText>,
     ) => Effect.Effect<ReadonlyArray<StarterTried>, FactoryStepError>;
     /**
      * Records where the draft stands for the Setup page: commands waiting for the owner's
@@ -308,30 +317,36 @@ export const factoryStarter = (port: FactoryStarterPort["Service"]) =>
         }
         const tools = new Set(facts.tools);
         // A command past what a setup's check holds is left out rather than failing the setup.
-        const tooLong = candidates.filter((check) => {
-          const runnable = runnableOn(check, { tools, docker: facts.docker });
-          return [runnable?.run ?? check.run, runnable?.fallback ?? ""].some(
-            (text) => text.length > MAX_CHECK_RUN,
-          );
-        });
+        // A command past what a setup's check holds is left out rather than failing the setup; a
+        // second try in Docker that would be too long is dropped, the check kept.
+        const tooLong = candidates.filter(
+          (check) =>
+            (runnableOn(check, { tools, docker: facts.docker })?.run ?? check.run).length >
+            MAX_CHECK_RUN,
+        );
         const leftOut = tooLong.map((check) => ({
           name: check.name,
           source: check.source,
           why: `Its command is longer than the ${MAX_CHECK_RUN} characters a check holds.`,
-          ran: false,
+          tooLong: true,
         }));
         candidates = candidates.filter((check) => !tooLong.includes(check));
-        const runs = candidates.map((check) => {
+        const runs: ReadonlyArray<StarterCommandText> = candidates.flatMap((check) => {
           const runnable = runnableOn(check, { tools, docker: facts.docker });
-          return {
-            name: check.name,
-            run: runnable?.run ?? check.run,
-            ...(runnable?.fallback == null ? {} : { fallback: runnable.fallback }),
-            source: check.source,
-          };
+          if (runnable === null) return [];
+          return [
+            {
+              name: check.name,
+              run: runnable.run,
+              ...(runnable.fallback === null || runnable.fallback.length > MAX_CHECK_RUN
+                ? {}
+                : { fallback: runnable.fallback }),
+              source: check.source,
+            },
+          ];
         });
         // On an instance that is not sealed, nothing runs before the owner approves its text.
-        let approved = facts.sealed || candidates.length === 0;
+        let approved = facts.sealed || runs.length === 0;
         if (!approved) {
           yield* step(
             "awaiting",
@@ -339,10 +354,17 @@ export const factoryStarter = (port: FactoryStarterPort["Service"]) =>
             port.awaiting(payload, run.id, { commands: runs }),
           );
           const answer = yield* ask(STARTER_QUESTION, {
-            title: `Try these ${runs.length} check commands once on ${facts.base}?`,
+            title: `Try these ${runs.length} check commands on ${facts.base}?`,
             kind: "commands",
             choices: ["approve", "skip"],
-            data: { commands: runs },
+            data: {
+              commands: runs.map((text) => ({
+                name: text.name,
+                run: text.run,
+                ...(text.fallback === undefined ? {} : { fallback: text.fallback }),
+                source: text.source,
+              })),
+            },
           });
           approved = Option.isSome(answer) && answer.value.choice === "approve";
           yield* step(
@@ -366,16 +388,24 @@ export const factoryStarter = (port: FactoryStarterPort["Service"]) =>
         let checks: StarterChecks;
         if (!approved) {
           checks = {
-            offered: offer(candidates, (_, index) => runs[index]!.run),
+            offered: offer(
+              candidates.filter((check) => runs.some((text) => text.name === check.name)),
+              (check) => runs.find((text) => text.name === check.name)!.run,
+            ),
             failed: leftOut,
             base: facts.base,
             tried: false,
           };
         } else {
-          const tried = yield* step.try(
-            "try",
-            { returns: json<ReadonlyArray<StarterTried>>() },
-            port.tryChecks(payload, run.id, facts, candidates),
+          // One draft builds and tests at a time, beside the tasks; waiting for an answer holds none.
+          const tried = yield* within(
+            "factory-starter-try",
+            { limit: 1 },
+            step.try(
+              "try",
+              { returns: json<ReadonlyArray<StarterTried>>() },
+              port.tryChecks(payload, run.id, facts, candidates, runs),
+            ),
           );
           if (tried.outcome === "failed") return yield* end(tried.reason);
           const resultOf = (check: StarterCandidate) =>

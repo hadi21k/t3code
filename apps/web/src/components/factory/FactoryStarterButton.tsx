@@ -175,7 +175,7 @@ export function FactoryStarterApproval({
       <SettingsRow
         title={gt("The starter found these checks in the project's own files")}
         description={gt(
-          "Each one runs once, as written, on the project's base branch on this server. Only the ones that pass are offered. Save without trying keeps them all; every task then asks you before it runs them.",
+          "Each one runs as written on the project's base branch on this server; one that fails here runs once more in the Docker image shown under it. Only the ones that pass are offered. Save without trying keeps them all; every task then asks you before it runs them.",
         )}
       />
       {commands.map((command) => {

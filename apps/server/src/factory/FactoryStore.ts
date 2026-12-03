@@ -529,6 +529,7 @@ export interface StarterFailure {
   readonly name: string;
   readonly source: string;
   readonly ran?: boolean | undefined;
+  readonly tooLong?: boolean | undefined;
 }
 const decodeFailedList = Schema.decodeUnknownOption(
   Schema.fromJsonString(
@@ -537,6 +538,7 @@ const decodeFailedList = Schema.decodeUnknownOption(
         name: Schema.String,
         source: Schema.String,
         ran: Schema.optional(Schema.Boolean),
+        tooLong: Schema.optional(Schema.Boolean),
       }),
     ),
   ),
@@ -919,8 +921,9 @@ const make = Effect.gen(function* () {
             yield* sql`
               UPDATE factory_starters
               SET state = CASE WHEN state = 'failed' THEN state ELSE ${change.state} END,
-                reason = coalesce(reason, ${change.reason}), ended_at = ${at}
-              WHERE project_id = ${projectId} AND run_id = ${runId}
+                reason = coalesce(reason, ${change.reason}), ended_at = ${at},
+                run_id = coalesce(run_id, ${runId})
+              WHERE project_id = ${projectId} AND (run_id = ${runId} OR run_id IS NULL)
             `;
         }),
       );

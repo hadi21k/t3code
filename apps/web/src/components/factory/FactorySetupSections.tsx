@@ -663,6 +663,7 @@ export function FactoryChecksSection(
       readonly name: string;
       readonly source: string;
       readonly ran?: boolean;
+      readonly tooLong?: boolean;
     }>;
     /** The starter read the project and found nothing to take checks from. */
     readonly foundNothing?: boolean;
@@ -694,7 +695,7 @@ export function FactoryChecksSection(
                 : gt(
                     "This setup runs no checks, so tasks build, review and open a pull request without running any. Add a check stage and its commands with Edit the setup as text.",
                   )
-              : failedOnBase.every((check) => check.ran === false)
+              : failedOnBase.every((check) => check.ran === false && check.tooLong !== true)
                 ? gt(
                     "The project names the checks below, but this server could not run them: it lacks their tools and has no Docker image for them. Install the tools or Docker here, or add a check stage and its commands with Edit the setup as text.",
                   )
@@ -709,9 +710,11 @@ export function FactoryChecksSection(
             title={check.name}
             description={check.source}
             status={
-              check.ran === false
-                ? gt("Could not run on this server")
-                : gt("Failed on the base branch")
+              check.tooLong === true
+                ? gt("Too long for a check")
+                : check.ran === false
+                  ? gt("Could not run on this server")
+                  : gt("Failed on the base branch")
             }
           />
         ))}
