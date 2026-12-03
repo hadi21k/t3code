@@ -57,7 +57,7 @@ function SoftwareFactoryRow() {
 }
 
 /** Instance settings are set one server at a time: whether the scope spans several, else its one server. */
-function useSingleServerTarget() {
+export function useSingleServerTarget() {
   const context = useOptionalSettingsScope();
   // Count every selected server, connected or not: a write goes to whichever ones are connected.
   const selected = context?.scope.environmentIds ?? [];
