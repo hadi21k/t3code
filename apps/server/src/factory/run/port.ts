@@ -13,6 +13,7 @@ import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Path from "effect/Path";
 import * as Schema from "effect/Schema";
+import * as SqlClient from "effect/sql/SqlClient";
 
 import * as ServerConfig from "../../config.ts";
 import * as ProjectStore from "../../orchestration-v2/ProjectStore.ts";
@@ -122,9 +123,11 @@ export const layer = Layer.effect(
 
     /** The project's own checkout, whose git store the task's worktree belongs to. */
     const rootOf = Effect.fn("FactoryStepPort.rootOf")(function* (p: FactoryRunPayload) {
-      const project = yield* projects
-        .get(ProjectId.make(p.projectId))
-        .pipe(Effect.mapError(failed("read the project")));
+      const project = yield* projects.get(ProjectId.make(p.projectId)).pipe(
+        Effect.mapError(failed("read the project")),
+        // Also read from a run's body, where the engine reads integers as BigInt; its steps do not.
+        Effect.provideService(SqlClient.SafeIntegers, false),
+      );
       if (Option.isNone(project)) {
         return yield* new FactoryStepError({ operation: "read the project", detail: "it is gone" });
       }
