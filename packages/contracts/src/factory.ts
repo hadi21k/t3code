@@ -179,7 +179,7 @@ export const FactoryReports = Schema.Struct({
     stages: Schema.Array(
       Schema.Struct({
         stage: Schema.String,
-        /** The stage's title in the project's setup, written by its owner. */
+        /** The stage's title in the project's setup; for FACTORY_COORDINATOR_STAGE, its key (clients name it). */
         title: Schema.String,
         ms: NonNegativeInt,
         count: NonNegativeInt,

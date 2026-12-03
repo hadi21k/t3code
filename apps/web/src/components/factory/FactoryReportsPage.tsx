@@ -52,7 +52,7 @@ const FAILURE_WORDS: Record<FactoryFailureReason, string> = {
   rejected: msg("You rejected it"),
   "pr-closed": msg("The pull request was closed"),
   cancelled: msg("You cancelled it"),
-  other: msg("The workflow had nowhere to go next"),
+  other: msg("The workflow stopped itself"),
 };
 
 /** The factory's reports page, a sibling of T3 Code's Usage page (D40). */

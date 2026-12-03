@@ -98,6 +98,8 @@ const SETTLE_WINDOW_HOURS = 24;
 /** A pool place and the step it was taken for start within moments of each other. */
 const PLACE_TO_STEP_MS = 1_000;
 
+const isProviderInstanceId = Schema.is(ProviderInstanceId);
+
 /** A finding as a stage returned it: prose today; a typed one is kept as given (D42). */
 export const findingOf = (value: unknown) => {
   if (typeof value === "string") {
@@ -293,7 +295,9 @@ export const layer = Layer.effect(
 
     const claudeHome = Effect.fn("FactoryRunRecord.claudeHome")(function* (instanceId: string) {
       const current = yield* settings.getSettings.pipe(Effect.orElseSucceed(() => null));
-      const instance = current?.providerInstances[ProviderInstanceId.make(instanceId)];
+      const instance = isProviderInstanceId(instanceId)
+        ? current?.providerInstances[instanceId]
+        : undefined;
       const config: unknown = instance?.config;
       const homePath =
         typeof config === "object" &&
@@ -386,6 +390,8 @@ export const layer = Layer.effect(
       threadId: string,
       startedAt: string,
       endedAt: string,
+      /** When the turn is first recorded; later reads archive only once its cost has come. */
+      firstRead = false,
     ) {
       const sessions = yield* sessionsOfThread(threadId);
       if (sessions.length === 0) return { status: "none" as const };
@@ -410,8 +416,10 @@ export const layer = Layer.effect(
       if (primary === undefined || all.length === 0) {
         return { status: "missing" as const, sessionId: sessions.at(-1)?.sessionId ?? null };
       }
+      // Archived when first seen and again once Claude has written the cost, not on every look.
+      const settled = usages.every((usage) => usage.model === null || usage.costUsd !== null);
       let archive: string | null = null;
-      for (const file of all) {
+      for (const file of firstRead || settled ? all : []) {
         const relative =
           file.agent === "main"
             ? `${file.sessionId}.jsonl`
@@ -462,7 +470,7 @@ export const layer = Layer.effect(
           input_tokens = ${usage.tokens.input}, cache_write_tokens = ${usage.tokens.cacheWrite},
           cache_read_tokens = ${usage.tokens.cacheRead}, output_tokens = ${usage.tokens.output},
           thinking_tokens = ${usage.tokens.thinking}, cost_usd = ${usage.costUsd},
-          claude_session_id = ${usage.sessionId}, session_archive = ${usage.archive}
+          claude_session_id = ${usage.sessionId}, session_archive = coalesce(${usage.archive}, session_archive)
         WHERE run_id = ${runId} AND step_name = ${stepName}
       `;
       for (const call of usage.toolCalls) {
@@ -489,7 +497,7 @@ export const layer = Layer.effect(
       readonly startedAt: string;
       readonly endedAt: string | null;
       readonly actor: Actor;
-      /** The first end seen stands, as for a first review a later look may no longer list. */
+      /** The earliest end seen stands, as for a first review a later look may no longer list. */
       readonly firstEnd?: boolean;
     }) => sql`
       INSERT INTO factory_waits (wait_key, task_id, run_id, kind, cause, step_name, detail,
@@ -672,11 +680,21 @@ export const layer = Layer.effect(
           other.name.startsWith(`stage:${parsed.stage}:${parsed.iteration}:m`) &&
           other.started_at > step.started_at,
       );
+      // A fixer turn returns whatever it found; its own finished event says whether it fixed it.
+      const fixed =
+        parsed.kind === "fixer"
+          ? yield* sql<{ readonly outcome: string | null }>`
+              SELECT json_extract(data_json, '$.outcome') AS outcome FROM factory_task_events
+              WHERE task_id = ${taskId} AND run_id = ${runId} AND kind = 'fixer.finished'
+                AND json_extract(data_json, '$.stage') = ${parsed.stage}
+                AND json_extract(data_json, '$.round') = ${parsed.iteration}
+            `
+          : [];
       const outcome =
         // A stage result belongs to the stage's own turns; a fixer's round number is not its iteration.
         (parsed.kind === "agent" || parsed.kind === "check") && !later && result[0] !== undefined
           ? result[0].outcome
-          : step.status;
+          : (fixed[0]?.outcome ?? step.status);
       // The run slot this turn waited for: a place in the pool taken just before it started.
       const place = steps
         .filter(
@@ -711,11 +729,15 @@ export const layer = Layer.effect(
         ON CONFLICT (run_id, step_name) DO NOTHING
       `;
       if (step.thread_id !== null) {
-        yield* writeUsage(
-          taskId,
-          runId,
-          step.name,
-          yield* usageOf(taskId, step.thread_id, step.started_at, step.ended_at),
+        // A turn whose files cannot be read stays pending; the rest of the run is still recorded.
+        yield* usageOf(taskId, step.thread_id, step.started_at, step.ended_at, true).pipe(
+          Effect.flatMap((usage) => writeUsage(taskId, runId, step.name, usage)),
+          Effect.catchCause((cause) =>
+            Effect.logWarning("The factory could not load a turn's usage", {
+              step: step.name,
+              cause,
+            }),
+          ),
         );
       }
     });

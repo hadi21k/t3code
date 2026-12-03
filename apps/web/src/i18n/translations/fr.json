@@ -5980,7 +5980,7 @@
   "cc18b3637beea406": "Vous l’avez rejeté",
   "7a0af96bc6bc42fd": "La pull request a été fermée",
   "c9005e236c7a5e8f": "Vous l’avez annulé",
-  "4503623970c96722": "Le workflow n'avait plus d'étape suivante",
+  "c8fd0a029a413406": "Le workflow s'est arrêté de lui-même",
   "704d15b671449e4e": "Coordinateur",
   "fcc0100d87943913": "Espace libre",
   "4522688eb3d6a42e": "{free} sur {total}",
