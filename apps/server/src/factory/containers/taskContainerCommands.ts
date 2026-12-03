@@ -193,6 +193,29 @@ export const egressArgs = (image: string, pid: number): ReadonlyArray<string> =>
   String(pid),
 ];
 
+/**
+ * `docker exec` that stops every agent group in the container whose token is not in `keep`: what
+ * an earlier run of the server left behind, still working in the task after the server restarted.
+ */
+export const reapArgs = (container: string, keep: ReadonlyArray<string>): ReadonlyArray<string> => [
+  "exec",
+  container,
+  "/bin/sh",
+  "-c",
+  `for f in ${AGENT_PIDS}/*; do [ -f "$f" ] || continue; t="\${f##*/}"; for k in "$@"; do [ "$k" = "$t" ] && continue 2; done; kill -KILL -- -"$(cat "$f")" 2>/dev/null; rm -f "$f"; done; exit 0`,
+  "t3-reap",
+  ...keep,
+];
+
+/** `docker exec` that forgets the pid files of a container that was stopped. */
+export const clearAgentsArgs = (container: string): ReadonlyArray<string> => [
+  "exec",
+  container,
+  "rm",
+  "-rf",
+  AGENT_PIDS,
+];
+
 /** The container that holds `path`, by the worktree each one was made for. */
 export const containerHolding = (
   containers: ReadonlyMap<string, string>,

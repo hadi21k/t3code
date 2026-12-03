@@ -5,6 +5,7 @@ import {
   egressArgs,
   execArgs,
   killArgs,
+  reapArgs,
   runArgs,
 } from "./taskContainerCommands.ts";
 
@@ -76,6 +77,13 @@ describe("a task's container", () => {
     assert.strictEqual(args[1], "t3-factory-task-1");
     assert.include(args.at(-2) ?? "", 'kill -KILL -- -"$(cat "$f")"');
     assert.strictEqual(args.at(-1), "claude-abc");
+  });
+
+  it("stops what an earlier run of the server left behind, and keeps this run's agents", () => {
+    const args = reapArgs("t3-factory-task-1", ["claude-abc", "check-def"]);
+    assert.strictEqual(args[1], "t3-factory-task-1");
+    assert.deepStrictEqual(args.slice(-3), ["t3-reap", "claude-abc", "check-def"]);
+    assert.include(args.at(-4) ?? "", 'kill -KILL -- -"$(cat "$f")"');
   });
 
   it("rules egress by the container's cgroup, as root on the engine's network", () => {

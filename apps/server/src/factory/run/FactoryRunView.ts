@@ -38,13 +38,14 @@ import {
 const outboundOf = (rows: ReadonlyArray<OutboundRow>): Array<FactoryOutboundAddress> => {
   const byAddress = new Map<string, FactoryOutboundAddress>();
   for (const row of rows) {
-    const key = `${row.stage}\u0000${row.host}\u0000${row.port}`;
+    const key = `${row.kind}\u0000${row.stage}\u0000${row.host}\u0000${row.port}`;
     const seen = byAddress.get(key);
     byAddress.set(
       key,
       seen === undefined
         ? {
             stage: row.stage,
+            kind: row.kind,
             host: row.host,
             port: row.port,
             firstAt: row.firstAt,

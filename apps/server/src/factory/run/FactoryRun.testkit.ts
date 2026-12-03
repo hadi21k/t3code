@@ -531,9 +531,9 @@ export const setup = Effect.fn("setup")(function* (files: Record<string, string>
           Effect.sync(() => {
             containerCalls.push("remove");
           }),
-        isolate: (_p, _runId, stage) =>
+        isolate: (_p, _runId, stage, kind) =>
           Effect.sync(() => {
-            containerCalls.push(`enter:${stage}`);
+            containerCalls.push(kind === "agent" ? `enter:${stage}` : `enter:${kind}:${stage}`);
             return true;
           }),
         pause: () =>

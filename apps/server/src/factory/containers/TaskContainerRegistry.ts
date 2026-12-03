@@ -37,6 +37,11 @@ export class TaskContainerRegistry extends Context.Service<
     ) => Effect.Effect<void>;
     readonly forget: (container: string) => Effect.Effect<void>;
     readonly holding: (path: string) => Effect.Effect<Entry | undefined>;
+    /**
+     * Process groups this server started in task containers, by token. A group in a container
+     * under any other token was started by an earlier run of the server and is an orphan.
+     */
+    readonly launched: Set<string>;
   }
 >()("t3/factory/containers/TaskContainerRegistry") {}
 
@@ -111,7 +116,7 @@ export const layer = Layer.effect(
         ? undefined
         : [...map.values()].find((entry) => entry.container === container);
     });
-    return TaskContainerRegistry.of({ register, forget, holding });
+    return TaskContainerRegistry.of({ register, forget, holding, launched: new Set() });
   }),
 );
 
@@ -133,6 +138,7 @@ export const layerAgentScope = Layer.effect(
       yield* runner
         .run({ command: "docker", args: killArgs(container, token), timeout: "20 seconds" })
         .pipe(Effect.ignore);
+      registry.launched.delete(token);
     });
     const wrap = Effect.fn("TaskContainerAgents.wrap")(function* (
       input: Parameters<AgentScopeShape["wrap"]>[0],
@@ -140,6 +146,7 @@ export const layerAgentScope = Layer.effect(
       const entry = input.cwd === undefined ? undefined : yield* registry.holding(input.cwd);
       if (entry === undefined || input.cwd === undefined) return yield* base.wrap(input);
       const token = `${input.name}-${randomToken()}`;
+      registry.launched.add(token);
       const unit = `${UNIT_PREFIX}${entry.container}/${token}`;
       if (input.threadId !== undefined) {
         const threadId = input.threadId;

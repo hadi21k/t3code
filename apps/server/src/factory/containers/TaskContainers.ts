@@ -17,16 +17,20 @@ import { FactoryStepError } from "../run/FactoryStepPort.ts";
 import { realPathOf, serveDockerGuard } from "./dockerGuard.ts";
 import { FactoryOutbound } from "./FactoryOutbound.ts";
 import {
+  type OutboundKind,
   type OutboundOwner,
   type OutboundPolicy,
   proxyEnvironment,
   serveOutboundProxy,
 } from "./outboundProxy.ts";
 import {
+  clearAgentsArgs,
   containerNameOf,
   egressArgs,
   execArgs,
+  killArgs,
   randomToken,
+  reapArgs,
   runArgs,
   TASK_LABEL,
 } from "./taskContainerCommands.ts";
@@ -43,6 +47,7 @@ export interface EnterInput {
   readonly runId: string;
   /** The stage or check the process belongs to, for the outbound log. */
   readonly stage: string;
+  readonly kind: OutboundKind;
   readonly worktree: string;
   /** Files and folders the stage is handed by path: the task's files, skills. */
   readonly readOnly: ReadonlyArray<string>;
@@ -290,6 +295,11 @@ export const layer = Layer.effect(
             );
           } else if (state.stdout.trim() !== "true") {
             yield* dockerOk("start the task's container", ["start", name]);
+            // Its processes died with the stop; a pid left on file could name a new one.
+            yield* docker(clearAgentsArgs(name)).pipe(Effect.ignore);
+          } else {
+            // Agents an earlier run of the server started here would work beside the resumed ones.
+            yield* docker(reapArgs(name, [...registry.launched])).pipe(Effect.ignore);
           }
           const pid = Number(
             yield* dockerOk("read the task's container", [
@@ -305,7 +315,12 @@ export const layer = Layer.effect(
             Effect.tapError(() => docker(["stop", "--time", "5", name]).pipe(Effect.ignore)),
           );
           const token = randomToken();
-          tokens.set(token, { taskId: input.taskId, runId: input.runId, stage: input.stage });
+          tokens.set(token, {
+            taskId: input.taskId,
+            runId: input.runId,
+            stage: input.stage,
+            kind: input.kind,
+          });
           const env = proxyEnvironment(port, token);
           yield* registry.register(input.worktree, name, env);
           yield* registry.register(scratch, name, env);
@@ -336,6 +351,8 @@ export const layer = Layer.effect(
           })
           .pipe(Effect.mapError(failed("run a check command")));
       }
+      const token = `check-${randomToken()}`;
+      registry.launched.add(token);
       return yield* runner
         .run({
           command: "docker",
@@ -344,7 +361,7 @@ export const layer = Layer.effect(
             cwd: input.cwd,
             env: input.env,
             extra: entry.env,
-            token: `check-${randomToken()}`,
+            token,
             command: "sh",
             args: ["-c", input.command],
           }),
@@ -358,7 +375,16 @@ export const layer = Layer.effect(
           timeoutBehavior: "timedOutResult",
           outputMode: "truncate",
         })
-        .pipe(Effect.mapError(failed("run a check command")));
+        .pipe(
+          Effect.mapError(failed("run a check command")),
+          // What the check left running stops with it, as it would on the server.
+          Effect.ensuring(
+            docker(killArgs(entry.container, token)).pipe(
+              Effect.ignore,
+              Effect.andThen(Effect.sync(() => registry.launched.delete(token))),
+            ),
+          ),
+        );
     });
 
     const pause = Effect.fn("TaskContainers.pause")(function* (taskId: string) {

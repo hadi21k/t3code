@@ -46,6 +46,7 @@ it.effect(
             "factory_command_receipts",
             "factory_definition_files",
             "factory_definition_versions",
+            "factory_outbound",
             "factory_projects",
             "factory_schema_migrations",
             "factory_setup_versions",

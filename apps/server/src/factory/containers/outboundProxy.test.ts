@@ -51,7 +51,9 @@ describe("the outbound proxy", () => {
     let policy: OutboundPolicy = { allowListEnabled: false, allowList: [] };
     const proxy = await serveOutboundProxy({
       identify: (token) =>
-        token === "build-token" ? { taskId: "task-1", runId: "run-1", stage: "build" } : null,
+        token === "build-token"
+          ? { taskId: "task-1", runId: "run-1", stage: "build", kind: "agent" }
+          : null,
       policy: () => policy,
       record: (attempt) => attempts.push(attempt),
     });

@@ -502,6 +502,7 @@ export const layer = Layer.effect(
             taskId: p.taskId,
             runId,
             stage: check,
+            kind: "check",
             worktree,
             readOnly: [],
           });
@@ -550,7 +551,8 @@ export const layer = Layer.effect(
           yield* containers.enter({
             taskId: p.taskId,
             runId,
-            stage: `${check} on the base`,
+            stage: check,
+            kind: "baseline",
             worktree,
             readOnly: [],
           });
@@ -706,20 +708,23 @@ export const layer = Layer.effect(
         // The run is over: its container goes; the worktree stays where the task keeps it.
         yield* containers.remove(p.taskId);
       }),
-      isolate: Effect.fn("FactoryStepPort.isolate")(function* (p, runId, stage, worktree, files) {
-        // Made here, so the engine never makes it, root-owned, for the mount.
-        yield* fileSystem
-          .makeDirectory(path.join(factoryHome, "plugins"), { recursive: true })
-          .pipe(Effect.mapError(failed("make the skills folder")));
-        return yield* containers.enter({
-          taskId: p.taskId,
-          runId,
-          stage,
-          worktree,
-          // Skills are handed to the provider as plugin folders, the task's files by path.
-          readOnly: [path.join(factoryHome, "plugins"), ...files],
-        });
-      }),
+      isolate: Effect.fn("FactoryStepPort.isolate")(
+        function* (p, runId, stage, kind, worktree, files) {
+          // Made here, so the engine never makes it, root-owned, for the mount.
+          yield* fileSystem
+            .makeDirectory(path.join(factoryHome, "plugins"), { recursive: true })
+            .pipe(Effect.mapError(failed("make the skills folder")));
+          return yield* containers.enter({
+            taskId: p.taskId,
+            runId,
+            stage,
+            kind,
+            worktree,
+            // Skills are handed to the provider as plugin folders, the task's files by path.
+            readOnly: [path.join(factoryHome, "plugins"), ...files],
+          });
+        },
+      ),
       pause: Effect.fn("FactoryStepPort.pause")(function* (p) {
         yield* containers.pause(p.taskId);
       }),

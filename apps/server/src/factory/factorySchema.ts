@@ -256,13 +256,14 @@ const step006FactoryOutbound = Effect.gen(function* () {
       task_id TEXT NOT NULL REFERENCES factory_tasks(task_id) ON DELETE CASCADE,
       run_id TEXT NOT NULL,
       stage TEXT NOT NULL,
+      kind TEXT NOT NULL CHECK (kind IN ('agent', 'coordinator', 'fixer', 'check', 'baseline')),
       host TEXT NOT NULL,
       port INTEGER NOT NULL CHECK (port BETWEEN 1 AND 65535),
       first_at TEXT NOT NULL,
       last_at TEXT NOT NULL,
       count INTEGER NOT NULL CHECK (count >= 1),
       blocked INTEGER NOT NULL DEFAULT 0 CHECK (blocked >= 0),
-      PRIMARY KEY (task_id, run_id, stage, host, port)
+      PRIMARY KEY (task_id, run_id, stage, kind, host, port)
     ) WITHOUT ROWID
   `;
 });

@@ -2,11 +2,16 @@
 import * as NodeHttp from "node:http";
 import * as NodeNet from "node:net";
 
+/** What a process works for in a run, as the run record names its steps' kinds. */
+export type OutboundKind = "agent" | "coordinator" | "fixer" | "check" | "baseline";
+
 /** Who a proxy token stands for: one stage of one task's run. */
 export interface OutboundOwner {
   readonly taskId: string;
   readonly runId: string;
+  /** The stage's name; the check's name for a check. */
   readonly stage: string;
+  readonly kind: OutboundKind;
 }
 
 export interface OutboundAttempt extends OutboundOwner {

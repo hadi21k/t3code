@@ -413,7 +413,9 @@ export type FactoryOpenQuestion = typeof FactoryOpenQuestion.Type;
 
 /** One address a task's agents and checks reached, per stage (D49). */
 export const FactoryOutboundAddress = Schema.Struct({
+  /** The stage's name; the check's name for a check. */
   stage: Schema.String,
+  kind: Schema.Literals(["agent", "coordinator", "fixer", "check", "baseline"]),
   host: Schema.String,
   port: PositiveInt,
   firstAt: IsoDateTime,

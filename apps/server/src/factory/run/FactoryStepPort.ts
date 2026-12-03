@@ -280,6 +280,7 @@ export class FactoryStepPort extends Context.Service<
       p: FactoryRunPayload,
       runId: string,
       stage: string,
+      kind: "agent" | "coordinator" | "fixer",
       worktree: string,
       files: ReadonlyArray<string>,
     ) => Op<boolean>;

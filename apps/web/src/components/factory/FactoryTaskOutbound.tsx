@@ -38,7 +38,17 @@ export function FactoryTaskOutbound({
               <span className="font-medium font-mono text-xs">
                 {address.host}:{address.port}
               </span>
-              <span className="text-muted-foreground text-xs">{stageTitle(address.stage)}</span>
+              <span className="text-muted-foreground text-xs">
+                {address.kind === "coordinator"
+                  ? gt("Coordinator", { $context: "the factory agent that picks the next stage" })
+                  : address.kind === "fixer"
+                    ? gt("Fixer for {stage}", { stage: stageTitle(address.stage) })
+                    : address.kind === "check"
+                      ? gt("Check {check}", { check: address.stage })
+                      : address.kind === "baseline"
+                        ? gt("Check {check} on the base", { check: address.stage })
+                        : stageTitle(address.stage)}
+              </span>
               {address.blocked === 0 ? null : (
                 <Badge variant="warning">
                   {gt("{count, plural, one {Refused once} other {Refused {count} times}}", {

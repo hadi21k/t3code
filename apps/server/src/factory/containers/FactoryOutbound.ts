@@ -3,11 +3,12 @@ import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as SqlClient from "effect/sql/SqlClient";
 
-import type { OutboundAttempt } from "./outboundProxy.ts";
+import type { OutboundAttempt, OutboundKind } from "./outboundProxy.ts";
 
 export interface OutboundRow {
   readonly runId: string;
   readonly stage: string;
+  readonly kind: OutboundKind;
   readonly host: string;
   readonly port: number;
   readonly firstAt: string;
@@ -36,10 +37,10 @@ export const layer = Layer.effect(
     ) {
       yield* sql`
         INSERT INTO factory_outbound
-          (task_id, run_id, stage, host, port, first_at, last_at, count, blocked)
-        VALUES (${attempt.taskId}, ${attempt.runId}, ${attempt.stage}, ${attempt.host},
-                ${attempt.port}, ${at}, ${at}, 1, ${attempt.blocked ? 1 : 0})
-        ON CONFLICT (task_id, run_id, stage, host, port) DO UPDATE SET
+          (task_id, run_id, stage, kind, host, port, first_at, last_at, count, blocked)
+        VALUES (${attempt.taskId}, ${attempt.runId}, ${attempt.stage}, ${attempt.kind},
+                ${attempt.host}, ${attempt.port}, ${at}, ${at}, 1, ${attempt.blocked ? 1 : 0})
+        ON CONFLICT (task_id, run_id, stage, kind, host, port) DO UPDATE SET
           last_at = excluded.last_at,
           count = count + 1,
           blocked = blocked + excluded.blocked
@@ -53,6 +54,7 @@ export const layer = Layer.effect(
       const rows = yield* sql<{
         readonly run_id: string;
         readonly stage: string;
+        readonly kind: OutboundKind;
         readonly host: string;
         readonly port: number;
         readonly first_at: string;
@@ -60,13 +62,14 @@ export const layer = Layer.effect(
         readonly count: number;
         readonly blocked: number;
       }>`
-        SELECT run_id, stage, host, port, first_at, last_at, count, blocked
+        SELECT run_id, stage, kind, host, port, first_at, last_at, count, blocked
         FROM factory_outbound WHERE task_id = ${taskId}
         ORDER BY first_at, host, port
       `.pipe(Effect.orElseSucceed(() => []));
       return rows.map((row): OutboundRow => ({
         runId: row.run_id,
         stage: row.stage,
+        kind: row.kind,
         host: row.host,
         port: row.port,
         firstAt: row.first_at,
