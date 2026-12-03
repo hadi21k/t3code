@@ -19,7 +19,9 @@ import * as ProjectStore from "../../orchestration-v2/ProjectStore.ts";
 import * as ProviderAdapterRegistry from "../../orchestration-v2/ProviderAdapterRegistry.ts";
 import { ProcessRunner } from "../../processRunner.ts";
 import * as ServerSettings from "../../serverSettings.ts";
+import { resolveAttachmentPath } from "../../attachmentStore.ts";
 import { TaskContainers } from "../containers/TaskContainers.ts";
+import { taskGitEnv, taskGitOf } from "../containers/taskGit.ts";
 import { FactoryStore } from "../FactoryStore.ts";
 import { FactoryTaskFiles } from "../FactoryTaskFiles.ts";
 import { commitIdentityCommands, identityFromForgeUser, identityToSet } from "./commitIdentity.ts";
@@ -37,6 +39,7 @@ import {
 import {
   type BaselineRun,
   type CheckCommandResult,
+  type FactoryRunPayload,
   FactoryStepError,
   FactoryStepPort,
 } from "./FactoryStepPort.ts";
@@ -117,6 +120,17 @@ export const layer = Layer.effect(
       };
     });
 
+    /** The project's own checkout, whose git store the task's worktree belongs to. */
+    const rootOf = Effect.fn("FactoryStepPort.rootOf")(function* (p: FactoryRunPayload) {
+      const project = yield* projects
+        .get(ProjectId.make(p.projectId))
+        .pipe(Effect.mapError(failed("read the project")));
+      if (Option.isNone(project)) {
+        return yield* new FactoryStepError({ operation: "read the project", detail: "it is gone" });
+      }
+      return project.value.workspaceRoot;
+    });
+
     const supportsProfiles = Effect.fn("FactoryStepPort.supportsProfiles")(function* (
       instanceId: string,
     ) {
@@ -126,15 +140,24 @@ export const layer = Layer.effect(
       return Option.isSome(capabilities) && capabilities.value.tools.supportsAgentProfiles === true;
     });
 
-    /** Claude's launch enters the task's container by its folder; no other provider's does. */
+    /**
+     * Claude's launch enters the task's container by its folder; no other provider's does, and
+     * neither does Claude set to a script, which the SDK runs through node directly.
+     */
     const entersContainers = Effect.fn("FactoryStepPort.entersContainers")(function* (
       instanceId: string | null,
+      instances: Readonly<Record<string, { readonly config?: unknown }>>,
     ) {
       if (instanceId === null) return false;
       const adapter = yield* adapters.get(ProviderInstanceId.make(instanceId)).pipe(Effect.option);
-      return (
-        Option.isSome(adapter) && adapter.value.driver === ProviderDriverKind.make("claudeAgent")
-      );
+      if (Option.isNone(adapter)) return false;
+      if (adapter.value.driver !== ProviderDriverKind.make("claudeAgent")) return false;
+      const config = instances[instanceId]?.config;
+      const binary =
+        config !== null && typeof config === "object" && "binaryPath" in config
+          ? config.binaryPath
+          : undefined;
+      return !(typeof binary === "string" && /\.(m?js|jsx|tsx?)$/.test(binary.trim()));
     });
 
     /** Copies the agent's skills from the pinned version into a plugin folder outside the repository. */
@@ -392,12 +415,15 @@ export const layer = Layer.effect(
         if (
           launch.blocked === null &&
           current.factorySealedInstance &&
-          !(yield* entersContainers(launch.model?.instanceId ?? instanceId))
+          !(yield* entersContainers(
+            launch.model?.instanceId ?? instanceId,
+            current.providerInstances,
+          ))
         ) {
           return {
             ...launch,
             blocked:
-              "On this sealed instance each factory task runs in a container of its own, which only Claude stages enter. Pick a Claude model for this agent.",
+              "On this sealed instance each factory task runs in a container of its own, which only Claude stages enter, with Claude as a program rather than a script. Pick a Claude model for this agent, or set Claude's program in Providers.",
           };
         }
         // The coordinator only reads the record; a stage that does the work gets the note.
@@ -503,6 +529,7 @@ export const layer = Layer.effect(
             runId,
             stage: check,
             kind: "check",
+            projectRoot: yield* rootOf(p),
             worktree,
             readOnly: [],
           });
@@ -518,9 +545,22 @@ export const layer = Layer.effect(
       ),
       baselineChecks: Effect.fn("FactoryStepPort.baselineChecks")(
         function* (p, runId, worktree, check, definition, baseBranch) {
-          const git = (args: ReadonlyArray<string>, cwd = worktree) =>
+          const root = yield* rootOf(p);
+          // The worktree's own `.git` pointer is the task's to change; git here reads the folders
+          // the server made (D49), and makes and removes checkouts from the project itself.
+          const taskGit = yield* taskGitOf(root, worktree).pipe(
+            Effect.provideService(FileSystem.FileSystem, fileSystem),
+            Effect.provideService(Path.Path, path),
+            Effect.orElseSucceed(() => null),
+          );
+          const git = (args: ReadonlyArray<string>, inWorktree = true) =>
             runner
-              .run({ command: "git", args, cwd })
+              .run({
+                command: "git",
+                args,
+                cwd: inWorktree ? worktree : root,
+                ...(inWorktree && taskGit !== null ? { env: taskGitEnv(taskGit, worktree) } : {}),
+              })
               .pipe(Effect.mapError(failed(`run git ${args[0]}`)));
           const found = yield* git(["merge-base", "HEAD", baseBranch]);
           const commit = found.stdout.trim();
@@ -553,14 +593,15 @@ export const layer = Layer.effect(
             runId,
             stage: check,
             kind: "baseline",
+            projectRoot: root,
             worktree,
             readOnly: [],
           });
           yield* fileSystem
             .remove(folder, { recursive: true })
             .pipe(Effect.orElseSucceed(() => undefined));
-          yield* git(["worktree", "prune"]);
-          const added = yield* git(["worktree", "add", "--detach", folder, commit]);
+          yield* git(["worktree", "prune"], false);
+          const added = yield* git(["worktree", "add", "--detach", folder, commit], false);
           if (Number(added.code ?? 1) !== 0) {
             return yield* new FactoryStepError({
               operation: "check out the base commit",
@@ -573,7 +614,9 @@ export const layer = Layer.effect(
             path.join(factoryHome, "logs", p.taskId, runId),
             `baseline-${commit.slice(0, 12)}`,
           ).pipe(
-            Effect.ensuring(git(["worktree", "remove", "--force", folder]).pipe(Effect.ignore)),
+            Effect.ensuring(
+              git(["worktree", "remove", "--force", folder], false).pipe(Effect.ignore),
+            ),
           );
           const run: BaselineRun = { commit, commands };
           yield* fileSystem.makeDirectory(path.dirname(cached), { recursive: true }).pipe(
@@ -665,6 +708,9 @@ export const layer = Layer.effect(
             ? Option.none()
             : Option.some({ number: data.number, url: data.url, commit: null, pushed: false });
         });
+        // The server commits and pushes here with git; nothing of the task may run meanwhile or
+        // have pointed the worktree at git folders of its choosing (D49).
+        yield* containers.secure(p.taskId, yield* rootOf(p), input.worktree);
         return yield* forge.open({
           projectId: ProjectId.make(p.projectId),
           actionId: `factory:${runId}:pr:${input.round}`,
@@ -709,16 +755,25 @@ export const layer = Layer.effect(
         yield* containers.remove(p.taskId, end.id);
       }),
       isolate: Effect.fn("FactoryStepPort.isolate")(
-        function* (p, runId, stage, kind, worktree, files) {
+        function* (p, runId, stage, kind, worktree, setup) {
           // Made here, so the engine never makes it, root-owned, for the mount.
           yield* fileSystem
             .makeDirectory(path.join(factoryHome, "plugins"), { recursive: true })
             .pipe(Effect.mapError(failed("make the skills folder")));
+          // Every stage's container gets all the task's files: whichever stage makes it first.
+          const files = (setup.attachments ?? []).flatMap((attachment) => {
+            const stored = resolveAttachmentPath({
+              attachmentsDir: config.attachmentsDir,
+              attachment,
+            });
+            return stored === null ? [] : [stored];
+          });
           return yield* containers.enter({
             taskId: p.taskId,
             runId,
             stage,
             kind,
+            projectRoot: yield* rootOf(p),
             worktree,
             // Skills are handed to the provider as plugin folders, the task's files by path.
             readOnly: [path.join(factoryHome, "plugins"), ...files],

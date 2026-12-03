@@ -59,28 +59,30 @@ const WRITE_PERMISSIONS = new Set(["admin", "maintain", "write"]);
 
 /**
  * Splits new comments into those from people with write access, which become agent work, and the
- * rest, which are only shown on the task (D49). A comment with no known author has no access.
+ * rest, which are only shown on the task (D49). A comment with no known author has no access; one
+ * whose author's access could not be read is left out of both and asked about at the next look.
  */
 const splitByWriteAccess = Effect.fn("FactoryForge.splitByWriteAccess")(function* (
   comments: ReadonlyArray<ReviewComment>,
-  canWrite: (login: string) => Effect.Effect<boolean>,
+  canWrite: (login: string) => Effect.Effect<boolean | null>,
 ) {
-  const answers = new Map<string, boolean>();
+  const answers = new Map<string, boolean | null>();
   const writers: Array<ReviewComment> = [];
   const outside: Array<ReviewComment> = [];
   for (const comment of comments) {
     const login = comment.author;
-    let writes = false;
+    let writes: boolean | null = false;
     if (login !== null) {
-      writes = answers.get(login) ?? (yield* canWrite(login));
+      writes = answers.has(login) ? (answers.get(login) ?? null) : yield* canWrite(login);
       answers.set(login, writes);
     }
-    (writes ? writers : outside).push(comment);
+    if (writes === true) writers.push(comment);
+    else if (writes === false) outside.push(comment);
   }
   return { comments: writers, outside };
 });
 
-/** GitHub's own answer for a commenter; anything else (another forge, an error) is no access. */
+/** GitHub's own answer for a commenter, or null when it could not be read. */
 const gitHubWriteAccess =
   (runner: ProcessRunner["Service"]) =>
   (host: string | undefined, repository: string) =>
@@ -98,10 +100,14 @@ const gitHubWriteAccess =
         timeout: "20 seconds",
       })
       .pipe(
-        Effect.map(
-          (output) => Number(output.code ?? 1) === 0 && WRITE_PERMISSIONS.has(output.stdout.trim()),
-        ),
-        Effect.orElseSucceed(() => false),
+        Effect.map((output) => {
+          if (Number(output.code ?? 1) !== 0) {
+            // GitHub answers 404 for a login it does not know: no access, not a failed read.
+            return /HTTP 404/.test(output.stderr) ? false : null;
+          }
+          return WRITE_PERMISSIONS.has(output.stdout.trim());
+        }),
+        Effect.orElseSucceed(() => null),
       );
 
 /** T3's own source control: `commit_push_pr` on the worktree, then the PR service to read it. */

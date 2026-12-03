@@ -13,9 +13,17 @@ const spec = {
   taskId: "task/1",
   image: "registry.example/t3code-server:sha-1",
   worktree: "/data/t3/worktrees/shop/sh-1",
-  gitDir: "/data/projects/shop/.git",
+  git: {
+    store: "/data/projects/shop/.git",
+    admin: "/data/projects/shop/.git/worktrees/sh-1",
+    writable: ["/data/projects/shop/.git/objects", "/data/projects/shop/.git/refs"],
+  },
   scratch: "/data/t3/factory/tasks/task-1",
-  home: "/data/home",
+  home: {
+    path: "/data/home",
+    own: "/data/t3/factory/tasks/task-1/home",
+    claude: "/data/home/.claude",
+  },
   readOnly: ["/data/t3/factory/plugins", "/data/t3/attachments/brief.pdf"],
   dockerSocket: "/data/t3/factory/sockets/task-1",
   user: "1000:1000",
@@ -27,13 +35,22 @@ const mounts = (args: ReadonlyArray<string>) =>
   args.flatMap((arg, i) => (args[i - 1] === "-v" ? [arg] : []));
 
 describe("a task's container", () => {
-  it("holds only its own worktree, git store, folder, logins and read-only files", () => {
+  it("holds only its own worktree, git objects and refs, folder, home and read-only files", () => {
     assert.deepStrictEqual(mounts(runArgs(spec)), [
       "/data/t3/factory/sockets/task-1:/var/run/t3-task:ro",
       "/data/t3/worktrees/shop/sh-1:/data/t3/worktrees/shop/sh-1:rw",
-      "/data/projects/shop/.git:/data/projects/shop/.git:rw",
+      // The store's config, hooks and other worktrees' folders stay as the server made them.
+      "/data/projects/shop/.git:/data/projects/shop/.git:ro",
+      "/data/projects/shop/.git/objects:/data/projects/shop/.git/objects:rw",
+      "/data/projects/shop/.git/refs:/data/projects/shop/.git/refs:rw",
+      "/data/projects/shop/.git/worktrees/sh-1:/data/projects/shop/.git/worktrees/sh-1:rw",
+      "/data/projects/shop/.git/worktrees/sh-1/commondir:/data/projects/shop/.git/worktrees/sh-1/commondir:ro",
+      "/data/projects/shop/.git/worktrees/sh-1/gitdir:/data/projects/shop/.git/worktrees/sh-1/gitdir:ro",
       "/data/t3/factory/tasks/task-1:/data/t3/factory/tasks/task-1:rw",
-      "/data/home:/data/home:rw",
+      // Its own home, with the shared Claude sign-in, whose settings run hooks everywhere.
+      "/data/t3/factory/tasks/task-1/home:/data/home:rw",
+      "/data/home/.claude:/data/home/.claude:rw",
+      "/data/home/.claude/settings.json:/data/home/.claude/settings.json:ro",
       "/data/t3/factory/plugins:/data/t3/factory/plugins:ro",
       "/data/t3/attachments/brief.pdf:/data/t3/attachments/brief.pdf:ro",
     ]);

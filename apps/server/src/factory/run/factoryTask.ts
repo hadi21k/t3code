@@ -113,8 +113,6 @@ interface Position {
 const ownerReasonOf = (value: unknown): FactoryOwnerReason | null =>
   FACTORY_OWNER_REASONS.find((reason) => reason === value) ?? null;
 
-const filePaths = (launch: StageLaunch) => (launch.files ?? []).map((file) => file.path);
-
 const bump = (map: Map<string, number>, key: string) => {
   const next = (map.get(key) ?? 0) + 1;
   map.set(key, next);
@@ -139,10 +137,10 @@ export const factoryTask = (port: FactoryStepPort["Service"], version: 1 | 2 | 3
     stage: string,
     kind: "agent" | "coordinator" | "fixer",
     worktree: string,
-    files: ReadonlyArray<string>,
+    setup: RunSetup,
   ) =>
     port
-      .isolate(p, runId, stage, kind, worktree, files)
+      .isolate(p, runId, stage, kind, worktree, setup)
       .pipe(
         Effect.mapError(
           (error) => new StepFailed({ step: `container:${kind}:${stage}`, reason: error.message }),
@@ -321,7 +319,7 @@ export const factoryTask = (port: FactoryStepPort["Service"], version: 1 | 2 | 3
       const contained =
         launch.blocked === null && setup.sealed === true ? yield* worktreeOf(p, setup, pos) : null;
       if (contained !== null) {
-        yield* isolate(p, runId, "coordinator", "coordinator", contained, []);
+        yield* isolate(p, runId, "coordinator", "coordinator", contained, setup);
       }
       // A coordinator that cannot start counts as a refused move (tech-spec 6.1), so the
       // default next stage still comes after three.
@@ -529,7 +527,7 @@ export const factoryTask = (port: FactoryStepPort["Service"], version: 1 | 2 | 3
       });
     }
     const worktree = yield* worktreeOf(p, setup, pos);
-    yield* isolate(p, runId, stage.name, "agent", worktree, filePaths(launch));
+    yield* isolate(p, runId, stage.name, "agent", worktree, setup);
     const briefFor = (onThread: boolean) =>
       buildBrief({
         definition,
@@ -743,7 +741,7 @@ export const factoryTask = (port: FactoryStepPort["Service"], version: 1 | 2 | 3
     });
     const worktree = yield* worktreeOf(p, setup, pos);
     if (launch.blocked === null) {
-      yield* isolate(p, runId, stage.name, "fixer", worktree, filePaths(launch));
+      yield* isolate(p, runId, stage.name, "fixer", worktree, setup);
     }
     const failures = pos.history
       .filter((record) => record.stage === stage.name && record.outcome !== "pass")

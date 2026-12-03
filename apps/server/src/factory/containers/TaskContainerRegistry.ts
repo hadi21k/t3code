@@ -7,8 +7,10 @@ import * as Option from "effect/Option";
 import * as Ref from "effect/Ref";
 
 import { ProcessRunner } from "../../processRunner.ts";
+import { FactoryStepError } from "../run/FactoryStepPort.ts";
 import {
   containerHolding,
+  containerNameOf,
   execArgs,
   killArgs,
   randomToken,
@@ -16,25 +18,23 @@ import {
   WORKTREE_LABEL,
 } from "./taskContainerCommands.ts";
 
-interface Entry {
+export interface Entry {
   readonly container: string;
   /** What a process entering the container gets beyond the server's environment. */
   readonly env: Readonly<Record<string, string>>;
+  /** Gets the container running and its network ruled; fails when it cannot. */
+  readonly ensure: Effect.Effect<void, FactoryStepError>;
 }
 
 /**
  * Which factory task container holds a worktree (D49), so a provider launched there runs inside
  * it. Kept by the factory as it makes and removes containers; after a restart, read once from
- * the engine's labels until the factory registers each container again.
+ * the engine until the factory registers each container again.
  */
 export class TaskContainerRegistry extends Context.Service<
   TaskContainerRegistry,
   {
-    readonly register: (
-      worktree: string,
-      container: string,
-      env: Readonly<Record<string, string>>,
-    ) => Effect.Effect<void>;
+    readonly register: (worktree: string, entry: Entry) => Effect.Effect<void>;
     readonly forget: (container: string) => Effect.Effect<void>;
     readonly holding: (path: string) => Effect.Effect<Entry | undefined>;
     /**
@@ -46,6 +46,13 @@ export class TaskContainerRegistry extends Context.Service<
 >()("t3/factory/containers/TaskContainerRegistry") {}
 
 const UNIT_PREFIX = "factory-container:";
+
+const unavailable = Effect.fail(
+  new FactoryStepError({
+    operation: "start the task's container",
+    detail: "it is not ready; the factory makes it when the stage starts",
+  }),
+);
 
 export const layer = Layer.effect(
   TaskContainerRegistry,
@@ -64,7 +71,7 @@ export const layer = Layer.effect(
           "--filter",
           `label=${TASK_LABEL}`,
           "--format",
-          `{{.Names}}\t{{.Label "${WORKTREE_LABEL}"}}`,
+          `{{.Names}}\t{{.Label "${TASK_LABEL}"}}\t{{.Label "${WORKTREE_LABEL}"}}`,
         ],
         timeout: "20 seconds",
       })
@@ -75,8 +82,15 @@ export const layer = Layer.effect(
             : output.stdout
                 .split("\n")
                 .map((line) => line.split("\t"))
-                .flatMap(([container, worktree]) =>
-                  container && worktree ? [[worktree, container] as const] : [],
+                // Only a container named for the task its label names is a task's own: a task
+                // can label containers it starts, never name one so.
+                .flatMap(([container, task, worktree]) =>
+                  container &&
+                  task &&
+                  worktree?.startsWith("/") &&
+                  containerNameOf(task) === container
+                    ? [[worktree, container] as const]
+                    : [],
                 ),
         ),
         Effect.orElseSucceed(() => []),
@@ -87,17 +101,17 @@ export const layer = Layer.effect(
       yield* Ref.update(entries, (map) => {
         const next = new Map(map);
         for (const [worktree, container] of found) {
-          if (!next.has(worktree)) next.set(worktree, { container, env: {} });
+          // Until the factory enters it again, a launch there runs nowhere rather than uncontained.
+          if (!next.has(worktree)) next.set(worktree, { container, env: {}, ensure: unavailable });
         }
         return next;
       });
     });
     const register = Effect.fn("TaskContainerRegistry.register")(function* (
       worktree: string,
-      container: string,
-      env: Readonly<Record<string, string>>,
+      entry: Entry,
     ) {
-      yield* Ref.update(entries, (map) => new Map(map).set(worktree, { container, env }));
+      yield* Ref.update(entries, (map) => new Map(map).set(worktree, entry));
     });
     const forget = Effect.fn("TaskContainerRegistry.forget")(function* (container: string) {
       yield* Ref.update(
@@ -119,6 +133,12 @@ export const layer = Layer.effect(
     return TaskContainerRegistry.of({ register, forget, holding, launched: new Set() });
   }),
 );
+
+/** A command that fails at once with `reason`, for a launch that must not run elsewhere. */
+const refusedLaunch = (reason: string) => ({
+  command: "/bin/sh",
+  args: ["-c", 'echo "$0" >&2; exit 1', `The task's container could not start: ${reason}`],
+});
 
 /**
  * The agent launcher, with a launch in a task container's worktree entering that container: the
@@ -145,6 +165,12 @@ export const layerAgentScope = Layer.effect(
     ) {
       const entry = input.cwd === undefined ? undefined : yield* registry.holding(input.cwd);
       if (entry === undefined || input.cwd === undefined) return yield* base.wrap(input);
+      // Fails closed: an agent of a task never runs on the server instead of in its container.
+      const ready = yield* entry.ensure.pipe(
+        Effect.as(null),
+        Effect.catch((error: FactoryStepError) => Effect.succeed(error.detail)),
+      );
+      if (ready !== null) return refusedLaunch(ready);
       const token = `${input.name}-${randomToken()}`;
       registry.launched.add(token);
       const unit = `${UNIT_PREFIX}${entry.container}/${token}`;

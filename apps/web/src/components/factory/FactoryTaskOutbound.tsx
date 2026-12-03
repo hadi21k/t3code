@@ -31,7 +31,7 @@ export function FactoryTaskOutbound({
       <ol className="divide-y divide-border/60">
         {addresses.map((address) => (
           <li
-            key={`${address.stage}:${address.host}:${address.port}`}
+            key={`${address.kind}:${address.stage}:${address.host}:${address.port}`}
             className="flex flex-col gap-1 py-2"
           >
             <div className="flex flex-wrap items-center gap-2">

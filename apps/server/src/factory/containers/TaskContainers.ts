@@ -33,8 +33,10 @@ import {
   reapArgs,
   runArgs,
   TASK_LABEL,
+  WORKTREE_LABEL,
 } from "./taskContainerCommands.ts";
 import { TaskContainerRegistry } from "./TaskContainerRegistry.ts";
+import { restorePointer, type TaskGit, taskGitOf } from "./taskGit.ts";
 
 /** The engine the instance's own Docker commands reach (D36). */
 const dockerHostConfig = Config.String("DOCKER_HOST").pipe(Config.option);
@@ -42,28 +44,35 @@ const dockerHostConfig = Config.String("DOCKER_HOST").pipe(Config.option);
 const taskImageConfig = Config.String("T3CODE_FACTORY_TASK_IMAGE").pipe(Config.option);
 const homeConfig = Config.String("HOME").pipe(Config.withDefault("/data/home"));
 
+/** What a task's own home gets from the server's: its logins and config, never its Claude folder. */
+const HOME_COPIES = [".gitconfig", ".config/git", ".config/gh", ".ssh", ".claude.json"];
+
 export interface EnterInput {
   readonly taskId: string;
   readonly runId: string;
   /** The stage or check the process belongs to, for the outbound log. */
   readonly stage: string;
   readonly kind: OutboundKind;
+  /** The project's own checkout, whose git store the worktree belongs to. */
+  readonly projectRoot: string;
   readonly worktree: string;
-  /** Files and folders the stage is handed by path: the task's files, skills. */
+  /** Files and folders the task's stages are handed by path: its files, skills. */
   readonly readOnly: ReadonlyArray<string>;
 }
 
 /**
  * One container per factory task on a sealed instance (D49): it holds only that task's worktree,
- * its git store and the logins, reaches Docker through a socket that refuses what would reach past
- * the task, and reaches the internet only through the outbound proxy, which logs every address.
+ * its git objects and refs, its own home and the shared Claude sign-in, reaches Docker through a
+ * socket that refuses what would reach past the task, and reaches the internet only through the
+ * outbound proxy, which logs every address.
  */
 export class TaskContainers extends Context.Service<
   TaskContainers,
   {
     /**
-     * Makes or restarts the task's container and points the next processes of `stage` at it. False
-     * when the instance runs tasks on the server itself (not sealed).
+     * Points the next processes in the task's worktree at its container, for `stage`; the
+     * container itself starts when one of them launches. False when the instance runs tasks on
+     * the server itself (not sealed).
      */
     readonly enter: (input: EnterInput) => Effect.Effect<boolean, FactoryStepError>;
     /** Runs a command in the container that holds `cwd`, or on the server when none does. */
@@ -73,9 +82,18 @@ export class TaskContainers extends Context.Service<
       readonly env: NodeJS.ProcessEnv;
       readonly timeoutSeconds: number;
     }) => Effect.Effect<ProcessRunOutput, FactoryStepError>;
-    /** Stops the task's container while the task waits; its files stay. */
+    /** Stops the task's containers while the task waits; their files stay. */
     readonly pause: (taskId: string) => Effect.Effect<void>;
-    /** Removes the task's container and its socket. */
+    /**
+     * Stops the task's containers and puts the worktree's `.git` pointer back, so git the server
+     * runs there reads only the folders it made. The task's git folders, or null.
+     */
+    readonly secure: (
+      taskId: string,
+      projectRoot: string,
+      worktree: string,
+    ) => Effect.Effect<TaskGit | null>;
+    /** Removes the task's containers and its socket; the run will not enter them again. */
     readonly remove: (taskId: string, runId: string) => Effect.Effect<void>;
     /** The folder of the task's own outside its worktree, inside its container. */
     readonly scratchOf: (taskId: string) => string;
@@ -111,7 +129,12 @@ export const layer = Layer.effect(
     // A cancelled run's end can be handled while its body still unwinds; that body must not make
     // the container again once its run is over.
     const ended = new Set<string>();
+    /** The latest stage each task entered, which the container is made for. */
+    const wanted = new Map<string, EnterInput>();
+    /** Tasks whose container this server got running and ruled. */
+    const running = new Set<string>();
     const tokens = new Map<string, OutboundOwner>();
+    const tokenOf = new Map<string, string>();
     const guards = new Map<string, { readonly close: () => Promise<void> }>();
     const proxy = yield* Ref.make<{
       readonly port: number;
@@ -121,7 +144,14 @@ export const layer = Layer.effect(
     const services = yield* Effect.context<never>();
     const runFork = Effect.runForkWith(services);
     const runSync = Effect.runSyncWith(services);
-    const runPromise = Effect.runPromiseWith(services);
+
+    const withFiles = <A, E>(effect: Effect.Effect<A, E, FileSystem.FileSystem | Path.Path>) =>
+      effect.pipe(
+        Effect.provideService(FileSystem.FileSystem, fileSystem),
+        Effect.provideService(Path.Path, path),
+      );
+    const gitOf = (projectRoot: string, worktree: string) =>
+      withFiles(taskGitOf(projectRoot, worktree));
 
     const folderOf = (taskId: string) => containerNameOf(taskId).slice("t3-factory-".length);
     const scratchOf = (taskId: string) => path.join(factoryHome, "tasks", folderOf(taskId));
@@ -146,6 +176,20 @@ export const layer = Layer.effect(
               ),
         ),
       );
+    /** Ids of the containers a task's agents started through its socket. */
+    const startedBy = (taskId: string, all: boolean) =>
+      docker([
+        "ps",
+        ...(all ? ["--all"] : []),
+        "--quiet",
+        "--filter",
+        `label=${TASK_LABEL}=${taskId}`,
+      ]).pipe(
+        Effect.map((output) =>
+          Number(output.code ?? 1) === 0 ? output.stdout.split("\n").filter(Boolean) : [],
+        ),
+        Effect.orElseSucceed((): Array<string> => []),
+      );
 
     const ensureProxy = Effect.gen(function* () {
       const current = yield* Ref.get(proxy);
@@ -169,30 +213,9 @@ export const layer = Layer.effect(
       return served.port;
     });
 
-    const ownerOf = (container: string) =>
-      runPromise(
-        docker([
-          "container",
-          "inspect",
-          "--format",
-          `{{index .Config.Labels "${TASK_LABEL}"}}`,
-          container,
-        ]).pipe(
-          Effect.map((output) =>
-            Number(output.code ?? 1) === 0 && output.stdout.trim().length > 0
-              ? output.stdout.trim()
-              : null,
-          ),
-          Effect.orElseSucceed(() => null),
-        ),
-      );
-
-    const ensureGuard = Effect.fn("TaskContainers.ensureGuard")(function* (
-      taskId: string,
-      worktree: string,
-    ) {
-      const socket = path.join(socketFolderOf(taskId), "docker.sock");
-      if (guards.has(taskId)) return socket;
+    const ensureGuard = Effect.fn("TaskContainers.ensureGuard")(function* (input: EnterInput) {
+      const socket = path.join(socketFolderOf(input.taskId), "docker.sock");
+      if (guards.has(input.taskId)) return socket;
       const engine = engineSocketOf(dockerHost);
       if (engine === null) {
         return yield* new FactoryStepError({
@@ -206,31 +229,145 @@ export const layer = Layer.effect(
             socket,
             engine,
             rules: {
-              taskId,
-              bindable: [realPathOf(worktree), realPathOf(scratchOf(taskId))],
+              taskId: input.taskId,
+              taskContainer: containerNameOf(input.taskId),
+              bindable: [realPathOf(input.worktree), realPathOf(scratchOf(input.taskId))],
               resolve: realPathOf,
             },
-            owner: ownerOf,
           }),
         catch: failed("give the task its Docker socket"),
       });
-      guards.set(taskId, guard);
+      guards.set(input.taskId, guard);
       return socket;
     });
 
-    const gitDirOf = (worktree: string) =>
-      runner
-        .run({
-          command: "git",
-          args: ["rev-parse", "--path-format=absolute", "--git-common-dir"],
-          cwd: worktree,
-        })
-        .pipe(
-          Effect.map((output) =>
-            Number(output.code ?? 1) === 0 ? output.stdout.trim() || null : null,
-          ),
-          Effect.mapError(failed("find the task's git store")),
+    /** The task's own home: copies of the server's logins and config, refreshed when made. */
+    const ownHome = Effect.fn("TaskContainers.ownHome")(function* (taskId: string) {
+      const own = path.join(scratchOf(taskId), "home");
+      yield* fileSystem.remove(own, { recursive: true }).pipe(Effect.ignore);
+      yield* fileSystem.makeDirectory(own, { recursive: true });
+      for (const entry of HOME_COPIES) {
+        const from = path.join(home, entry);
+        if (!(yield* fileSystem.exists(from).pipe(Effect.orElseSucceed(() => false)))) continue;
+        yield* fileSystem.makeDirectory(path.dirname(path.join(own, entry)), { recursive: true });
+        yield* fileSystem.copy(from, path.join(own, entry)).pipe(Effect.ignore);
+      }
+      const claude = path.join(home, ".claude");
+      yield* fileSystem.makeDirectory(claude, { recursive: true });
+      // Mounted read-only into tasks, so it must be a file before the engine would make a folder.
+      const claudeSettings = path.join(claude, "settings.json");
+      if (!(yield* fileSystem.exists(claudeSettings).pipe(Effect.orElseSucceed(() => false)))) {
+        yield* fileSystem.writeFileString(claudeSettings, "{}\n");
+      }
+      return { path: home, own, claude };
+    });
+
+    const create = Effect.fn("TaskContainers.create")(function* (
+      input: EnterInput,
+      socket: string,
+    ) {
+      const current = yield* settings.getSettings.pipe(
+        Effect.mapError(failed("read the instance's settings")),
+      );
+      const present = yield* docker(["image", "inspect", "--format", "{{.Id}}", taskImage]);
+      if (Number(present.code ?? 1) !== 0) {
+        yield* dockerOk(
+          "pull the task containers' image",
+          ["pull", "--quiet", taskImage],
+          "30 minutes",
         );
+      }
+      const git = yield* gitOf(input.projectRoot, input.worktree);
+      if (git === null) {
+        return yield* new FactoryStepError({
+          operation: "start the task's container",
+          detail: "the project's git store does not list the task's worktree",
+        });
+      }
+      const writable: Array<string> = [];
+      for (const folder of ["objects", "refs", "logs"]) {
+        const full = path.join(git.store, folder);
+        if (yield* fileSystem.exists(full).pipe(Effect.orElseSucceed(() => false))) {
+          writable.push(full);
+        }
+      }
+      yield* fileSystem
+        .makeDirectory(scratchOf(input.taskId), { recursive: true })
+        .pipe(Effect.mapError(failed("make the task's folder")));
+      const homes = yield* ownHome(input.taskId).pipe(
+        Effect.mapError(failed("make the task's home")),
+      );
+      yield* dockerOk(
+        "start the task's container",
+        runArgs({
+          taskId: input.taskId,
+          image: taskImage,
+          worktree: input.worktree,
+          git: { ...git, writable },
+          scratch: scratchOf(input.taskId),
+          home: homes,
+          readOnly: [...new Set(input.readOnly)],
+          dockerSocket: path.dirname(socket),
+          user: `${process.getuid?.() ?? 1000}:${process.getgid?.() ?? 1000}`,
+          memoryMb: current.factoryTaskMemoryMb,
+          cpus: current.factoryTaskCpus,
+        }),
+      );
+    });
+
+    /** Gets the task's container running and ruled, once until it is stopped. */
+    const ensure = (taskId: string) =>
+      lock.withPermits(1)(
+        Effect.gen(function* () {
+          if (running.has(taskId)) return;
+          const input = wanted.get(taskId);
+          if (input === undefined || ended.has(input.runId)) {
+            return yield* new FactoryStepError({
+              operation: "start the task's container",
+              detail: "the run has ended",
+            });
+          }
+          const name = containerNameOf(taskId);
+          const socket = yield* ensureGuard(input);
+          const state = yield* docker([
+            "container",
+            "inspect",
+            "--format",
+            `{{.State.Running}}\t{{index .Config.Labels "${TASK_LABEL}"}}\t{{index .Config.Labels "${WORKTREE_LABEL}"}}`,
+            name,
+          ]);
+          const [isRunning, task, worktree] = state.stdout.trim().split("\t");
+          const exists = Number(state.code ?? 1) === 0;
+          // A container by this name that the factory did not make for this worktree is not it.
+          if (exists && (task !== taskId || worktree !== input.worktree)) {
+            yield* docker(["rm", "--force", name]).pipe(Effect.ignore);
+          }
+          if (!exists || task !== taskId || worktree !== input.worktree) {
+            yield* create(input, socket);
+          } else if (isRunning !== "true") {
+            yield* dockerOk("start the task's container", ["start", name]);
+            // Its processes died with the stop; a pid left on file could name a new one.
+            yield* docker(clearAgentsArgs(name)).pipe(Effect.ignore);
+          } else {
+            // Agents an earlier run of the server started here would work beside resumed ones.
+            yield* docker(reapArgs(name, [...registry.launched])).pipe(Effect.ignore);
+          }
+          const pid = Number(
+            yield* dockerOk("read the task's container", [
+              "container",
+              "inspect",
+              "--format",
+              "{{.State.Pid}}",
+              name,
+            ]),
+          );
+          // Fails closed: a container whose egress is not ruled never runs a stage.
+          yield* dockerOk("rule the task's network", egressArgs(taskImage, pid)).pipe(
+            Effect.tapError(() => docker(["stop", "--time", "5", name]).pipe(Effect.ignore)),
+          );
+          running.add(taskId);
+        }),
+      );
 
     const enter = Effect.fn("TaskContainers.enter")(function* (input: EnterInput) {
       const current = yield* settings.getSettings.pipe(
@@ -260,89 +397,25 @@ export const layer = Layer.effect(
           detail: "no image is set for task containers; see the server runbook",
         });
       }
-      const name = containerNameOf(input.taskId);
-      const scratch = scratchOf(input.taskId);
-      const port = yield* ensureProxy;
-      return yield* lock.withPermits(1)(
-        Effect.gen(function* () {
-          // Asked again under the lock: the end may have come while this entry waited for it.
-          if (ended.has(input.runId)) {
-            return yield* new FactoryStepError({
-              operation: "start the task's container",
-              detail: "the run has ended",
-            });
-          }
-          const socket = yield* ensureGuard(input.taskId, input.worktree);
-          const state = yield* docker([
-            "container",
-            "inspect",
-            "--format",
-            "{{.State.Running}}",
-            name,
-          ]);
-          if (Number(state.code ?? 1) !== 0) {
-            const present = yield* docker(["image", "inspect", "--format", "{{.Id}}", taskImage]);
-            if (Number(present.code ?? 1) !== 0) {
-              yield* dockerOk(
-                "pull the task containers' image",
-                ["pull", "--quiet", taskImage],
-                "30 minutes",
-              );
-            }
-            const gitDir = yield* gitDirOf(input.worktree);
-            yield* fileSystem
-              .makeDirectory(scratch, { recursive: true })
-              .pipe(Effect.mapError(failed("make the task's folder")));
-            yield* dockerOk(
-              "start the task's container",
-              runArgs({
-                taskId: input.taskId,
-                image: taskImage,
-                worktree: input.worktree,
-                gitDir,
-                scratch,
-                home,
-                readOnly: [...new Set(input.readOnly)],
-                dockerSocket: path.dirname(socket),
-                user: `${process.getuid?.() ?? 1000}:${process.getgid?.() ?? 1000}`,
-                memoryMb: current.factoryTaskMemoryMb,
-                cpus: current.factoryTaskCpus,
-              }),
-            );
-          } else if (state.stdout.trim() !== "true") {
-            yield* dockerOk("start the task's container", ["start", name]);
-            // Its processes died with the stop; a pid left on file could name a new one.
-            yield* docker(clearAgentsArgs(name)).pipe(Effect.ignore);
-          } else {
-            // Agents an earlier run of the server started here would work beside the resumed ones.
-            yield* docker(reapArgs(name, [...registry.launched])).pipe(Effect.ignore);
-          }
-          const pid = Number(
-            yield* dockerOk("read the task's container", [
-              "container",
-              "inspect",
-              "--format",
-              "{{.State.Pid}}",
-              name,
-            ]),
-          );
-          // Fails closed: a container whose egress is not ruled never runs a stage.
-          yield* dockerOk("rule the task's network", egressArgs(taskImage, pid)).pipe(
-            Effect.tapError(() => docker(["stop", "--time", "5", name]).pipe(Effect.ignore)),
-          );
-          const token = randomToken();
-          tokens.set(token, {
-            taskId: input.taskId,
-            runId: input.runId,
-            stage: input.stage,
-            kind: input.kind,
-          });
-          const env = proxyEnvironment(port, token);
-          yield* registry.register(input.worktree, name, env);
-          yield* registry.register(scratch, name, env);
-          return true;
-        }),
-      );
+      const port = yield* lock.withPermits(1)(ensureProxy);
+      const key = `${input.runId}\u0000${input.kind}\u0000${input.stage}`;
+      const token = tokenOf.get(key) ?? randomToken();
+      tokenOf.set(key, token);
+      tokens.set(token, {
+        taskId: input.taskId,
+        runId: input.runId,
+        stage: input.stage,
+        kind: input.kind,
+      });
+      wanted.set(input.taskId, input);
+      const entry = {
+        container: containerNameOf(input.taskId),
+        env: proxyEnvironment(port, token),
+        ensure: ensure(input.taskId),
+      };
+      yield* registry.register(input.worktree, entry);
+      yield* registry.register(scratchOf(input.taskId), entry);
+      return true;
     });
 
     const run = Effect.fn("TaskContainers.run")(function* (input: {
@@ -367,6 +440,7 @@ export const layer = Layer.effect(
           })
           .pipe(Effect.mapError(failed("run a check command")));
       }
+      yield* entry.ensure.pipe(Effect.mapError(failed("start the task's container")));
       const token = `check-${randomToken()}`;
       registry.launched.add(token);
       return yield* runner
@@ -403,8 +477,29 @@ export const layer = Layer.effect(
         );
     });
 
+    const stopAll = Effect.fn("TaskContainers.stopAll")(function* (taskId: string) {
+      const name = containerNameOf(taskId);
+      // The task's container and every one its agents started carry the task's label.
+      const all = yield* startedBy(taskId, false);
+      yield* docker(["stop", "--time", "10", name, ...all]).pipe(Effect.ignore);
+      running.delete(taskId);
+    });
+
     const pause = Effect.fn("TaskContainers.pause")(function* (taskId: string) {
-      yield* docker(["stop", "--time", "10", containerNameOf(taskId)]).pipe(Effect.ignore);
+      // A replayed run pauses at every wait it passed; only a container this server runs stops.
+      if (!running.has(taskId)) return;
+      yield* lock.withPermits(1)(stopAll(taskId));
+    });
+
+    const secure = Effect.fn("TaskContainers.secure")(function* (
+      taskId: string,
+      projectRoot: string,
+      worktree: string,
+    ) {
+      yield* lock.withPermits(1)(stopAll(taskId));
+      const git = yield* gitOf(projectRoot, worktree).pipe(Effect.orElseSucceed(() => null));
+      if (git !== null) yield* withFiles(restorePointer(git, worktree)).pipe(Effect.ignore);
+      return git;
     });
 
     const remove = Effect.fn("TaskContainers.remove")(function* (taskId: string, runId: string) {
@@ -412,7 +507,10 @@ export const layer = Layer.effect(
       yield* lock.withPermits(1)(
         Effect.gen(function* () {
           const name = containerNameOf(taskId);
-          yield* docker(["rm", "--force", name]).pipe(Effect.ignore);
+          const children = yield* startedBy(taskId, true);
+          yield* docker(["rm", "--force", name, ...children]).pipe(Effect.ignore);
+          running.delete(taskId);
+          wanted.delete(taskId);
           yield* registry.forget(name);
           for (const [token, owner] of tokens) {
             if (owner.taskId === taskId) tokens.delete(token);
@@ -437,6 +535,6 @@ export const layer = Layer.effect(
       }),
     );
 
-    return TaskContainers.of({ enter, run, pause, remove, scratchOf });
+    return TaskContainers.of({ enter, run, pause, secure, remove, scratchOf });
   }),
 );

@@ -282,7 +282,7 @@ export class FactoryStepPort extends Context.Service<
       stage: string,
       kind: "agent" | "coordinator" | "fixer",
       worktree: string,
-      files: ReadonlyArray<string>,
+      setup: RunSetup,
     ) => Op<boolean>;
     /** Stops the task's container while the task waits on someone; its files stay. */
     readonly pause: (p: FactoryRunPayload) => Effect.Effect<void>;

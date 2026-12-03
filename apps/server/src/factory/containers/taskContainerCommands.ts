@@ -28,12 +28,26 @@ export interface TaskContainerSpec {
   readonly image: string;
   /** The task's worktree: the only checkout the container sees. */
   readonly worktree: string;
-  /** The project's git store, which the worktree's commits go to. */
-  readonly gitDir: string | null;
-  /** A folder of the task's own outside its worktree (its base checkouts). */
+  /**
+   * The project's git store and the worktree's folder in it. Commits write objects and refs;
+   * config, hooks and other worktrees' folders stay read-only, as server-side git reads them.
+   */
+  readonly git: {
+    readonly store: string;
+    readonly admin: string;
+    /** The store's folders a commit writes, as they exist (objects, refs, logs). */
+    readonly writable: ReadonlyArray<string>;
+  } | null;
+  /** A folder of the task's own outside its worktree (its base checkouts, its home). */
   readonly scratch: string;
-  /** The home that holds the provider and forge logins. */
-  readonly home: string;
+  readonly home: {
+    /** HOME inside the container: the server's own path, so tools find the same files. */
+    readonly path: string;
+    /** The task's own copy of the home's logins and config. */
+    readonly own: string;
+    /** The server's Claude folder, shared for its sign-in and the sessions the server resumes. */
+    readonly claude: string;
+  };
   /** Read-only folders and files the stages are handed by path (skills, the task's files). */
   readonly readOnly: ReadonlyArray<string>;
   /** The folder of the task's guarded Docker socket (`docker.sock`) on the server. */
@@ -70,7 +84,7 @@ export const runArgs = (spec: TaskContainerSpec): ReadonlyArray<string> => {
     "--user",
     spec.user,
     "--env",
-    `HOME=${spec.home}`,
+    `HOME=${spec.home.path}`,
     ...(spec.dockerSocket === null
       ? []
       : [
@@ -80,9 +94,23 @@ export const runArgs = (spec: TaskContainerSpec): ReadonlyArray<string> => {
           `DOCKER_HOST=unix://${CONTAINER_DOCKER_FOLDER}/docker.sock`,
         ]),
     ...bind(spec.worktree),
-    ...(spec.gitDir === null ? [] : bind(spec.gitDir)),
+    ...(spec.git === null
+      ? []
+      : [
+          ...bind(spec.git.store, "ro"),
+          ...spec.git.writable.flatMap((folder) => bind(folder)),
+          ...bind(spec.git.admin),
+          ...bind(`${spec.git.admin}/commondir`, "ro"),
+          ...bind(`${spec.git.admin}/gitdir`, "ro"),
+        ]),
     ...bind(spec.scratch),
-    ...bind(spec.home),
+    "-v",
+    `${spec.home.own}:${spec.home.path}:rw`,
+    "-v",
+    `${spec.home.claude}:${spec.home.path}/.claude:rw`,
+    // Its hooks run in every Claude session of the instance, the server's own included.
+    "-v",
+    `${spec.home.claude}/settings.json:${spec.home.path}/.claude/settings.json:ro`,
     ...spec.readOnly.flatMap((path) => bind(path, "ro")),
     "--workdir",
     spec.worktree,
@@ -163,8 +191,11 @@ for t in iptables ip6tables; do
       fi
     done
   "$t" -A T3-FACTORY -m cgroup --path "$cg" -o lo -j RETURN
-  "$t" -A T3-FACTORY -m cgroup --path "$cg" -p udp --dport 53 -j RETURN
-  "$t" -A T3-FACTORY -m cgroup --path "$cg" -p tcp --dport 53 -j RETURN
+  for ns in $(sed -n 's/^nameserver[[:space:]]*\([^[:space:]%]*\).*/\1/p' /etc/resolv.conf); do
+    case "$ns" in *:*) [ "$t" = ip6tables ] || continue ;; *) [ "$t" = iptables ] || continue ;; esac
+    "$t" -A T3-FACTORY -m cgroup --path "$cg" -d "$ns" -p udp --dport 53 -j RETURN
+    "$t" -A T3-FACTORY -m cgroup --path "$cg" -d "$ns" -p tcp --dport 53 -j RETURN
+  done
   "$t" -A T3-FACTORY -m cgroup --path "$cg" -j REJECT
 done
 `;

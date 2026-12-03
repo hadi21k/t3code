@@ -92,6 +92,8 @@ it.effect("comments from people without write access come back apart from the ag
                 comment("c-3", "dev"),
                 comment("c-4", null),
                 comment("c-5", "visitor"),
+                comment("c-6", "ghost"),
+                comment("c-7", "unreadable"),
               ],
               reviewThreads: [],
             } as never),
@@ -104,9 +106,15 @@ it.effect("comments from people without write access come back apart from the ag
             asked.push(route);
             const login = /collaborators\/([^/]+)\/permission/.exec(route)?.[1];
             const answer = login === undefined ? undefined : permission[login];
+            // A login GitHub does not know is a 404; anything else failing is a read that failed.
             return Effect.succeed({
               stdout: answer === undefined ? "" : `${answer}\n`,
-              stderr: answer === undefined ? "Not Found" : "",
+              stderr:
+                answer !== undefined
+                  ? ""
+                  : login === "ghost"
+                    ? "gh: Not Found (HTTP 404)"
+                    : "gh: Bad Gateway (HTTP 502)",
               code: answer === undefined ? 1 : 0,
             } as never);
           },
@@ -127,13 +135,16 @@ it.effect("comments from people without write access come back apart from the ag
     );
     assert.deepEqual(
       (look.outside ?? []).map((c) => c.id),
-      ["c-2", "c-4", "c-5"],
+      ["c-2", "c-4", "c-5", "c-6"],
     );
+    // A comment whose author's access could not be read waits for the next look, in neither list.
     // GitHub is asked about the repository, once per person.
     assert.deepEqual(asked, [
       "repos/owner/repo/collaborators/owner/permission",
       "repos/owner/repo/collaborators/visitor/permission",
       "repos/owner/repo/collaborators/dev/permission",
+      "repos/owner/repo/collaborators/ghost/permission",
+      "repos/owner/repo/collaborators/unreadable/permission",
     ]);
   }),
 );
