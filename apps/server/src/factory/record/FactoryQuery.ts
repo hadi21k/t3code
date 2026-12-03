@@ -30,8 +30,19 @@ const reasonOf = (error: { readonly message: string; readonly cause?: unknown })
 export const readOnlyDatabase = (filename: string) =>
   NodeSqliteClient.layer({ filename, readonly: true });
 
+/**
+ * Statements that only read. A read-only connection still runs `VACUUM INTO`, which writes a copy
+ * of the database to any path, so anything else is refused before SQLite sees it.
+ */
+const READ_STATEMENT = /^\s*(?:select|with|values|explain)\b/i;
+
 /** One statement's rows, up to the limit; `truncated` when there were more. */
 export const queryReadOnly = Effect.fn("FactoryQuery.read")(function* (statement: string) {
+  if (!READ_STATEMENT.test(statement)) {
+    return yield* new FactoryQueryError({
+      detail: "only a statement that reads (SELECT, WITH, VALUES or EXPLAIN) is run",
+    });
+  }
   const sql = yield* SqlClient.SqlClient;
   const rows = yield* sql
     .unsafe<Record<string, unknown>>(statement)

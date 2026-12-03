@@ -415,11 +415,18 @@ describe("the Analyst's query tool", () => {
           truncated: false,
         });
 
-        const write = yield* queryReadOnly("DELETE FROM factory_stage_runs").pipe(
+        // A write that starts like a read reaches SQLite, which refuses it on a read-only database.
+        const write = yield* queryReadOnly(
+          "WITH gone AS (SELECT 1) DELETE FROM factory_stage_runs",
+        ).pipe(Effect.provide(database), Effect.flip);
+        assert.match(write.message, /readonly/);
+        const copy = path.join(path.dirname(repo), "copy.sqlite");
+        const vacuum = yield* queryReadOnly(`VACUUM INTO '${copy}'`).pipe(
           Effect.provide(database),
           Effect.flip,
         );
-        assert.match(write.message, /readonly/);
+        assert.match(vacuum.message, /only a statement that reads/);
+        assert.isFalse(yield* (yield* FileSystem.FileSystem).exists(copy));
         const kept = yield* SqlClient.SqlClient.pipe(
           Effect.flatMap((sql) => sql`SELECT count(*) AS n FROM factory_stage_runs`),
         );
