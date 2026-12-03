@@ -862,7 +862,14 @@ export const FactoryDefinitionReadResult = Schema.Struct({
     Schema.Struct({
       state: Schema.Literals(["drafting", "approval", "done", "failed"]),
       startedAt: Schema.String,
-      failed: Schema.Array(Schema.Struct({ name: Schema.String, source: Schema.String })),
+      failed: Schema.Array(
+        Schema.Struct({
+          name: Schema.String,
+          source: Schema.String,
+          /** False when it could not run on the instance at all. */
+          ran: Schema.optionalKey(Schema.Boolean),
+        }),
+      ),
       /** While `approval`: the exact commands it will run once on the base branch. */
       commands: Schema.optionalKey(
         Schema.Array(

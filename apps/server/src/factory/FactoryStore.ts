@@ -246,7 +246,7 @@ export class FactoryStore extends Context.Service<
         readonly state: "drafting" | "approval" | "done" | "failed";
         readonly reason: string | null;
         readonly startedAt: string;
-        readonly failed: ReadonlyArray<{ readonly name: string; readonly source: string }>;
+        readonly failed: ReadonlyArray<StarterFailure>;
         readonly commands: ReadonlyArray<StarterCommand>;
       }>,
       FactoryStoreError
@@ -264,7 +264,7 @@ export class FactoryStore extends Context.Service<
         | { readonly kind: "resumed" }
         | {
             readonly kind: "tried";
-            readonly failed: ReadonlyArray<{ readonly name: string; readonly source: string }>;
+            readonly failed: ReadonlyArray<StarterFailure>;
           }
         | {
             readonly kind: "ended";
@@ -285,7 +285,8 @@ export class FactoryStore extends Context.Service<
     /**
      * Saves entries, each replacing the entry on its topic; with `id`, that entry is the one
      * changed and any other entry on its new topic is folded into it. Past the project's limit the
-     * least used, oldest entries go (never one just saved), and their topics come back in `removed`.
+     * entries confirmed longest ago go (never one just saved), and their topics come back in
+     * `removed`.
      */
     readonly saveKnowledge: (input: {
       readonly projectId: ProjectId;
@@ -517,9 +518,21 @@ const setupFilesKey = (filesHash: string) => `setup:${filesHash}`;
 const nowIso = Effect.map(DateTime.now, DateTime.formatIso);
 const jsonText = (value: unknown): string => JSON.stringify(value) ?? "null";
 const decodeSource = Schema.decodeUnknownOption(Schema.fromJsonString(FactoryKnowledgeSource));
+/** A check the project names that did not pass on its base branch; `ran` false: it could not run. */
+export interface StarterFailure {
+  readonly name: string;
+  readonly source: string;
+  readonly ran?: boolean | undefined;
+}
 const decodeFailedList = Schema.decodeUnknownOption(
   Schema.fromJsonString(
-    Schema.Array(Schema.Struct({ name: Schema.String, source: Schema.String })),
+    Schema.Array(
+      Schema.Struct({
+        name: Schema.String,
+        source: Schema.String,
+        ran: Schema.optional(Schema.Boolean),
+      }),
+    ),
   ),
 );
 const decodeFailed = (text: string) => Option.getOrElse(decodeFailedList(text), () => []);
@@ -877,8 +890,9 @@ const make = Effect.gen(function* () {
             yield* sql`UPDATE factory_starters SET failed_json = ${jsonText(change.failed)} WHERE project_id = ${projectId}`;
           else
             yield* sql`
-              UPDATE factory_starters SET state = ${change.state}, reason = ${change.reason},
-                ended_at = ${at}
+              UPDATE factory_starters
+              SET state = CASE WHEN state = 'failed' THEN state ELSE ${change.state} END,
+                reason = coalesce(reason, ${change.reason}), ended_at = ${at}
               WHERE project_id = ${projectId}
             `;
         }),
@@ -907,7 +921,15 @@ const make = Effect.gen(function* () {
           const source = jsonText(input.source);
           for (const entry of input.entries) {
             const key = topicKeyOf(entry.topic);
-            if (entry.id !== undefined && entry.id !== null) {
+            const exists =
+              entry.id !== undefined &&
+              entry.id !== null &&
+              (yield* sql<{ readonly n: number }>`
+                SELECT count(*) AS n FROM factory_knowledge
+                WHERE project_id = ${input.projectId} AND entry_id = ${entry.id}
+              `)[0]?.n === 1;
+            // An entry removed meanwhile is saved again as a new one, never lost with the other.
+            if (exists && entry.id !== undefined && entry.id !== null) {
               yield* sql`
                 DELETE FROM factory_knowledge
                 WHERE project_id = ${input.projectId} AND topic_key = ${key}
@@ -938,7 +960,7 @@ const make = Effect.gen(function* () {
             readonly topic_key: string;
           }>`
             SELECT entry_id, topic, topic_key FROM factory_knowledge
-            WHERE project_id = ${input.projectId} ORDER BY uses DESC, updated_at DESC
+            WHERE project_id = ${input.projectId} ORDER BY updated_at DESC, uses DESC
           `;
           const over = [
             ...all.filter((row) => saved.has(row.topic_key)),

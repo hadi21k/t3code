@@ -73,6 +73,8 @@ export interface StarterPrepared {
 export interface StarterTried {
   readonly name: string;
   readonly passed: boolean;
+  /** False when it could not run here at all: its tool is missing and there is no image for it. */
+  readonly ran: boolean;
   /** The command as the instance ran it, Docker included. */
   readonly run: string;
   /** Why it failed, in one line. */
@@ -114,14 +116,22 @@ export class FactoryStarterPort extends Context.Service<
       prepared: StarterPrepared,
       checks: ReadonlyArray<StarterCandidate>,
     ) => Effect.Effect<ReadonlyArray<StarterTried>, FactoryStepError>;
-    /** Shows the commands waiting for the owner's approval, or that the draft goes on. */
+    /**
+     * Records where the draft stands for the Setup page: commands waiting for the owner's
+     * approval, drafting again after the answer, or failed with the reason.
+     */
     readonly awaiting: (
       p: StarterPayload,
-      commands: ReadonlyArray<{
-        readonly name: string;
-        readonly run: string;
-        readonly source: string;
-      }> | null,
+      change:
+        | {
+            readonly commands: ReadonlyArray<{
+              readonly name: string;
+              readonly run: string;
+              readonly source: string;
+            }>;
+          }
+        | "resumed"
+        | { readonly failed: string },
     ) => Effect.Effect<void, FactoryStepError>;
     /** Stores the starter setup with the checks that passed. */
     readonly write: (
@@ -138,7 +148,9 @@ export class FactoryStarterPort extends Context.Service<
 
 const json = <A>() => Schema.Unknown as unknown as Schema.Codec<A, A>;
 const CHECK_NAME = /^[a-z][a-z0-9-]{0,39}$/;
-const DURATION = /^\d+ (second|minute|hour)s?$/;
+const DURATION = /^[1-9]\d{0,3} (second|minute|hour)s?$/;
+/** At most this many checks are offered, of the 20 a setup holds. */
+const MAX_CHECKS = 8;
 const FILE_TEXT_LIMIT = 6000;
 const BRIEF_TEXT_LIMIT = 60_000;
 
@@ -194,9 +206,10 @@ export function starterBrief(prepared: StarterPrepared): string {
 /** The agent's checks, kept only where they fit the setup's format. */
 export const candidatesOf = (draft: StarterDraft): ReadonlyArray<StarterCandidate> => {
   const names = new Set<string>();
-  return draft.checks.flatMap((check) => {
+  const kept = draft.checks.flatMap((check) => {
     const run = check.run.trim();
     if (!CHECK_NAME.test(check.name) || names.has(check.name)) return [];
+    // The Docker form adds about 150 characters; a setup's command holds 2000.
     if (run.length === 0 || run.length > 1500) return [];
     names.add(check.name);
     return [
@@ -207,51 +220,68 @@ export const candidatesOf = (draft: StarterDraft): ReadonlyArray<StarterCandidat
           check.timeout !== undefined && DURATION.test(check.timeout)
             ? check.timeout
             : "30 minutes",
-        source: check.source.trim().slice(0, 300) || "Drafted from the project's files",
+        source:
+          check.source.replace(/\s+/g, " ").trim().slice(0, 300) ||
+          "Drafted from the project's files",
         tool: check.tool,
         image: check.image !== null && isFactoryDockerImage(check.image) ? check.image : null,
       },
     ];
   });
+  return kept.slice(0, MAX_CHECKS);
 };
+
+/** What the drafting agent may use: reading the repository, nothing that runs or writes. */
+const DRAFTER_TOOLS = ["Read", "Glob", "Grep"] as const;
 
 const DRAFTER_INSTRUCTIONS =
   "You draft the checks of a software factory's starter setup from a repository's own files. You only read; you never change a file, run a build or ask anyone a question.";
 
-/** The starter run: prepare, draft, try, write. */
+/** The starter run: prepare, draft, ask on an instance that is not sealed, try, write. */
 export const factoryStarter = (port: FactoryStarterPort["Service"]) =>
   workflow(
     FACTORY_STARTER_WORKFLOW,
     {
       version: 1,
       payload: StarterPayload,
+      // Each draft runs builds and tests of its own; one at a time keeps them off the tasks' share.
+      concurrency: 1,
       onEnd: (payload, end) => port.finish(payload, end),
     },
     (payload, run) =>
       Effect.gen(function* () {
-        const prepared = yield* step(
+        // A step that fails ends the draft for the owner to start again, never a paused run.
+        const end = (reason: string) =>
+          step("failed", { returns: Schema.Void }, port.awaiting(payload, { failed: reason }));
+        const prepared = yield* step.try(
           "prepare",
           { returns: json<StarterPrepared>() },
           port.prepare(payload, run.id),
         );
-        let candidates = prepared.drafted;
-        let context: ReadonlyArray<string> = prepared.guides.filter(
+        if (prepared.outcome === "failed") return yield* end(prepared.reason);
+        const facts = prepared.value;
+        let candidates = facts.drafted;
+        let context: ReadonlyArray<string> = facts.guides.filter(
           (file) => file === "AGENTS.md" || file === "CLAUDE.md",
         );
-        if (prepared.model !== null) {
+        if (facts.model !== null) {
           const drafted = yield* agent.try("draft", {
-            brief: starterBrief(prepared),
+            brief: starterBrief(facts),
             returns: StarterDraft,
             project: payload.projectId,
             title: "Factory: drafting the starter setup",
-            model: prepared.model,
+            model: facts.model,
             runtimeMode: "auto",
             interactionMode: "plan",
             agentProfile: {
               instructions: DRAFTER_INSTRUCTIONS,
-              // The factory's T3 write tools stay out of its reach, as for every stage.
+              // It only reads: no tool that runs a command or changes a file, on any instance.
+              tools: [...DRAFTER_TOOLS],
               deniedTools: [
                 ...factoryDeniedToolNames(),
+                "Bash",
+                "Monitor",
+                "PowerShell",
                 "Edit",
                 "Write",
                 "MultiEdit",
@@ -265,88 +295,89 @@ export const factoryStarter = (port: FactoryStarterPort["Service"]) =>
           // An agent that could not answer leaves the draft from the files standing.
           if (drafted.outcome === "done") {
             const fromAgent = candidatesOf(drafted.value);
-            if (!prepared.keepDraft && (fromAgent.length > 0 || prepared.drafted.length === 0))
+            if (!facts.keepDraft && (fromAgent.length > 0 || facts.drafted.length === 0))
               candidates = fromAgent;
-            const named = drafted.value.context.filter((file) => prepared.guides.includes(file));
+            const named = drafted.value.context.filter((file) => facts.guides.includes(file));
             if (named.length > 0) context = named;
           }
         }
-        // On an instance that is not sealed, nothing runs before the owner approves its text.
+        const tools = new Set(facts.tools);
         const runs = candidates.map((check) => ({
           name: check.name,
-          run:
-            runnableOn(check, { tools: new Set(prepared.tools), docker: prepared.docker })?.run ??
-            check.run,
+          run: runnableOn(check, { tools, docker: facts.docker })?.run ?? check.run,
           source: check.source,
         }));
-        let approved = prepared.sealed || candidates.length === 0;
+        // On an instance that is not sealed, nothing runs before the owner approves its text.
+        let approved = facts.sealed || candidates.length === 0;
         if (!approved) {
-          yield* step("awaiting", { returns: Schema.Void }, port.awaiting(payload, runs));
+          yield* step(
+            "awaiting",
+            { returns: Schema.Void },
+            port.awaiting(payload, { commands: runs }),
+          );
           const answer = yield* ask(STARTER_QUESTION, {
-            title: `Try these ${runs.length} check commands once on ${prepared.base}?`,
+            title: `Try these ${runs.length} check commands once on ${facts.base}?`,
             kind: "commands",
             choices: ["approve", "skip"],
             data: { commands: runs },
           });
           approved = Option.isSome(answer) && answer.value.choice === "approve";
-          yield* step("resumed", { returns: Schema.Void }, port.awaiting(payload, null));
+          yield* step("resumed", { returns: Schema.Void }, port.awaiting(payload, "resumed"));
         }
+        const offer = (
+          checks: ReadonlyArray<StarterCandidate>,
+          runOf: (check: StarterCandidate, index: number) => string,
+        ) =>
+          checks.map((check, index) => ({
+            name: check.name,
+            run: runOf(check, index),
+            timeout: check.timeout,
+            source: check.source,
+            ...(check.required === false ? { required: false as const } : {}),
+            ...(check.env === undefined ? {} : { env: check.env }),
+          }));
+        let checks: StarterChecks;
         if (!approved) {
-          yield* step(
-            "write",
-            { returns: Schema.Void },
-            port.write(payload, {
-              checks: {
-                offered: candidates.map((check, index) => ({
-                  name: check.name,
-                  run: runs[index]!.run,
-                  timeout: check.timeout,
-                  source: check.source,
-                  ...(check.required === false ? { required: false as const } : {}),
-                  ...(check.env === undefined ? {} : { env: check.env }),
-                })),
-                failed: [],
-                base: prepared.base,
-                tried: false,
-              },
-              context,
-            }),
+          checks = {
+            offered: offer(candidates, (_, index) => runs[index]!.run),
+            failed: [],
+            base: facts.base,
+            tried: false,
+          };
+        } else {
+          const tried = yield* step.try(
+            "try",
+            { returns: json<ReadonlyArray<StarterTried>>() },
+            port.tryChecks(payload, run.id, facts, candidates),
           );
-          return;
+          if (tried.outcome === "failed") return yield* end(tried.reason);
+          const resultOf = (check: StarterCandidate) =>
+            tried.value.find((entry) => entry.name === check.name);
+          const passed = candidates.filter((check) => resultOf(check)?.passed === true);
+          checks = {
+            offered: offer(passed, (check) => resultOf(check)!.run),
+            failed: candidates.flatMap((check) => {
+              const result = resultOf(check);
+              return result === undefined || result.passed
+                ? []
+                : [
+                    {
+                      name: check.name,
+                      source: check.source,
+                      why: result.why,
+                      ran: result.ran,
+                    },
+                  ];
+            }),
+            base: facts.base,
+            tried: true,
+          };
         }
-        const tried = yield* step(
-          "try",
-          { returns: json<ReadonlyArray<StarterTried>>() },
-          port.tryChecks(payload, run.id, prepared, candidates),
-        );
-        const offered = candidates.flatMap((check) => {
-          const result = tried.find((entry) => entry.name === check.name);
-          return result === undefined || !result.passed
-            ? []
-            : [
-                {
-                  name: check.name,
-                  run: result.run,
-                  timeout: check.timeout,
-                  source: check.source,
-                  ...(check.required === false ? { required: false as const } : {}),
-                  ...(check.env === undefined ? {} : { env: check.env }),
-                },
-              ];
-        });
-        const failed = candidates.flatMap((check) => {
-          const result = tried.find((entry) => entry.name === check.name);
-          return result === undefined || result.passed
-            ? []
-            : [{ name: check.name, source: check.source, why: result.why }];
-        });
-        yield* step(
+        const written = yield* step.try(
           "write",
           { returns: Schema.Void },
-          port.write(payload, {
-            checks: { offered, failed, base: prepared.base, tried: true },
-            context,
-          }),
+          port.write(payload, { checks, context }),
         );
+        if (written.outcome === "failed") return yield* end(written.reason);
       }),
   );

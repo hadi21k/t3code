@@ -156,6 +156,15 @@ export function factoryRunEntryOf(
             ? `The machine cut ${titleOf(data)} short (${str(data.cause)}); it was started again at once`
             : `The machine cut ${titleOf(data)} short (${str(data.cause)}); retry ${num(data.retry) ?? 1} of ${num(data.of) ?? 3} after ${str(data.wait)}`,
       };
+    case "knowledge.saved": {
+      const topics = Array.isArray(data.topics) ? data.topics.map((topic) => str(topic)) : [];
+      const removed = Array.isArray(data.removed) ? data.removed.map((topic) => str(topic)) : [];
+      return {
+        ...base,
+        tone: "info",
+        text: `${str(data.stage)} kept for the next agents: ${topics.join(", ")}${removed.length === 0 ? "" : `; the oldest entries made room: ${removed.join(", ")}`}`,
+      };
+    }
     case "decision.recorded":
       return { ...base, tone: "info", text: `${titleOf(data)} decided: ${str(data.text)}` };
     case "check.pre-existing":

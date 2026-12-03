@@ -21,6 +21,9 @@ const SHORTENED_CHARS = 100;
 /** Characters of shortened lines; past them an entry is named by its topic only. */
 const SHORTENED_BUDGET = 3000;
 
+/** Entries one stage may save at once. */
+const MAX_ENTRIES_PER_SAVE = 20;
+
 /** Two topics that differ only in case, spacing or punctuation are the same subject. */
 export const topicKeyOf = (topic: string) =>
   topic
@@ -34,6 +37,7 @@ const clip = (text: string, max: number) =>
 /** What an agent may send: trimmed, within the stored limits, empty entries left out. */
 export const cleanEntries = (
   entries: ReadonlyArray<{ readonly topic: string; readonly text: string }>,
+  limit: number = MAX_ENTRIES_PER_SAVE,
 ) => {
   const byTopic = new Map<string, { topic: string; text: string }>();
   for (const entry of entries) {
@@ -43,7 +47,8 @@ export const cleanEntries = (
     // The last entry on a topic wins, as a later save would.
     byTopic.set(topicKeyOf(topic), { topic, text });
   }
-  return [...byTopic.values()];
+  // One result adds a few entries, never enough to push out what the project already keeps.
+  return [...byTopic.values()].slice(0, limit);
 };
 
 const sourceText = (source: FactoryKnowledgeSource) =>

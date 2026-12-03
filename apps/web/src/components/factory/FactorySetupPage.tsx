@@ -184,7 +184,7 @@ function FactorySetup({
   const [savedAt, setSavedAt] = useState<number | null>(null);
 
   const data = definition.data;
-  const drafting = data?.starter?.state === "drafting";
+  const drafting = data?.starter?.state === "drafting" || data?.starter?.state === "approval";
   const refreshDefinition = definition.refresh;
   // The draft runs on the server for minutes and ends with a stored setup, which nothing pushes.
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- a timer that reads the setup again while the server drafts it
@@ -366,7 +366,7 @@ function FactorySetup({
             commands={data.starter.commands ?? []}
             onAnswered={definition.refresh}
           />
-        ) : !working && setupMissing && drafting ? (
+        ) : !working && setupMissing && data.starter?.state === "drafting" ? (
           <Empty>
             <EmptyMedia variant="icon">
               <Spinner />
@@ -443,6 +443,9 @@ function FactorySetup({
               readOnly={readOnly}
               save={save}
               failedOnBase={data.starter?.failed ?? []}
+              foundNothing={
+                data.starter?.state === "done" && (data.starter.failed ?? []).length === 0
+              }
             />
             <FactoryAgentsPanel
               environmentId={environmentId}

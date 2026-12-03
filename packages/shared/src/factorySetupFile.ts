@@ -214,13 +214,14 @@ function applyEdits(
 }
 
 const DOCKER_PREFIX =
-  'docker run --rm -e FACTORY_OWNER="$(id -u):$(id -g)" -v "$PWD:$PWD" -w "$PWD" ';
+  'docker run --rm --init -e FACTORY_OWNER="$(id -u):$(id -g)" -v "$PWD:$PWD" -w "$PWD" ';
 const DOCKER_SUFFIX = '\nstatus=$?\nchown -R "$FACTORY_OWNER" "$PWD"\nexit $status';
 
 /**
  * A check command run in a tool's Docker image, in the same folder, its files given back to the
  * instance's user when it ends: how an instance without the tool runs a project's own command
- * (D37, D55). Nothing is installed into the project or onto the instance.
+ * (D37, D55). Nothing is installed into the project or onto the instance. `--init` lets the
+ * container stop when the check is stopped, as an attached `docker run` passes the signal on.
  */
 export function factoryDockerRun(image: string, run: string): string {
   if (!isFactoryDockerImage(image)) throw new Error(`Not a Docker image name: ${image}`);

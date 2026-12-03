@@ -137,6 +137,21 @@ describe("knowledge store", () => {
         assert.strictEqual((yield* store.knowledge(a))[0]?.uses, 1);
         yield* store.removeKnowledge(a, logs.id);
         assert.deepStrictEqual(yield* store.knowledge(a), []);
+        // An edit saved after its entry was removed elsewhere keeps the other entry on that topic.
+        yield* store.saveKnowledge({
+          projectId: a,
+          entries: [{ topic: "Ports", text: "The app listens on 8080." }],
+          source: agent,
+        });
+        yield* store.saveKnowledge({
+          projectId: a,
+          entries: [{ id: logs.id, topic: "Ports", text: "The app listens on 9090." }],
+          source: { kind: "owner" },
+        });
+        assert.deepStrictEqual(
+          (yield* store.knowledge(a)).map((row) => [row.topic, row.text]),
+          [["Ports", "The app listens on 9090."]],
+        );
       }),
     ),
   );

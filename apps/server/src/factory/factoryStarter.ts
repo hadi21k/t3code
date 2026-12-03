@@ -46,6 +46,8 @@ export interface StarterChecks {
     readonly name: string;
     readonly source: string;
     readonly why: string;
+    /** False when it could not run on this instance at all. */
+    readonly ran?: boolean;
   }>;
   /** The branch and commit they were tried on, or would have been. */
   readonly base: string;

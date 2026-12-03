@@ -45,6 +45,9 @@ const TOOLS = [
   "make",
 ];
 const MAX_FILE_BYTES = 200_000;
+/** What one file and all files may give the drafting agent, and the run's journal keeps. */
+const FILE_TEXT_LIMIT = 6000;
+const JOURNAL_TEXT_LIMIT = 60_000;
 const MAX_WORKFLOWS = 20;
 /** The model that drafts the starter: Claude's fastest, as the starter's own helpers use. */
 const DRAFTING_MODEL = { instanceId: "claudeAgent", model: "claude-haiku-5-5" };
@@ -194,6 +197,13 @@ export const layer = Layer.effect(
           if (Option.isSome(text)) texts.push([file, text.value]);
         }
         const textOf = new Map(texts);
+        // The drafting agent reads at most this much; the run's journal keeps no more.
+        let budget = JOURNAL_TEXT_LIMIT;
+        const kept = texts.map(([file, text]): readonly [string, string] => {
+          const clipped = text.slice(0, Math.max(0, Math.min(FILE_TEXT_LIMIT, budget)));
+          budget -= clipped.length;
+          return [file, clipped];
+        });
         const sealed = (yield* settings.getSettings.pipe(
           Effect.mapError(failed("read the settings")),
         )).factorySealedInstance;
@@ -242,7 +252,7 @@ export const layer = Layer.effect(
           folder,
           base: `${base.branch} at ${base.commit.slice(0, 7)}`,
           rootNames: [...names].toSorted(),
-          texts,
+          texts: kept,
           drafted,
           guides: GUIDES.filter((file) => names.has(file)),
           keepDraft: scripts !== null,
@@ -274,8 +284,11 @@ export const layer = Layer.effect(
             results.push({
               name: check.name,
               passed: false,
+              ran: false,
               run: check.run,
-              why: `It needs ${check.tool ?? "a program"}, which this instance does not have, and there is no Docker to run it in.`,
+              why: prepared.docker
+                ? `It needs ${check.tool ?? "a program"}, which this instance does not have, and no image was named for it.`
+                : `It needs ${check.tool ?? "a program"}, which this instance does not have, and there is no Docker to run it in.`,
             });
             continue;
           }
@@ -305,6 +318,7 @@ export const layer = Layer.effect(
           results.push({
             name: check.name,
             passed: code === 0,
+            ran: true,
             run,
             why:
               code === null
@@ -316,11 +330,15 @@ export const layer = Layer.effect(
         }
         return results;
       }),
-      awaiting: Effect.fn("FactoryStarterPort.awaiting")(function* (p, commands) {
+      awaiting: Effect.fn("FactoryStarterPort.awaiting")(function* (p, change) {
         yield* store
           .setStarter(
             ProjectId.make(p.projectId),
-            commands === null ? { kind: "resumed" } : { kind: "approval", commands },
+            change === "resumed"
+              ? { kind: "resumed" }
+              : "failed" in change
+                ? { kind: "ended", state: "failed", reason: change.failed }
+                : { kind: "approval", commands: change.commands },
           )
           .pipe(Effect.mapError(failed("record the draft")));
       }),
@@ -332,7 +350,7 @@ export const layer = Layer.effect(
         const sealed = (yield* settings.getSettings.pipe(
           Effect.mapError(failed("read the settings")),
         )).factorySealedInstance;
-        yield* definitions
+        const result = yield* definitions
           .createStarter(
             {
               projectId: ProjectId.make(p.projectId),
@@ -347,12 +365,20 @@ export const layer = Layer.effect(
             { services: sealed, checks: input.checks, context: input.context },
           )
           .pipe(Effect.mapError(failed("store the starter setup")));
+        if (!result.written)
+          return yield* new FactoryStepError({
+            operation: "store the starter setup",
+            detail:
+              result.problems.find((problem) => problem.severity === "error")?.message ??
+              "the drafted setup did not pass the setup's own checks",
+          });
         yield* store
           .setStarter(ProjectId.make(p.projectId), {
             kind: "tried",
             failed: input.checks.failed.map((check) => ({
               name: check.name,
               source: check.source,
+              ran: check.ran !== false,
             })),
           })
           .pipe(Effect.mapError(failed("record the draft")));

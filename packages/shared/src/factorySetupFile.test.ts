@@ -167,7 +167,9 @@ describe("a check run in a tool's Docker image", () => {
   it("reads back the image and the project's own command, quotes included", () => {
     const run = `pip install -e ".[test]" && pytest -q -k 'not slow'`;
     const wrapped = factoryDockerRun("python:3.12", run);
-    expect(wrapped.startsWith('docker run --rm -e FACTORY_OWNER="$(id -u):$(id -g)"')).toBe(true);
+    expect(wrapped.startsWith('docker run --rm --init -e FACTORY_OWNER="$(id -u):$(id -g)"')).toBe(
+      true,
+    );
     expect(factoryDockerRunOf(wrapped)).toEqual({ image: "python:3.12", run });
     expect(factoryDockerRunOf("go test ./...")).toBeNull();
     expect(factoryDockerRunOf(`${wrapped} && rm -rf /`)).toBeNull();

@@ -14,6 +14,7 @@ import {
   type FactoryDefinitionHistoryResult,
   type FactoryDefinitionImportInput,
   type FactoryKnowledgeUpdateInput,
+  MAX_FACTORY_KNOWLEDGE,
   type FactoryKnowledgeUpdateResult,
   type FactoryDefinitionReadResult,
   type FactoryReportDays,
@@ -442,7 +443,11 @@ const make = Effect.gen(function* () {
               starter: {
                 state: starter.value.state,
                 startedAt: starter.value.startedAt,
-                failed: starter.value.failed,
+                failed: starter.value.failed.map((check) => ({
+                  name: check.name,
+                  source: check.source,
+                  ...(check.ran === false ? { ran: false } : {}),
+                })),
                 ...(starter.value.state === "approval" ? { commands: starter.value.commands } : {}),
               },
             }),
@@ -476,6 +481,8 @@ const make = Effect.gen(function* () {
             reason: "stale",
             message: "This draft is no longer waiting for an answer. Reload to see where it is.",
           });
+        // The page shows the draft going on at once; the run records the same when it resumes.
+        yield* orDieOnStore(store.setStarter(input.projectId, { kind: "resumed" }));
         yield* workflows
           .answer(
             waiting.value.runId,
@@ -555,7 +562,7 @@ const make = Effect.gen(function* () {
                 ? Effect.void
                 : store.saveKnowledge({
                     projectId: input.projectId,
-                    entries: cleanEntries(input.knowledge),
+                    entries: cleanEntries(input.knowledge, MAX_FACTORY_KNOWLEDGE),
                     source: { kind: "import" },
                   }),
             ),

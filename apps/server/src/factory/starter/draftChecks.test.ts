@@ -124,6 +124,16 @@ describe("checks drafted from a project's own files", () => {
     ]);
   });
 
+  it("stops a multi-line step at its first failing line, as CI does", () => {
+    const checks = draftChecks(
+      facts({
+        ".github/workflows/ci.yml":
+          "on: push\njobs:\n  test:\n    steps:\n      - run: |\n          go vet ./...\n          go test ./...\n",
+      }),
+    );
+    expect(checks.map((check) => check.run)).toEqual(["(set -e\ngo vet ./...\ngo test ./...)"]);
+  });
+
   it("skips workflows that only release, and jobs that deploy", () => {
     const checks = draftChecks(
       facts({

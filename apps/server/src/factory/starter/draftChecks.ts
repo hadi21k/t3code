@@ -229,7 +229,8 @@ const chainOf = (steps: ReadonlyArray<unknown>, matrix: Record<string, unknown>)
 const join = (commands: ReadonlyArray<string>) =>
   commands
     .map((command) => command.trim())
-    .map((command) => (command.includes("\n") ? `(${command})` : command))
+    // A multi-line step stops at its first failing line, as CI runs it.
+    .map((command) => (command.includes("\n") ? `(set -e\n${command})` : command))
     .join(" && ");
 
 /** One check per CI job: its install, build, lint and test steps, in order. */
