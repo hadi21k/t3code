@@ -278,7 +278,12 @@ const commandResult = (command: CommandScript): CheckCommandResult => ({
 });
 
 /** Git that reads no machine or user config, as on an instance where nobody set an identity. */
-export const bareGit = (args: ReadonlyArray<string>, cwd: string) =>
+export const bareGit = (
+  args: ReadonlyArray<string>,
+  cwd: string,
+  /** Such as `GIT_COMMITTER_DATE`, for a history at known times. */
+  extra: Record<string, string> = {},
+) =>
   NodeChildProcess.spawnSync("git", args, {
     cwd,
     encoding: "utf8",
@@ -287,6 +292,7 @@ export const bareGit = (args: ReadonlyArray<string>, cwd: string) =>
       HOME: cwd,
       GIT_CONFIG_NOSYSTEM: "1",
       GIT_CONFIG_GLOBAL: "/dev/null",
+      ...extra,
     },
   });
 

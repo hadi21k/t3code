@@ -247,12 +247,204 @@ const step004FactoryStoredSetup = Effect.gen(function* () {
   `;
 });
 
+const step005FactoryRunRecord = Effect.gen(function* () {
+  const sql = yield* SqlClient.SqlClient;
+  // How the work happened (D40), kept forever beside the events. One row per step of a run that
+  // did work: an agent turn (stage, coordinator or fixer) or a check. Tokens and cost come from
+  // the turn's Claude session file; `usage` is 'pending' until Claude has written its cost.
+  yield* sql`
+    CREATE TABLE factory_stage_runs (
+      run_id TEXT NOT NULL,
+      step_name TEXT NOT NULL,
+      task_id TEXT NOT NULL REFERENCES factory_tasks(task_id) ON DELETE CASCADE,
+      project_id TEXT NOT NULL,
+      stage TEXT NOT NULL,
+      kind TEXT NOT NULL CHECK (kind IN ('agent', 'coordinator', 'fixer', 'check')),
+      agent TEXT,
+      model TEXT,
+      definition_hash TEXT NOT NULL,
+      setup_version INTEGER,
+      attempt INTEGER NOT NULL CHECK (attempt >= 1),
+      iteration INTEGER NOT NULL CHECK (iteration >= 1),
+      retry INTEGER NOT NULL DEFAULT 0 CHECK (retry >= 0),
+      start_commit TEXT,
+      end_commit TEXT,
+      started_at TEXT NOT NULL,
+      ended_at TEXT NOT NULL,
+      queue_wait_ms INTEGER NOT NULL DEFAULT 0 CHECK (queue_wait_ms >= 0),
+      input_tokens INTEGER NOT NULL DEFAULT 0,
+      cache_write_tokens INTEGER NOT NULL DEFAULT 0,
+      cache_read_tokens INTEGER NOT NULL DEFAULT 0,
+      output_tokens INTEGER NOT NULL DEFAULT 0,
+      thinking_tokens INTEGER NOT NULL DEFAULT 0,
+      cost_usd REAL,
+      usage TEXT NOT NULL CHECK (usage IN ('loaded', 'pending', 'missing', 'none')),
+      thread_id TEXT,
+      claude_session_id TEXT,
+      session_archive TEXT,
+      outcome TEXT NOT NULL,
+      actor TEXT NOT NULL CHECK (actor IN ('owner', 'factory', 'coordinator', 'agent', 'engine')),
+      recorded_at TEXT NOT NULL,
+      CHECK (started_at <= ended_at),
+      PRIMARY KEY (run_id, step_name)
+    ) WITHOUT ROWID
+  `;
+  yield* sql`CREATE INDEX factory_stage_runs_task ON factory_stage_runs (task_id, started_at)`;
+  yield* sql`
+    CREATE INDEX factory_stage_runs_pending ON factory_stage_runs (usage) WHERE usage = 'pending'
+  `;
+
+  // Every tool call of an agent turn, from its Claude session file.
+  yield* sql`
+    CREATE TABLE factory_tool_calls (
+      run_id TEXT NOT NULL,
+      step_name TEXT NOT NULL,
+      tool_use_id TEXT NOT NULL,
+      task_id TEXT NOT NULL REFERENCES factory_tasks(task_id) ON DELETE CASCADE,
+      tool TEXT NOT NULL,
+      -- 'main', or the helper agent that made the call.
+      agent TEXT NOT NULL,
+      started_at TEXT NOT NULL,
+      duration_ms INTEGER,
+      failed INTEGER CHECK (failed IS NULL OR failed IN (0, 1)),
+      PRIMARY KEY (run_id, step_name, tool_use_id)
+    ) WITHOUT ROWID
+  `;
+
+  // Time a task spent waiting, by what it waited on. `ended_at` is null while it still waits.
+  yield* sql`
+    CREATE TABLE factory_waits (
+      wait_key TEXT PRIMARY KEY,
+      task_id TEXT NOT NULL REFERENCES factory_tasks(task_id) ON DELETE CASCADE,
+      run_id TEXT NOT NULL,
+      kind TEXT NOT NULL CHECK (kind IN ('owner', 'queue', 'pull-request', 'machine')),
+      cause TEXT NOT NULL,
+      step_name TEXT,
+      detail TEXT,
+      started_at TEXT NOT NULL,
+      ended_at TEXT,
+      actor TEXT NOT NULL CHECK (actor IN ('owner', 'factory', 'coordinator', 'agent', 'engine')),
+      CHECK (ended_at IS NULL OR started_at <= ended_at)
+    ) WITHOUT ROWID
+  `;
+  yield* sql`CREATE INDEX factory_waits_task ON factory_waits (task_id, started_at)`;
+
+  // What a stage or a pull request review found. Severity and category are null where the source
+  // gave none; file and line where it named them.
+  yield* sql`
+    CREATE TABLE factory_findings (
+      finding_key TEXT PRIMARY KEY,
+      task_id TEXT NOT NULL REFERENCES factory_tasks(task_id) ON DELETE CASCADE,
+      run_id TEXT NOT NULL,
+      step_name TEXT NOT NULL,
+      source TEXT NOT NULL CHECK (source IN ('stage', 'pull-request')),
+      severity TEXT CHECK (severity IS NULL OR severity IN ('high', 'medium', 'low')),
+      category TEXT,
+      file TEXT,
+      line INTEGER,
+      text TEXT NOT NULL,
+      actor TEXT NOT NULL CHECK (actor IN ('owner', 'factory', 'coordinator', 'agent', 'engine')),
+      author TEXT,
+      at TEXT NOT NULL
+    ) WITHOUT ROWID
+  `;
+
+  // Each check command as it ran, on the commit it ran against.
+  yield* sql`
+    CREATE TABLE factory_check_runs (
+      run_id TEXT NOT NULL,
+      step_name TEXT NOT NULL,
+      name TEXT NOT NULL,
+      task_id TEXT NOT NULL REFERENCES factory_tasks(task_id) ON DELETE CASCADE,
+      commit_sha TEXT,
+      on_base INTEGER NOT NULL CHECK (on_base IN (0, 1)),
+      required INTEGER NOT NULL CHECK (required IN (0, 1)),
+      exit_code INTEGER,
+      duration_ms INTEGER NOT NULL,
+      log_path TEXT NOT NULL,
+      ran_at TEXT NOT NULL,
+      actor TEXT NOT NULL CHECK (actor IN ('owner', 'factory', 'coordinator', 'agent', 'engine')),
+      PRIMARY KEY (run_id, step_name, name)
+    ) WITHOUT ROWID
+  `;
+
+  // Read-only views for the Factory Analyst and the board (D40).
+  yield* sql`
+    CREATE VIEW factory_view_steps AS
+    SELECT s.*, t.number AS task_number, t.title AS task_title,
+      CAST(round((julianday(s.ended_at) - julianday(s.started_at)) * 86400000) AS INTEGER)
+        AS duration_ms
+    FROM factory_stage_runs s JOIN factory_tasks t ON t.task_id = s.task_id
+  `;
+  yield* sql`
+    CREATE VIEW factory_view_tool_calls AS
+    SELECT c.*, s.stage, s.kind AS step_kind, s.model
+    FROM factory_tool_calls c
+    LEFT JOIN factory_stage_runs s ON s.run_id = c.run_id AND s.step_name = c.step_name
+  `;
+  yield* sql`
+    CREATE VIEW factory_view_waits AS
+    SELECT w.*, CASE WHEN w.ended_at IS NULL THEN NULL ELSE
+      CAST(round((julianday(w.ended_at) - julianday(w.started_at)) * 86400000) AS INTEGER) END
+        AS duration_ms
+    FROM factory_waits w
+  `;
+  yield* sql`
+    CREATE VIEW factory_view_stops AS
+    SELECT e.task_id, e.run_id, e.seq, e.kind, e.actor, e.at,
+      json_extract(e.data_json, '$.question') AS question,
+      coalesce(json_extract(e.data_json, '$.reason'), 'business-rule') AS reason,
+      json_extract(e.data_json, '$.text') AS text,
+      a.decision, a.answered_at
+    FROM factory_task_events e
+    LEFT JOIN factory_approvals a
+      ON a.run_id = e.run_id AND a.question = json_extract(e.data_json, '$.question')
+    WHERE e.kind IN ('gate.asked', 'budget.spent', 'question.asked', 'commands.pending')
+  `;
+  yield* sql`
+    CREATE VIEW factory_view_evidence AS
+    SELECT r.task_id, r.run_id, r.step_name, r.stage, r.iteration, r.ended_at,
+      json_extract(c.value, '$.id') AS criterion,
+      json_extract(c.value, '$.verdict') AS verdict,
+      json_extract(c.value, '$.evidence') AS evidence
+    FROM factory_stage_results r, json_each(r.criteria_json) c
+  `;
+  yield* sql`
+    CREATE VIEW factory_view_outcomes AS
+    SELECT t.task_id, t.project_id, t.number, t.title, e.run_id, e.at AS ended_at,
+      json_extract(e.data_json, '$.outcome') AS outcome,
+      json_extract(e.data_json, '$.reason') AS reason,
+      (SELECT max(kind) FROM factory_task_events p
+        WHERE p.task_id = t.task_id AND p.run_id = e.run_id
+          AND p.kind IN ('pr.merged', 'pr.closed')) AS pull_request
+    FROM factory_task_events e JOIN factory_tasks t ON t.task_id = e.task_id
+    WHERE e.kind = 'run.ended'
+  `;
+  yield* sql`
+    CREATE VIEW factory_view_runs AS
+    SELECT o.*,
+      (SELECT min(started_at) FROM factory_stage_runs s WHERE s.run_id = o.run_id) AS started_at,
+      (SELECT coalesce(sum(cost_usd), 0) FROM factory_stage_runs s WHERE s.run_id = o.run_id)
+        AS cost_usd,
+      (SELECT coalesce(sum(input_tokens + cache_write_tokens + cache_read_tokens + output_tokens), 0)
+        FROM factory_stage_runs s WHERE s.run_id = o.run_id) AS tokens,
+      (SELECT count(*) FROM factory_stage_runs s WHERE s.run_id = o.run_id AND s.usage = 'pending')
+        AS pending_usage,
+      NOT EXISTS (SELECT 1 FROM factory_stage_runs s
+        WHERE s.run_id = o.run_id AND s.kind IN ('agent', 'check') AND s.iteration > 1)
+      AND NOT EXISTS (SELECT 1 FROM factory_view_stops p WHERE p.run_id = o.run_id)
+        AS first_pass
+    FROM factory_view_outcomes o
+  `;
+});
+
 /** Applied in order, each in its own transaction; a name is never reused or renamed. */
 const factorySchemaSteps = [
   ["001_Factory", step001Factory],
   ["002_FactoryRuns", step002FactoryRuns],
   ["003_FactoryTaskAttachments", step003FactoryTaskAttachments],
   ["004_FactoryStoredSetup", step004FactoryStoredSetup],
+  ["005_FactoryRunRecord", step005FactoryRunRecord],
 ] as const;
 
 /** Creates and fills the factory's ledger, applying the steps a database has not recorded. */
