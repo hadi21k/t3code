@@ -14,13 +14,17 @@ export function UsageShareBar({
   segments,
   format,
   aside,
+  labelsAreText = false,
 }: {
   readonly label: string;
   readonly segments: readonly ShareSegment[];
   readonly format: (value: number) => string;
   readonly aside?: ReactNode;
+  /** Labels already in the reader's words (names people gave), not messages to translate. */
+  readonly labelsAreText?: boolean;
 }) {
-  const m = useMessages();
+  const messages = useMessages();
+  const m = (text: string) => (labelsAreText ? text : messages(text));
   const visible = segments.filter((segment) => segment.value > 0);
   const total = visible.reduce((sum, segment) => sum + segment.value, 0);
   if (total <= 0) return null;

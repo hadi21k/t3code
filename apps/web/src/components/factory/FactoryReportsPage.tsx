@@ -9,11 +9,11 @@ import {
 import { formatDuration } from "@t3tools/shared/orchestrationTimingCopy";
 import { formatPercent, formatTokens, formatUsd } from "@t3tools/shared/usageFormat";
 import { SquareKanbanIcon } from "lucide-react";
-import { msg, T, useGT, useLocale, useMessages } from "gt-react";
+import { msg, T, useGT, useLocale, useMessages, Var } from "gt-react";
 import type { ReactNode } from "react";
 
-import { Metric } from "~/components/usage/UsagePage";
-import { type ShareSegment, UsageShareBar } from "~/components/usage/UsageShareBar";
+import { figureClass, Metric } from "~/components/usage/Metric";
+import { UsageShareBar } from "~/components/usage/UsageShareBar";
 import { Button } from "~/components/ui/button";
 import {
   Empty,
@@ -32,6 +32,7 @@ import { factory } from "~/state/factory";
 import { FACTORY_STOP_REASON_WORDS } from "./factoryBoard.logic";
 import { type FactoryQueryView, useFactoryQuery } from "./factoryFailure";
 import { FactoryPage, type FactoryPageTarget, useFactoryPageTarget } from "./FactoryPage";
+import { FactoryWarningLine } from "./FactoryWarningLine";
 
 /** Shades of the foreground, as Usage draws its share bars: state colors stay for state. */
 const ink = (percent: number) =>
@@ -136,7 +137,18 @@ function FactoryReportsContent({
       </Empty>
     );
   }
-  return <FactoryReportsView reports={reports.data} refreshing={reports.isPending} />;
+  return (
+    <>
+      {reports.error === null ? null : (
+        <FactoryWarningLine refreshing={reports.isPending} onRetry={reports.refresh}>
+          <T>
+            <Var>{reports.error}</Var> Showing the reports as they last loaded.
+          </T>
+        </FactoryWarningLine>
+      )}
+      <FactoryReportsView reports={reports.data} refreshing={reports.isPending} />
+    </>
+  );
 }
 
 function FactoryReportsView({
@@ -192,17 +204,22 @@ function FactoryReportsView({
     );
   }
 
-  const stageSegments: ReadonlyArray<ShareSegment> = reports.time.stages.map((stage, index) => ({
-    label: titleOf(stage),
-    value: stage.ms,
+  // Two stages can share a title (a renamed stage, say); the bar shows each title once.
+  const timeByTitle = new Map<string, number>();
+  for (const stage of reports.time.stages) {
+    timeByTitle.set(titleOf(stage), (timeByTitle.get(titleOf(stage)) ?? 0) + stage.ms);
+  }
+  const stageSegments = [...timeByTitle].map(([title, ms], index) => ({
+    label: title,
+    value: ms,
     color: shade(index),
   }));
-  const waitSegments: ReadonlyArray<ShareSegment> = reports.time.waits.map((wait, index) => ({
-    label: WAIT_WORDS[wait.kind],
+  const waitSegments = reports.time.waits.map((wait, index) => ({
+    label: m(WAIT_WORDS[wait.kind]),
     value: wait.ms,
     color: shade(index),
   }));
-  const modelSegments: ReadonlyArray<ShareSegment> = reports.cost.models.map((model, index) => ({
+  const modelSegments = reports.cost.models.map((model, index) => ({
     label: model.model,
     value: model.usd,
     color: shade(index),
@@ -216,8 +233,8 @@ function FactoryReportsView({
       <div className="flex flex-col gap-1">
         <p
           className={cn(
-            "text-4xl font-semibold text-foreground tabular-nums transition-opacity",
-            refreshing && "opacity-40 delay-150",
+            "text-4xl font-semibold text-foreground tabular-nums",
+            figureClass(refreshing),
           )}
         >
           {usd(reports.cost.usd)}
@@ -261,64 +278,81 @@ function FactoryReportsView({
       </section>
 
       <section className="grid gap-x-12 gap-y-8 lg:grid-cols-2">
-        <UsageShareBar label={gt("Time in stages")} segments={stageSegments} format={duration} />
-        <UsageShareBar label={gt("Time waiting")} segments={waitSegments} format={duration} />
-        <UsageShareBar label={gt("Cost by model")} segments={modelSegments} format={usd} />
+        <UsageShareBar
+          label={gt("Time in stages")}
+          segments={stageSegments}
+          format={duration}
+          labelsAreText
+        />
+        <UsageShareBar
+          label={gt("Time waiting")}
+          segments={waitSegments}
+          format={duration}
+          labelsAreText
+        />
+        <UsageShareBar
+          label={gt("Cost by model")}
+          segments={modelSegments}
+          format={usd}
+          labelsAreText
+        />
       </section>
 
-      <section className="flex flex-col gap-3">
-        <h2 className="text-sm font-medium text-foreground">
-          <T>Cost by stage</T>
-        </h2>
-        <table className="w-full text-sm">
-          <thead>
-            <tr className="border-b border-border text-right text-xs text-muted-foreground">
-              <th className="py-2 pr-3 pl-2 text-left font-normal">#</th>
-              <th className="w-full py-2 text-left font-normal">
-                <T>Stage</T>
-              </th>
-              <th className="py-2 pl-6 font-normal">
-                <T>Cost</T>
-              </th>
-              <th className="hidden py-2 pl-6 font-normal sm:table-cell">
-                <T context="column heading, percentage share">Share</T>
-              </th>
-              <th className="py-2 pr-2 pl-6 font-normal">
-                <T>Tokens</T>
-              </th>
-            </tr>
-          </thead>
-          <tbody>
-            {costedStages.map((stage, index) => (
-              <tr
-                key={stage.stage}
-                className="border-b border-border/50 text-right whitespace-nowrap text-muted-foreground tabular-nums"
-              >
-                <td className="py-2.5 pr-3 pl-2 text-left text-xs">{index + 1}</td>
-                <td className="py-2.5 text-left whitespace-normal text-foreground">
-                  {titleOf(stage)}
-                  {stage.usd > 0 && peak > 0 ? (
-                    <div aria-hidden className="mt-1.5 h-0.5 max-w-48">
-                      <div
-                        className="h-full rounded-full"
-                        style={{
-                          width: `max(0.5rem, ${(stage.usd / peak) * 100}%)`,
-                          backgroundColor: ink(100),
-                        }}
-                      />
-                    </div>
-                  ) : null}
-                </td>
-                <td className="py-2.5 pl-6 text-foreground">{usd(stage.usd)}</td>
-                <td className="hidden py-2.5 pl-6 sm:table-cell">
-                  {reports.cost.usd > 0 ? formatPercent(stage.usd / reports.cost.usd) : "-"}
-                </td>
-                <td className="py-2.5 pr-2 pl-6">{formatTokens(stage.tokens)}</td>
+      {costedStages.length === 0 ? null : (
+        <section className="flex flex-col gap-3">
+          <h2 className="text-sm font-medium text-foreground">
+            <T>Cost by stage</T>
+          </h2>
+          <table className="w-full text-sm">
+            <thead>
+              <tr className="border-b border-border text-right text-xs text-muted-foreground">
+                <th className="py-2 pr-3 pl-2 text-left font-normal">#</th>
+                <th className="w-full py-2 text-left font-normal">
+                  <T>Stage</T>
+                </th>
+                <th className="py-2 pl-6 font-normal">
+                  <T>Cost</T>
+                </th>
+                <th className="hidden py-2 pl-6 font-normal sm:table-cell">
+                  <T context="column heading, percentage share">Share</T>
+                </th>
+                <th className="py-2 pr-2 pl-6 font-normal">
+                  <T>Tokens</T>
+                </th>
               </tr>
-            ))}
-          </tbody>
-        </table>
-      </section>
+            </thead>
+            <tbody>
+              {costedStages.map((stage, index) => (
+                <tr
+                  key={stage.stage}
+                  className="border-b border-border/50 text-right whitespace-nowrap text-muted-foreground tabular-nums"
+                >
+                  <td className="py-2.5 pr-3 pl-2 text-left text-xs">{index + 1}</td>
+                  <td className="py-2.5 text-left whitespace-normal text-foreground">
+                    {titleOf(stage)}
+                    {stage.usd > 0 && peak > 0 ? (
+                      <div aria-hidden className="mt-1.5 h-0.5 max-w-48">
+                        <div
+                          className="h-full rounded-full"
+                          style={{
+                            width: `max(0.5rem, ${(stage.usd / peak) * 100}%)`,
+                            backgroundColor: ink(100),
+                          }}
+                        />
+                      </div>
+                    ) : null}
+                  </td>
+                  <td className="py-2.5 pl-6 text-foreground">{usd(stage.usd)}</td>
+                  <td className="hidden py-2.5 pl-6 sm:table-cell">
+                    {reports.cost.usd > 0 ? formatPercent(stage.usd / reports.cost.usd) : "-"}
+                  </td>
+                  <td className="py-2.5 pr-2 pl-6">{formatTokens(stage.tokens)}</td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </section>
+      )}
 
       <section className="flex flex-col gap-2">
         <h2 className="text-sm font-medium text-foreground">

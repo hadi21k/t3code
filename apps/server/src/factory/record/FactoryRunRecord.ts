@@ -933,28 +933,23 @@ export const layer = Layer.effect(
             const reason = failureOf(run.outcome, run.reason);
             if (reason !== null) failures.set(reason, (failures.get(reason) ?? 0) + 1);
           }
-          // Each stage by the title its owner gave it, the newest version's where they differ.
-          const titles = new Map<string, string>();
-          const versions = yield* sql<{ readonly content_json: string }>`
-          SELECT content_json FROM factory_definition_versions
-          WHERE project_id = ${projectId} ORDER BY ordinal
+          // Each stage by the title its owner gave it. Versions are read in the order they became
+          // current (a restored version keeps its first ordinal), so the current one's title wins.
+          const named = yield* sql<{ readonly name: string | null; readonly title: string | null }>`
+          SELECT json_extract(stage.value, '$.name') AS name,
+            json_extract(stage.value, '$.title') AS title
+          FROM factory_definition_versions v
+          LEFT JOIN (
+            SELECT hash, max(number) AS number FROM factory_setup_versions
+            WHERE project_id = ${projectId} GROUP BY hash
+          ) s ON s.hash = v.hash,
+          json_each(v.content_json, '$.stages') stage
+          WHERE v.project_id = ${projectId}
+          ORDER BY s.number IS NOT NULL, s.number, v.ordinal, stage.key
         `;
-          for (const version of versions) {
-            try {
-              const content = JSON.parse(version.content_json) as {
-                readonly stages?: ReadonlyArray<{
-                  readonly name?: unknown;
-                  readonly title?: unknown;
-                }>;
-              };
-              for (const stage of content.stages ?? []) {
-                if (typeof stage.name === "string" && typeof stage.title === "string") {
-                  titles.set(stage.name, stage.title);
-                }
-              }
-            } catch {
-              // A version kept before its content was stored as JSON names no titles.
-            }
+          const titles = new Map<string, string>();
+          for (const stage of named) {
+            if (stage.name !== null && stage.title !== null) titles.set(stage.name, stage.title);
           }
           const titleOf = (stage: string) => titles.get(stage) ?? stage;
           const disk = yield* Effect.tryPromise(() => NodeFSP.statfs(files.volume)).pipe(

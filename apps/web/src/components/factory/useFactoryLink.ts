@@ -7,19 +7,20 @@ import { pickFactoryProject } from "./factoryBoard.logic";
 import { useFactoryEnvironmentIds } from "./useFactoryEnvironmentIds";
 
 /**
- * Opens the factory board of the project on screen, or of the first project whose environment
- * has the factory on. Null while no environment has it on, so nothing about the factory shows.
+ * Opens the factory board (or its reports) of the project on screen, or of the first project
+ * whose environment has the factory on. Null while no environment has it on, so nothing about
+ * the factory shows.
  */
 export function useFactoryLink(
   onScreen: { readonly environmentId: EnvironmentId; readonly projectId: ProjectId } | null = null,
+  page: "board" | "reports" = "board",
 ): (() => Promise<void>) | null {
   const navigate = useNavigate();
   const project = pickFactoryProject(useProjects(), useFactoryEnvironmentIds(), onScreen);
   if (project === null) return null;
+  const target = { params: { projectKey: project.id }, search: { env: project.environmentId } };
   return () =>
-    navigate({
-      to: "/projects/$projectKey/factory",
-      params: { projectKey: project.id },
-      search: { env: project.environmentId },
-    });
+    page === "reports"
+      ? navigate({ to: "/projects/$projectKey/factory/reports", ...target })
+      : navigate({ to: "/projects/$projectKey/factory", ...target });
 }

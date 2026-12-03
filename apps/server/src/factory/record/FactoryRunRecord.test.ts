@@ -79,8 +79,12 @@ const seed = Effect.fn("seed")(function* (repo: string) {
   const t = at("09:00:00");
   yield* sql`INSERT INTO projection_projects (project_id, title, workspace_root, scripts_json, created_at, updated_at) VALUES ('project-1', 'shop', ${repo}, '[]', ${t}, ${t})`;
   yield* sql`INSERT INTO factory_projects (project_id, task_prefix, created_at, updated_at) VALUES ('project-1', 'SF', ${t}, ${t})`;
-  yield* sql`INSERT INTO factory_definition_versions (project_id, hash, ordinal, format, dirty, content_json, commands_hash, created_at) VALUES ('project-1', ${definition.hash}, 1, 1, 0, '{}', ${definition.commandsHash}, ${t})`;
-  yield* sql`INSERT INTO factory_setup_versions (project_id, number, hash, files_hash, kind, actor, created_at) VALUES ('project-1', 3, ${definition.hash}, 'files', 'save', 'owner', ${t})`;
+  // Version 1 titles the build "Build"; version 2 renamed it, then version 1 was restored.
+  const stages = (title: string) => JSON.stringify({ stages: [{ name: "build", title }] });
+  yield* sql`INSERT INTO factory_definition_versions (project_id, hash, ordinal, format, dirty, content_json, commands_hash, created_at) VALUES ('project-1', ${definition.hash}, 1, 1, 0, ${stages("Build")}, ${definition.commandsHash}, ${t})`;
+  yield* sql`INSERT INTO factory_definition_versions (project_id, hash, ordinal, format, dirty, content_json, commands_hash, created_at) VALUES ('project-1', 'renamed', 2, 1, 0, ${stages("Implement")}, ${definition.commandsHash}, ${t})`;
+  yield* sql`INSERT INTO factory_setup_versions (project_id, number, hash, files_hash, kind, actor, created_at) VALUES ('project-1', 2, 'renamed', 'files', 'save', 'owner', ${t})`;
+  yield* sql`INSERT INTO factory_setup_versions (project_id, number, hash, files_hash, kind, actor, created_at) VALUES ('project-1', 3, ${definition.hash}, 'files', 'restore', 'owner', ${t})`;
   yield* sql`INSERT INTO factory_tasks (task_id, project_id, number, title, description, priority, repository, base_branch, state, ready_at, created_at, updated_at) VALUES ('task-1', 'project-1', 1, 'Export as CSV', '', 'normal', 'shop', 'main', 'ready', ${at("09:59:50")}, ${t}, ${t})`;
   Option.getOrThrow(
     yield* runs.startTask(FactoryTaskId.make("task-1"), definition.hash, storeFiles(files)),
@@ -343,6 +347,11 @@ describe("FactoryRunRecord", () => {
 
         // A run that stopped with nowhere to go is a failure of its own kind, never a first pass.
         const reports = yield* record.reports("project-1", 3650);
+        // The restored version is current, so its title wins over the later-numbered rename.
+        assert.strictEqual(
+          reports.time.stages.find((stage) => stage.stage === "build")?.title,
+          "Build",
+        );
         assert.deepStrictEqual(
           { runs: reports.runs, firstPass: reports.firstPass, failures: reports.failures },
           {

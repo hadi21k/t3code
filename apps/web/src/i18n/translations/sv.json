@@ -1922,6 +1922,7 @@
   "57e875b79b98ab82": "Öppna ärenden",
   "f1db0a234c777a1d": "Använd T3 Code i en annan app (MCP)",
   "6dbfd51521517f51": "Öppna fabriken",
+  "0bbd6316d003caab": "Öppna fabrikens rapporter",
   "6050f22f63e2bcb5": "Öppna arbetsflöden",
   "a0cc19e60dd99851": "Öppna användning",
   "46694969044eee98": "Fokusera nästa område i arbetsytan",
@@ -5996,6 +5997,14 @@
   "08c07588b4fe38a4": "Läser in rapporterna",
   "8406733748e3d939": "Rapporter",
   "6b823cf9f6407198": "Det gick inte att läsa in rapporterna",
+  "c103b59c595ed3cd": [
+    {
+      "i": 1,
+      "k": "_gt_value_1",
+      "v": "v"
+    },
+    " Rapporterna visas som de senast lästes in."
+  ],
   "70bda4291ee582ca": "Inga avslutade körningar",
   "b3481abb98960bd9": "Totalt",
   "57b0144b4ab9b3d7": "Kostnad per steg",

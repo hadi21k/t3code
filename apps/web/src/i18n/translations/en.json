@@ -1922,6 +1922,7 @@
   "57e875b79b98ab82": "Open issues",
   "f1db0a234c777a1d": "Use T3 Code in another app (MCP)",
   "6dbfd51521517f51": "Open factory",
+  "0bbd6316d003caab": "Open factory reports",
   "6050f22f63e2bcb5": "Open workflows",
   "a0cc19e60dd99851": "Open usage",
   "46694969044eee98": "Focus Next Workspace Area",
@@ -5999,6 +6000,14 @@
   "08c07588b4fe38a4": "Loading the reports",
   "8406733748e3d939": "Reports",
   "6b823cf9f6407198": "Could not load the reports",
+  "c103b59c595ed3cd": [
+    {
+      "i": 1,
+      "k": "_gt_value_1",
+      "v": "v"
+    },
+    " Showing the reports as they last loaded."
+  ],
   "70bda4291ee582ca": "No finished runs",
   "b3481abb98960bd9": "Totals",
   "57b0144b4ab9b3d7": "Cost by stage",

@@ -1921,6 +1921,7 @@
   "57e875b79b98ab82": "Issues öffnen",
   "f1db0a234c777a1d": "T3 Code in einer anderen App verwenden (MCP)",
   "6dbfd51521517f51": "Factory öffnen",
+  "0bbd6316d003caab": "Factory-Berichte öffnen",
   "6050f22f63e2bcb5": "Workflows öffnen",
   "a0cc19e60dd99851": "Nutzung öffnen",
   "46694969044eee98": "Nächsten Arbeitsbereich fokussieren",
@@ -5996,6 +5997,14 @@
   "08c07588b4fe38a4": "Berichte werden geladen",
   "8406733748e3d939": "Berichte",
   "6b823cf9f6407198": "Berichte konnten nicht geladen werden",
+  "c103b59c595ed3cd": [
+    {
+      "i": 1,
+      "k": "_gt_value_1",
+      "v": "v"
+    },
+    " Die Berichte werden so angezeigt, wie sie zuletzt geladen wurden."
+  ],
   "70bda4291ee582ca": "Keine abgeschlossenen Ausführungen",
   "b3481abb98960bd9": "Summen",
   "57b0144b4ab9b3d7": "Kosten nach Phase",

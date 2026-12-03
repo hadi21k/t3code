@@ -1922,6 +1922,7 @@
   "57e875b79b98ab82": "Otwórz zgłoszenia",
   "f1db0a234c777a1d": "Użyj T3 Code w innej aplikacji (MCP)",
   "6dbfd51521517f51": "Otwórz fabrykę",
+  "0bbd6316d003caab": "Otwórz raporty fabryki",
   "6050f22f63e2bcb5": "Otwórz przepływy pracy",
   "a0cc19e60dd99851": "Otwórz użycie",
   "46694969044eee98": "Przejdź do następnego obszaru workspace",
@@ -5997,6 +5998,14 @@
   "08c07588b4fe38a4": "Wczytywanie raportów",
   "8406733748e3d939": "Raporty",
   "6b823cf9f6407198": "Nie udało się wczytać raportów",
+  "c103b59c595ed3cd": [
+    {
+      "i": 1,
+      "k": "_gt_value_1",
+      "v": "v"
+    },
+    " Wyświetlane są raporty z ostatniego wczytania."
+  ],
   "70bda4291ee582ca": "Brak zakończonych uruchomień",
   "b3481abb98960bd9": "Sumy",
   "57b0144b4ab9b3d7": "Koszt według etapu",
