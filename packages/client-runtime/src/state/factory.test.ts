@@ -18,7 +18,7 @@ const project = {
   runs: { autoStart: true, backlogToReady: false, running: 0 },
   permissionCap: "auto",
   permissionRequested: "auto",
-  instance: { label: "host", sealed: false, maxConcurrentRuns: 1, running: 0 },
+  instance: { sealed: false, maxConcurrentRuns: 1, running: 0 },
   revision: 0,
 } satisfies FactoryProjectState;
 

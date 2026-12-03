@@ -13,7 +13,6 @@ import * as Layer from "effect/Layer";
 import * as Path from "effect/Path";
 import * as SqlClient from "effect/sql/SqlClient";
 
-import * as ServerEnvironment from "../environment/ServerEnvironment.ts";
 import * as ProjectStore from "../orchestration-v2/ProjectStore.ts";
 import * as ServerSettings from "../serverSettings.ts";
 import * as FactoryBoard from "./FactoryBoard.ts";
@@ -39,9 +38,6 @@ const setup = Effect.fn("setup")(function* () {
       getSettings: Effect.succeed({ factoryEnabled: true }),
     } as never),
     Layer.succeed(ProjectStore.ProjectStoreV2, {} as never),
-    Layer.succeed(ServerEnvironment.ServerEnvironment, {
-      getDescriptor: Effect.succeed({ label: "test" }),
-    } as never),
     Layer.succeed(FactoryDefinitions.FactoryDefinitions, {} as never),
     Layer.succeed(FactoryTasks.FactoryTasks, {} as never),
     Layer.succeed(FactoryBoard.FactoryBoard, {} as never),

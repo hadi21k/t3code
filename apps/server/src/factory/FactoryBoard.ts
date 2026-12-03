@@ -263,7 +263,6 @@ const make = Effect.gen(function* () {
             task: row,
             prefix: project.row.taskPrefix,
             definition: Option.isSome(pinned) ? pinned.value : project.current,
-            instanceLabel: context.instance.label,
           });
           return Option.isNone(runView)
             ? base
