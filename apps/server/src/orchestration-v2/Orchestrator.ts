@@ -5353,8 +5353,15 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
             updatedAt: thread.updatedAt,
           };
         }
-        case "thread.tool-overrides.set":
-          return { ...thread, toolOverrides: command.toolOverrides };
+        case "thread.tool-overrides.set": {
+          // Factory room tools are fixed when the server launches a stage; a client switch keeps them.
+          const { factoryTools: _sent, ...switches } = command.toolOverrides;
+          const kept = thread.toolOverrides?.factoryTools;
+          return {
+            ...thread,
+            toolOverrides: kept === undefined ? switches : { ...switches, factoryTools: kept },
+          };
+        }
         case "thread.tag.set": {
           const current = thread.tags ?? [];
           return {

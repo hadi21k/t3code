@@ -41,6 +41,20 @@ export function resolveAgentTools(
   );
 }
 
+/**
+ * A thread's overrides as its sessions apply them. Room tools' keys go only to a thread the
+ * server launched with an agent profile; a client-made thread, fork or copy never carries one.
+ */
+export function sessionToolOverridesOf(thread: {
+  readonly toolOverrides?: ThreadToolOverrides | undefined;
+  readonly agentProfile?: unknown;
+}): ThreadToolOverrides | undefined {
+  if (thread.agentProfile !== undefined || thread.toolOverrides?.factoryTools === undefined)
+    return thread.toolOverrides;
+  const { factoryTools: _ignored, ...switches } = thread.toolOverrides;
+  return switches;
+}
+
 /** The variables of the room's command-line and API tools a thread was given, by name. */
 function factoryToolEnvironment(
   settings: ServerSettings,

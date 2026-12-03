@@ -6428,6 +6428,7 @@
   "f1543b2c9df5f92a": "Ange kommandot som agenterna kör.",
   "540caa6688af1119": "Ange kommandot som startar servern, eller dess adress.",
   "3b0bb9693cf73133": "Adressen börjar med http:// eller https://.",
+  "0f1bffa03eedf6dd": "Ta bort inloggningen ur adressen och lägg till den som en nyckel.",
   "2e8057edf7a93550": "Namnge varje nyckel med bokstäver, siffror och understreck.",
   "fefbdf385e5d2cd3": "Två nycklar har samma namn.",
   "5134d3d43d777dd7": "Ange ett värde för varje ny nyckel.",

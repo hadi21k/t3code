@@ -131,6 +131,9 @@ export function factoryToolDraftProblem(
         : msg("Give the command that starts the server, or its address.");
   if (draft.kind === "api" && !HTTP.test(draft.target.trim()))
     return msg("The address starts with http:// or https://.");
+  // The address shows in every agent's note, so a sign-in in it would leak.
+  if (/^https?:\/\/[^/\s]*@/i.test(draft.target.trim()))
+    return msg("Leave the sign-in out of the address and add it as a key.");
   const keyNames = draft.keys.map((key) => key.name.trim());
   if (keyNames.some((key) => !KEY_NAME.test(key)))
     return msg("Name each key with letters, digits and underscores.");

@@ -6428,6 +6428,7 @@
   "f1543b2c9df5f92a": "Gib den Befehl an, den Agenten ausführen.",
   "540caa6688af1119": "Gib den Befehl an, der den Server startet, oder seine Adresse.",
   "3b0bb9693cf73133": "Die Adresse beginnt mit http:// oder https://.",
+  "0f1bffa03eedf6dd": "Lass die Anmeldedaten aus der Adresse weg und füge sie als Schlüssel hinzu.",
   "2e8057edf7a93550": "Benenne jeden Schlüssel mit Buchstaben, Ziffern und Unterstrichen.",
   "fefbdf385e5d2cd3": "Zwei Schlüssel haben denselben Namen.",
   "5134d3d43d777dd7": "Gib für jeden neuen Schlüssel einen Wert ein.",

@@ -126,6 +126,11 @@ describe("the Tool Room", () => {
       "http://",
     ],
     [
+      "a sign-in inside the address",
+      { kind: "api" as const, target: "https://user:token@status.example.test" },
+      "Leave the sign-in out",
+    ],
+    [
       "a new key with no value",
       { keys: [{ id: "k", name: "TOKEN", value: "", storedAs: null }] },
       "each new key",

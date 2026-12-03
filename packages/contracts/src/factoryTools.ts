@@ -41,7 +41,9 @@ export const FactoryTool = Schema.Struct({
         ? "A command-line tool needs its command."
         : tool.kind === "api" && tool.url === undefined
           ? "An internal API needs its address."
-          : true,
+          : tool.url !== undefined && /^[a-z][a-z0-9+.-]*:\/\/[^/]*@/i.test(tool.url)
+            ? "An address carries no sign-in: put keys in the tool's variables."
+            : true,
   ),
 );
 export type FactoryTool = typeof FactoryTool.Type;

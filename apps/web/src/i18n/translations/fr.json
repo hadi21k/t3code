@@ -6428,6 +6428,7 @@
   "f1543b2c9df5f92a": "Indiquez la commande que les agents exécutent.",
   "540caa6688af1119": "Indiquez la commande qui démarre le serveur, ou son adresse.",
   "3b0bb9693cf73133": "L'adresse commence par http:// ou https://.",
+  "0f1bffa03eedf6dd": "Retirez l'identifiant de l'adresse et ajoutez-le comme clé.",
   "2e8057edf7a93550": "Nommez chaque clé avec des lettres, des chiffres et des tirets bas.",
   "fefbdf385e5d2cd3": "Deux clés portent le même nom.",
   "5134d3d43d777dd7": "Saisissez une valeur pour chaque nouvelle clé.",

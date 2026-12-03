@@ -2,7 +2,7 @@ import { DEFAULT_SERVER_SETTINGS, FactoryTool, type ServerSettings } from "@t3to
 import * as Schema from "effect/Schema";
 import { describe, expect, it } from "vite-plus/test";
 
-import { resolveAgentTools } from "../../mcp/resolveAgentTools.ts";
+import { resolveAgentTools, sessionToolOverridesOf } from "../../mcp/resolveAgentTools.ts";
 import {
   materializeMcpServerSecrets,
   planMcpServerSecrets,
@@ -47,6 +47,19 @@ describe("a room tool's keys", () => {
       { KUBE_TOKEN: "kube-secret", KUBE_CONTEXT: "staging" },
     );
     expect(resolveAgentTools(materialized, null, {}).environment).toBeUndefined();
+    // Only a thread the server launched with a profile gets them; a client-made thread does not.
+    const asked = { factoryTools: ["deploy"] };
+    expect(
+      resolveAgentTools(materialized, null, sessionToolOverridesOf({ toolOverrides: asked }))
+        .environment,
+    ).toBeUndefined();
+    expect(
+      resolveAgentTools(
+        materialized,
+        null,
+        sessionToolOverridesOf({ toolOverrides: asked, agentProfile: { instructions: "" } }),
+      ).environment,
+    ).toEqual({ KUBE_TOKEN: "kube-secret", KUBE_CONTEXT: "staging" });
     // Removing the tool removes its key.
     expect(planMcpServerSecrets(planned.settings, DEFAULT_SERVER_SETTINGS).changes).toEqual([
       { kind: "remove", secretName },
