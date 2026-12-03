@@ -1,6 +1,9 @@
-import type { FactoryTool, ServerSettings } from "@t3tools/contracts";
+import { type FactoryTool, FactoryToolSave, type ServerSettings } from "@t3tools/contracts";
+import * as Schema from "effect/Schema";
 
 import type { FrozenDefinition } from "./frozen.ts";
+
+const isSavable = Schema.is(FactoryToolSave);
 
 /** A room tool as a stage sees it: what it does and reaches, never a secret's value. */
 export interface RoomTool {
@@ -24,21 +27,25 @@ export function roomOf(
   settings: Pick<ServerSettings, "factoryTools">,
   servers: ReadonlyArray<string>,
 ): ReadonlyArray<RoomTool> {
-  return Object.entries(settings.factoryTools)
-    .filter(([name, tool]) => tool.kind !== "mcp" || servers.includes(name))
-    .map(([name, tool]) => ({
-      name,
-      kind: tool.kind,
-      description: tool.description,
-      // A production tool only reads, whatever a hand-written settings file says.
-      changes: tool.changes && !tool.production,
-      production: tool.production,
-      systems: tool.systems,
-      command: tool.command ?? null,
-      url: tool.url ?? null,
-      variables: tool.env.map((variable) => variable.name),
-    }))
-    .toSorted((left, right) => left.name.localeCompare(right.name));
+  return (
+    Object.entries(settings.factoryTools)
+      .filter(([name, tool]) => tool.kind !== "mcp" || servers.includes(name))
+      // A tool a save would refuse (written by hand or an older build) is left out: a stage that
+      // uses it reads that it is missing, rather than getting it on rules it breaks.
+      .filter(([, tool]) => isSavable(tool))
+      .map(([name, tool]) => ({
+        name,
+        kind: tool.kind,
+        description: tool.description,
+        changes: tool.changes,
+        production: tool.production,
+        systems: tool.systems,
+        command: tool.command ?? null,
+        url: tool.url ?? null,
+        variables: tool.env.map((variable) => variable.name),
+      }))
+      .toSorted((left, right) => left.name.localeCompare(right.name))
+  );
 }
 
 export interface StageTools {

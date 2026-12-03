@@ -171,7 +171,8 @@ export function factoryToolDraftProblem(
     draft.kind !== "mcp" &&
     draft.changes &&
     !draft.production &&
-    !draft.keys.some((key) => key.plainValue === null)
+    // A key typed now is saved as a secret, a plain one left as it is is not.
+    !draft.keys.some((key) => key.plainValue === null || key.value !== "")
   )
     return msg(
       "A tool that can change things needs a secret key, so only the agents granted it can use it.",

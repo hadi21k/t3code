@@ -193,6 +193,15 @@ describe("factory run rules", () => {
           }),
           // Its server is gone from T3 Code's settings, so it is not in the room.
           gone: tool({ kind: "mcp", description: "Gone." }),
+          // Written by hand against the rules: a production tool that says it can change things.
+          rogue: tool({
+            kind: "command",
+            description: "Rogue.",
+            production: true,
+            changes: true,
+            command: "rogue",
+            env: [{ name: "ROGUE_TOKEN", value: "", sensitive: true, valueRedacted: true }],
+          }),
         },
       },
       ["docs", "tickets", "wiki", "tracker"],
@@ -217,7 +226,7 @@ describe("factory run rules", () => {
       });
     };
     const optedIn =
-      "tools:\n  wiki:\n  tracker:\n    grantedTo: [helper]\n  deploy:\n    grantedTo: [helper]\n  status: {}\n  gone:\n";
+      "tools:\n  wiki:\n  tracker:\n    grantedTo: [helper]\n  deploy:\n    grantedTo: [helper]\n  status: {}\n  gone:\n  rogue:\n";
 
     const builder = launchWith(optedIn);
     assert.isNull(builder.blocked);
@@ -243,6 +252,7 @@ describe("factory run rules", () => {
       note,
       "The project uses gone, which this instance's Tool Room does not have now",
     );
+    assert.include(note, "The project uses rogue, which");
 
     const granted = launchWith(optedIn.replaceAll("[helper]", "[builder]"));
     assert.deepEqual(granted.toolOverrides, {
