@@ -327,6 +327,7 @@ it.live("an upgraded project whose folder no longer imports keeps the version it
     const shop = yield* checkout("shop", VALID);
     yield* Effect.gen(function* () {
       const definitions = yield* FactoryDefinitions.FactoryDefinitions;
+      const store = yield* FactoryStore.FactoryStore;
       const sql = yield* SqlClient.SqlClient;
       yield* enable(shop.project);
       // As a database from before the setup was stored leaves it: a current version, the files a
@@ -341,25 +342,49 @@ it.live("an upgraded project whose folder no longer imports keeps the version it
         INSERT INTO factory_definition_files (project_id, hash, files_json, created_at)
         VALUES (${shop.project.projectId}, ${hash}, ${frozen!.files_json}, '2026-01-01T00:00:00Z')
       `;
+      // A folder that can't be read just now keeps nothing in its place: it may import later.
+      const agents = path.join(shop.root, ".factory", "agents");
+      yield* fileSystem.chmod(agents, 0o000);
+      const unreadable = yield* definitions.read(shop.location);
+      const historyWhileUnreadable = (yield* definitions.history(shop.location)).entries.length;
+      yield* fileSystem.chmod(agents, 0o755);
+
       yield* fileSystem.writeFileString(
         path.join(shop.root, ".factory", "workflows", "default.yaml"),
         "start: nowhere\n",
       );
-
       const read = yield* definitions.read(shop.location);
+      // Problems found before that entry was stored never land after it.
+      yield* store.recordProblems({
+        projectId: shop.project.projectId,
+        problems: unreadable.problems,
+        checkedEntry: null,
+      });
+      const problemsAfter = Option.getOrThrow(
+        yield* store.getProject(shop.project.projectId),
+      ).problems;
+
       assert.deepStrictEqual(
         {
+          unreadable: [
+            unreadable.current,
+            unreadable.problems.map((problem) => problem.code),
+            historyWhileUnreadable,
+          ],
           current: read.current?.hash === hash,
           files: read.files.map((file) => file.path),
           history: (yield* definitions.history(shop.location)).entries.map((entry) => [
             entry.kind,
             entry.actor,
           ]),
+          problemsAfter,
         },
         {
+          unreadable: [null, ["folder-unreadable"], 0],
           current: true,
           files: working.files.map((file) => file.path),
           history: [["kept", "factory"]],
+          problemsAfter: [],
         },
       );
     }).pipe(Effect.provide(services));
@@ -437,6 +462,28 @@ it.live("an invalid save, a stale base and a path out of the setup store nothing
           history: 1,
         },
       );
+
+      // A setup that already holds a case twin (imported from a case-sensitive disk) still saves.
+      const twins = yield* checkout("twins", {
+        ...VALID,
+        "skills/notes/SKILL.md":
+          "---\nname: notes\ndescription: Notes for the builder. Use when building.\n---\n\nRead the notes.\n",
+        "skills/notes/README.md": "Read me.\n",
+        "skills/notes/readme.md": "Read me too.\n",
+      });
+      yield* enable(twins.project);
+      const twinsRead = yield* definitions.read(twins.location);
+      const twinsSave = yield* definitions.save(
+        twins.location,
+        {
+          baseSetupHash: twinsRead.setupHash,
+          changes: [
+            { path: "agents/builder.md", content: "---\ndescription: Builds.\n---\n\nGo.\n" },
+          ],
+        },
+        owner,
+      );
+      assert.deepStrictEqual([twinsRead.current?.ordinal, twinsSave.written], [1, true]);
     }).pipe(Effect.provide(services));
   }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
 );
@@ -599,7 +646,12 @@ it.live("a starter is stored for a project with no setup, writes nothing, and ne
           file: "mine\n",
           empty: [],
           goneCreated: false,
-          problems: [["not-a-folder"], ["missing-file"], ["not-a-folder"], ["checkout-unreadable"]],
+          problems: [
+            ["not-a-folder"],
+            ["missing-file"],
+            ["folder-unreadable"],
+            ["checkout-unreadable"],
+          ],
         },
       );
     }).pipe(Effect.provide(services));

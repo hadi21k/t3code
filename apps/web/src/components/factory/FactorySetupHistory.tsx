@@ -37,7 +37,7 @@ import { factoryFailureToast } from "./factoryToast";
 
 const DIFFS_AT_ONCE = 5;
 
-/** How a version became current; an import is the factory's own, every other kind the owner's. */
+/** How a version became current; an import or a kept version is the factory's, the rest the owner's. */
 const HOW = {
   import: msg("Imported by the factory from the project's {folder} folder"),
   kept: msg("Kept by the factory from the version tasks last ran with"),

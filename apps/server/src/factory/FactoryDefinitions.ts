@@ -75,6 +75,11 @@ const checkoutUnreadable = (workspaceRoot: string): FactoryDefinitionProblem => 
   code: "checkout-unreadable",
   message: `The project's folder ${workspaceRoot} could not be read. It may have moved or be on a drive that is not mounted.`,
 });
+const folderUnreadable = (folder: string): FactoryDefinitionProblem => ({
+  severity: "error",
+  code: "folder-unreadable",
+  message: `${folder} in this project, or a file in it, could not be read. Check it is there and readable, then reload.`,
+});
 const tooLarge = (what: string): FactoryDefinitionProblem => ({
   severity: "error",
   code: "setup-too-large",
@@ -150,8 +155,9 @@ export class FactoryDefinitions extends Context.Service<
     /** The checkout's current branch, the default base branch of new tasks. */
     readonly currentBranch: (workspaceRoot: string) => Effect.Effect<string>;
     /**
-     * Signals each change under the folder while the project has no setup yet, so a folder fixed
-     * in the repository is imported while a board is open. Silent once the setup is stored.
+     * Signals each change under the folder, and each project-level commit, while the project has
+     * no setup yet, so a folder fixed in the repository is imported while a board is open. Ends
+     * at the first signal after a setup is stored.
      */
     readonly changes: (location: FactoryProjectLocation) => Stream.Stream<void>;
   }
@@ -169,12 +175,18 @@ const make = Effect.gen(function* () {
   const readFolder = Effect.fn("FactoryDefinitions.readFolder")(function* (root: string) {
     const files: Array<FactoryFile> = [];
     let bytes = 0;
+    // A listing or a file that can't be read now leaves a partial folder, never to be imported.
+    let readable = true;
+    const unread = () => {
+      readable = false;
+      return [];
+    };
     const walk: (dir: string, prefix: string) => Effect.Effect<boolean> = Effect.fn(
       "FactoryDefinitions.walk",
     )(function* (dir: string, prefix: string) {
       const entries = yield* fileSystem
         .readDirectoryEntries(dir)
-        .pipe(Effect.orElseSucceed(() => []));
+        .pipe(Effect.orElseSucceed(unread));
       for (const entry of entries.toSorted((a, b) => (a.name < b.name ? -1 : 1))) {
         const relative = prefix === "" ? entry.name : `${prefix}/${entry.name}`;
         const full = path.join(dir, entry.name);
@@ -185,17 +197,23 @@ const make = Effect.gen(function* () {
         if (entry.type !== "File") continue;
         // Sized before it is read, so one large stray file is refused without loading it.
         const info = yield* fileSystem.stat(full).pipe(Effect.option);
-        if (Option.isNone(info)) continue;
+        if (Option.isNone(info)) {
+          unread();
+          continue;
+        }
         bytes += Number(info.value.size);
         if (files.length + 1 > MAX_FILES || bytes > MAX_SETUP_BYTES) return false;
         const content = yield* fileSystem.readFile(full).pipe(Effect.option);
-        if (Option.isNone(content)) continue;
+        if (Option.isNone(content)) {
+          unread();
+          continue;
+        }
         files.push({ path: relative, bytes: content.value });
       }
       return true;
     });
     const withinBounds = yield* walk(root, "");
-    return { files, withinBounds };
+    return { files, withinBounds, readable };
   });
 
   /** The checkout's top-level names, or null when it cannot be listed (moved, unmounted). */
@@ -224,16 +242,20 @@ const make = Effect.gen(function* () {
       if (names === null)
         return { files: [], check: invalid([checkoutUnreadable(location.workspaceRoot)]) };
       // stat also finds a file under another case on case-insensitive disks.
-      if (Option.isSome(info) || names.has(location.folder))
-        return { files: [], check: invalid([notAFolder(location.folder)]) };
+      if (Option.isSome(info)) return { files: [], check: invalid([notAFolder(location.folder)]) };
+      // Listed but not found: a link to something not there now, such as an unmounted drive.
+      if (names.has(location.folder))
+        return { files: [], check: invalid([folderUnreadable(location.folder)]) };
       return null;
     }
-    const { files, withinBounds } = yield* readFolder(root);
+    const { files, withinBounds, readable } = yield* readFolder(root);
     return {
       files,
-      check: withinBounds
-        ? checkFactoryDefinition(files)
-        : invalid([tooLarge(`The ${location.folder}/ folder`)]),
+      check: !withinBounds
+        ? invalid([tooLarge(`The ${location.folder}/ folder`)])
+        : !readable
+          ? invalid([folderUnreadable(location.folder)])
+          : checkFactoryDefinition(files),
     };
   });
 
@@ -250,7 +272,7 @@ const make = Effect.gen(function* () {
   const none = Option.none<FactoryStore.FactorySetupEntry>();
 
   /** A folder that can't be read now may well import later, so nothing is kept in its place. */
-  const MOMENTARY = new Set(["checkout-unreadable", "setup-too-large"]);
+  const MOMENTARY = new Set(["checkout-unreadable", "folder-unreadable", "setup-too-large"]);
 
   const loaded = (
     entry: FactoryStore.FactorySetupEntry,
@@ -261,7 +283,8 @@ const make = Effect.gen(function* () {
   /**
    * The stored setup, checked, its problems kept for the board. A project with none yet imports
    * its folder once; when the folder can't be imported, the version it last worked with, if a
-   * task kept its files, becomes the first entry instead, so an upgrade never loses it.
+   * task kept its files, becomes the first entry instead, so an upgrade never loses it. A folder
+   * or checkout that can't be read just now keeps nothing in its place: it may import later.
    */
   const load = Effect.fn("FactoryDefinitions.load")(function* (location: FactoryProjectLocation) {
     const project = yield* store.getProject(location.projectId);
@@ -412,7 +435,8 @@ const make = Effect.gen(function* () {
       );
     const current = Option.match(entry, { onNone: () => null, onSome: summaryOf });
     const nextFiles = yield* next(files);
-    const clash = pathClashOf(nextFiles, files);
+    // A return brings back files that were stored once already, clashes and all.
+    const clash = record.kind === "restore" ? null : pathClashOf(nextFiles, files);
     if (clash !== null) return yield* failure("invalid-input", clash);
     const bytes = nextFiles.reduce((total, file) => total + file.bytes.byteLength, 0);
     const check =
@@ -723,7 +747,10 @@ const make = Effect.gen(function* () {
             // The project's own wake-ups too, so a starter or an imported file with no folder
             // around still ends the watch.
             const projectWakeUps = Stream.fromPubSub(store.wakeUps).pipe(
-              Stream.filter((wakeUp) => wakeUp.projectId === location.projectId),
+              // Only a project-level commit can store a setup; task events never end the watch.
+              Stream.filter(
+                (wakeUp) => wakeUp.projectId === location.projectId && wakeUp.taskId === null,
+              ),
               Stream.as(undefined),
             );
             return Stream.concat(Stream.make(undefined), appearing).pipe(

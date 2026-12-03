@@ -70,7 +70,7 @@ export interface FactoryVersionRow {
  */
 export type FactorySetupKind = "import" | "kept" | "starter" | "save" | "restore" | "file";
 
-/** Who made a version current: the owner, or the factory itself (an import). */
+/** Who made a version current: the owner, or the factory itself (an import, or a kept version). */
 export type FactorySetupActor = "owner" | "factory";
 
 export interface FactorySetupAuthor {
