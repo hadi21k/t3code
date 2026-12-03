@@ -155,6 +155,54 @@ describe("a task's container", () => {
     assert.strictEqual(args.at(-1), "4242");
   });
 
+  // A stand-in for iptables that keeps rules in a file and prints them quoted, as iptables does.
+  const FAKE_IPTABLES = String.raw`#!/bin/sh
+rules="$FAKE_RULES.$(basename "$0")"
+touch "$rules"
+quoted() { out=""; prev=""; for a in "$@"; do
+  if [ "$prev" = "--path" ]; then a="\"$a\""; fi; out="$out $a"; prev="$a"; done; echo "$out" | sed 's/^ //'; }
+case "$1" in
+  -N|-C|-I) exit 0 ;;
+  -S) echo "-N T3-FACTORY"; cat "$rules" ;;
+  -A) shift; echo "-A $(quoted "$@")" >> "$rules" ;;
+  -D) shift; line="-A $(quoted "$@")"; grep -vxF -- "$line" "$rules" > "$rules.next"; mv "$rules.next" "$rules" ;;
+esac
+`;
+
+  const otherCgroup = (own: string) =>
+    NodeFS.readdirSync("/sys/fs/cgroup", { withFileTypes: true })
+      .filter((entry) => entry.isDirectory() && `/${entry.name}` !== own)
+      .map((entry) => `/${entry.name}`)[0];
+  const ownCgroup = NodeFS.readFileSync("/proc/self/cgroup", "utf8").match(/^0::(.*)$/m)?.[1];
+
+  it.skipIf(ownCgroup === undefined || otherCgroup(ownCgroup) === undefined)(
+    "keeps another live container's egress rules when it rules a new one",
+    () => {
+      const folder = NodeFS.mkdtempSync("/tmp/t3-egress-");
+      const fake = `${folder}/iptables`;
+      NodeFS.writeFileSync(fake, FAKE_IPTABLES, { mode: 0o755 });
+      const other = otherCgroup(ownCgroup ?? "") ?? "";
+      NodeFS.writeFileSync(
+        `${folder}/rules.iptables`,
+        `-A T3-FACTORY -m cgroup --path "${other}" -j REJECT\n`,
+      );
+      const script = egressArgs("image:1", process.pid).at(-3) ?? "";
+      const run = NodeChildProcess.spawnSync(
+        "/bin/sh",
+        ["-c", script, "t3-egress", String(process.pid)],
+        {
+          env: { PATH: `${folder}:/usr/bin:/bin`, FAKE_RULES: `${folder}/rules` },
+          encoding: "utf8",
+        },
+      );
+      assert.strictEqual(run.status, 0, run.stderr);
+      const rules = NodeFS.readFileSync(`${folder}/rules.iptables`, "utf8");
+      assert.include(rules, `--path "${other}" -j REJECT`);
+      assert.include(rules, `--path "${ownCgroup}" -j REJECT`);
+      NodeFS.rmSync(folder, { recursive: true, force: true });
+    },
+  );
+
   it("is found by any folder inside its worktree, and not by a sibling's", () => {
     const held = new Map([["/data/t3/worktrees/shop/sh-1", "t3-factory-task-1"]]);
     assert.strictEqual(

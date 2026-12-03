@@ -199,10 +199,11 @@ for t in iptables ip6tables; do
   command -v "$t" >/dev/null || { [ "$t" = ip6tables ] && continue; echo "$t is missing" >&2; exit 1; }
   "$t" -N T3-FACTORY 2>/dev/null || true
   "$t" -C OUTPUT -j T3-FACTORY 2>/dev/null || "$t" -I OUTPUT 1 -j T3-FACTORY
-  "$t" -S T3-FACTORY | sed -n 's/^-A T3-FACTORY .*--path \([^ ]*\) .*/\1/p' | sort -u |
+  # iptables prints the path quoted; read it without the quotes, or no other rule looks alive.
+  "$t" -S T3-FACTORY | sed -n 's/^-A T3-FACTORY .*--path "\{0,1\}\([^ "]*\)"\{0,1\} .*/\1/p' | sort -u |
     while read -r old; do
       if [ "$old" = "$cg" ] || [ ! -d "/sys/fs/cgroup$old" ]; then
-        "$t" -S T3-FACTORY | grep -F -- "--path $old " | sed 's/^-A /-D /' |
+        "$t" -S T3-FACTORY | grep -F -e "--path $old " -e "--path \"$old\" " | sed 's/^-A /-D /' |
           while read -r rule; do eval "$t $rule"; done
       fi
     done
