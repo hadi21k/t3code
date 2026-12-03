@@ -430,7 +430,9 @@ export const layer = Layer.effect(
             mcpServers: instanceServers,
             supportsProfiles: () => supported,
             deniedTools: factoryDeniedToolNames(),
-            room: roomOf(current, instanceServers),
+            room: roomOf(
+              current.projectSettingsOverrides[ProjectId.make(p.projectId)]?.factoryTools,
+            ),
           },
         });
         // A sealed instance runs every agent of a task in the task's container (D49); a provider

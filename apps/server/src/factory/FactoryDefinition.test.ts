@@ -118,20 +118,6 @@ describe("checkFactoryDefinition", () => {
       "The gate Approve offers request changes, so it needs onChanges: the stage that revises the work.",
     ],
     [
-      "a room tool granted to an unknown agent",
-      {
-        "factory.yaml": `${VALID["factory.yaml"]}tools:\n  wiki:\n  tracker:\n    grantedTo: [ghost]\n`,
-      },
-      "unknown-agent",
-      'The tool tracker is granted to the agent "ghost", but agents/ghost.md does not exist.',
-    ],
-    [
-      "a room tool with a name no tool can have",
-      { "factory.yaml": `${VALID["factory.yaml"]}tools:\n  Wiki: {}\n` },
-      "invalid-value",
-      'In factory.yaml, the tool "Wiki" should be a tool name of lowercase letters, digits, hyphens and underscores.',
-    ],
-    [
       "an unknown field",
       { "factory.yaml": `${VALID["factory.yaml"]}runs:\n  maxConcurrent: 1\n` },
       "unknown-field",

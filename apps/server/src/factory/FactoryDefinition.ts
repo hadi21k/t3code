@@ -302,29 +302,6 @@ const factoryShape: Shape = {
       }),
     ),
     context: list(relativePath, { max: 10 }),
-    tools: deep((p, f, a, v) => {
-      if (!isObj(v)) {
-        p.error("invalid-value", f, `In ${f}, ${a} should be a set of tools by name.`, a);
-        return;
-      }
-      if (Object.keys(v).length > 30)
-        p.error("invalid-value", f, `In ${f}, ${a} lists more than 30.`, a);
-      for (const [tool, use] of Object.entries(v)) {
-        const message = mcpServerName(tool, `${a}.${tool}`);
-        if (message !== null)
-          p.error(
-            "invalid-value",
-            f,
-            `In ${f}, the tool "${tool}" ${message.replace("an MCP server name", "a tool name")}.`,
-            `${a}.${tool}`,
-          );
-        // `name:` with nothing after it opts in with no grant.
-        if (use !== null)
-          checkObject(p, f, `${a}.${tool}`, use, {
-            fields: { grantedTo: list(name, { max: 10 }) },
-          });
-      }
-    }),
   },
 };
 
@@ -732,20 +709,6 @@ export function checkFactoryDefinition(
       "coordinator.agent",
     );
 
-  // Room tools: a grant names agents of this setup. A tool the room lacks is named in each
-  // stage's note when the stage launches, since the room changes without a new setup version.
-  for (const [tool, use] of Object.entries(isObj(factoryObj.tools) ? factoryObj.tools : {})) {
-    for (const agent of stageList(isObj(use) ? use.grantedTo : undefined)) {
-      if (!agents.has(agent))
-        problems.error(
-          "unknown-agent",
-          "factory.yaml",
-          `The tool ${tool} is granted to the agent "${agent}", but agents/${agent}.md does not exist.`,
-          `tools.${tool}.grantedTo`,
-        );
-    }
-  }
-
   // Permission requests: no agent asks for more than the project's own cap.
   const permissions = isObj(factoryObj.permissions) ? factoryObj.permissions : {};
   const cap: RuntimeMode =
@@ -860,8 +823,6 @@ export function checkFactoryDefinition(
     workflow !== undefined && isObj(workflow.stages) ? workflow.stages : {},
   );
   const usedAgents = new Set<string>(typeof coordinator === "string" ? [coordinator] : []);
-  /** Agents that run a stage: the only ones a room tool grant reaches. */
-  const stageAgents = new Set<string>();
   const usedChecks = new Set<string>();
   if (workflow !== undefined && workflowFile !== undefined) {
     const file = workflowFile;
@@ -901,7 +862,6 @@ export function checkFactoryDefinition(
         );
       if (stage.kind === "agent" && typeof stage.agent === "string") {
         usedAgents.add(stage.agent);
-        stageAgents.add(stage.agent);
         if (!agents.has(stage.agent))
           problems.error(
             "unknown-agent",
@@ -1028,19 +988,6 @@ export function checkFactoryDefinition(
         `agents/${agentName}.md`,
         `No stage, coordinator or agent uses the agent ${agentName}.`,
       );
-  }
-  // A helper runs in the thread of the agent that launches it, with that agent's tools, and the
-  // coordinator gets no room tool.
-  for (const [tool, use] of Object.entries(isObj(factoryObj.tools) ? factoryObj.tools : {})) {
-    for (const agent of stageList(isObj(use) ? use.grantedTo : undefined)) {
-      if (agents.has(agent) && !stageAgents.has(agent) && agent !== "fixer")
-        problems.warn(
-          "tool-grant-unused",
-          "factory.yaml",
-          `The tool ${tool} is granted to ${agent}, which runs no stage; a helper uses the tools of the agent that launches it, and the coordinator gets none.`,
-          `tools.${tool}.grantedTo`,
-        );
-    }
   }
   for (const checkName of checks.keys()) {
     if (!usedChecks.has(checkName))

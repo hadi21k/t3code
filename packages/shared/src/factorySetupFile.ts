@@ -39,11 +39,6 @@ export interface FactoryProjectDraft {
   readonly model: { readonly instanceId: string; readonly model: string } | null;
   readonly timeout: string;
   readonly skills: ReadonlyArray<string>;
-  /** Tool Room tools the project uses, each with the agents a changing one is granted to. */
-  readonly tools: ReadonlyArray<{
-    readonly name: string;
-    readonly grantedTo: ReadonlyArray<string>;
-  }>;
 }
 
 export function readFactoryProject(content: string): FactoryProjectDraft {
@@ -61,10 +56,6 @@ export function readFactoryProject(content: string): FactoryProjectDraft {
     model: model === null ? null : { instanceId: text(model.instanceId), model: text(model.model) },
     timeout: text(defaults.timeout),
     skills: names(defaults.skills),
-    tools: Object.entries(isObj(fields.tools) ? fields.tools : {}).map(([name, use]) => ({
-      name,
-      grantedTo: isObj(use) ? names(use.grantedTo) : [],
-    })),
   };
 }
 
@@ -217,49 +208,4 @@ function applyEdits(
     changed = true;
   }
   return changed;
-}
-
-/**
- * The edits that set whether a project uses a Tool Room tool and whom it is granted to (null
- * stops using it): the narrowest that applies. A bare `name:` or `tools:` holds no map to edit
- * inside, so it is written whole; anything else keeps its comments and list style.
- */
-export function factoryToolUseEdits(
-  content: string,
-  name: string,
-  use: { readonly grantedTo: ReadonlyArray<string> } | null,
-): ReadonlyArray<FactoryYamlEdit> {
-  const entryOf = (grantedTo: ReadonlyArray<string>) =>
-    grantedTo.length === 0 ? {} : { grantedTo: [...grantedTo] };
-  const used = readFactoryProject(content).tools;
-  const next = [
-    ...used.filter((tool) => tool.name !== name),
-    ...(use === null ? [] : [{ name, grantedTo: use.grantedTo }]),
-  ];
-  const candidates: ReadonlyArray<ReadonlyArray<FactoryYamlEdit>> = [
-    ...(use !== null && used.some((tool) => tool.name === name)
-      ? [
-          [
-            {
-              path: ["tools", name, "grantedTo"],
-              value: use.grantedTo.length === 0 ? undefined : [...use.grantedTo],
-            },
-          ],
-        ]
-      : []),
-    [{ path: ["tools", name], value: use === null ? undefined : entryOf(use.grantedTo) }],
-    [
-      {
-        path: ["tools"],
-        value:
-          next.length === 0
-            ? undefined
-            : Object.fromEntries(next.map((tool) => [tool.name, entryOf(tool.grantedTo)])),
-      },
-    ],
-  ];
-  return (
-    candidates.find((candidate) => editFactoryYaml(content, candidate) !== null) ??
-    candidates[candidates.length - 1]!
-  );
 }

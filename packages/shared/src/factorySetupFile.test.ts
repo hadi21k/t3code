@@ -2,7 +2,6 @@ import { describe, expect, it } from "vite-plus/test";
 
 import {
   editFactoryYaml,
-  factoryToolUseEdits,
   readFactoryChecks,
   readFactoryProject,
   readFactoryWorkflow,
@@ -24,10 +23,6 @@ defaults:
     model: claude-sonnet-5-5
   timeout: 2 hours
   skills: [acceptance-evidence]
-tools:
-  wiki:
-  tracker:
-    grantedTo: [builder]
 `;
 
 const WORKFLOW = `start: build
@@ -76,10 +71,6 @@ describe("factorySetupFile", () => {
       model: { instanceId: "claudeAgent", model: "claude-sonnet-5-5" },
       timeout: "2 hours",
       skills: ["acceptance-evidence"],
-      tools: [
-        { name: "wiki", grantedTo: [] },
-        { name: "tracker", grantedTo: ["builder"] },
-      ],
     });
     const workflow = readFactoryWorkflow(WORKFLOW);
     expect(workflow.maxIterations).toBe(30);
@@ -130,26 +121,6 @@ describe("factorySetupFile", () => {
     ]);
     expect(edited).toContain("next: [checks, approve]");
     expect(editFactoryYaml(WORKFLOW, [{ path: ["start"], value: "build" }])).toBe(WORKFLOW);
-  });
-
-  it("grants and opts into room tools in place, also on a bare entry", () => {
-    const apply = (
-      content: string,
-      name: string,
-      use: { readonly grantedTo: ReadonlyArray<string> } | null,
-    ) => editFactoryYaml(content, factoryToolUseEdits(content, name, use));
-    // PROJECT has `wiki:` bare and `tracker:` granted to builder.
-    const granted = apply(PROJECT, "tracker", { grantedTo: ["builder", "fixer"] }) ?? "";
-    expect(granted).toContain("grantedTo: [builder, fixer]");
-    expect(granted).toContain("# Software Factory definition.");
-    expect(
-      readFactoryProject(apply(PROJECT, "wiki", { grantedTo: ["builder"] }) ?? "").tools,
-    ).toEqual([
-      { name: "wiki", grantedTo: ["builder"] },
-      { name: "tracker", grantedTo: ["builder"] },
-    ]);
-    expect(apply("format: 1\ntools:\n", "wiki", { grantedTo: [] })).toContain("wiki: {}");
-    expect(apply(PROJECT, "wiki", null)).not.toContain("wiki");
   });
 
   it("refuses text that is not a YAML map", () => {

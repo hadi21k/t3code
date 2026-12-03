@@ -68,11 +68,6 @@ export interface FrozenStage {
   readonly watch: boolean;
 }
 
-export interface FrozenToolUse {
-  readonly name: string;
-  readonly grantedTo: ReadonlyArray<string>;
-}
-
 /** A definition version as one run sees it for its whole life. Plain JSON, so it journals. */
 export interface FrozenDefinition {
   readonly hash: string;
@@ -85,8 +80,6 @@ export interface FrozenDefinition {
   readonly maxRuntimeModeUnset?: boolean;
   readonly coordinatorAgent: string;
   readonly context: ReadonlyArray<string>;
-  /** Room tools the project opted into, with the agents a changing one is granted to (D46). */
-  readonly tools?: ReadonlyArray<FrozenToolUse>;
   readonly defaults: {
     readonly model: FrozenModel | null;
     readonly timeout: string;
@@ -259,10 +252,6 @@ export function freezeDefinition(files: ReadonlyArray<FactoryFile>): FrozenDefin
     maxRuntimeModeUnset: typeof permissions.maxRuntimeMode !== "string",
     coordinatorAgent: stringOr(coordinator.agent, ""),
     context: strings(factory.context),
-    tools: Object.entries(isObj(factory.tools) ? factory.tools : {}).map(([toolName, use]) => ({
-      name: toolName,
-      grantedTo: isObj(use) ? strings(use.grantedTo) : [],
-    })),
     defaults: {
       model: modelOf(defaults.model),
       timeout: stringOr(defaults.timeout, "2 hours"),

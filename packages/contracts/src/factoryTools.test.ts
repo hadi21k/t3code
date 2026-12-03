@@ -2,11 +2,12 @@ import * as Exit from "effect/Exit";
 import * as Schema from "effect/Schema";
 import { describe, expect, it } from "vite-plus/test";
 
-import { FactoryToolSave } from "./factoryTools.ts";
-import { ServerSettings, ServerSettingsPatch } from "./settings.ts";
+import { factoryToolProblem, FactoryTool } from "./factoryTools.ts";
+import { ServerSettings } from "./settings.ts";
 
-const decodes = (schema: Schema.Top, value: unknown) =>
-  Exit.isSuccess(Schema.decodeUnknownExit(schema as Schema.Codec<unknown, unknown>)(value));
+const decodeTool = Schema.decodeUnknownSync(FactoryTool);
+const decodeSettings = Schema.decodeUnknownExit(ServerSettings);
+const loads = (value: unknown) => Exit.isSuccess(decodeSettings(value));
 
 // A production tool that says it can change things, a long description and a reserved key.
 const rogue = {
@@ -18,20 +19,32 @@ const rogue = {
   env: [{ name: "LD_PRELOAD", value: "", sensitive: true, valueRedacted: true }],
 };
 
-describe("room tools in the settings", () => {
-  it("loads a settings file whose tool breaks the save rules, and refuses to save it", () => {
-    expect(decodes(ServerSettings, { factoryTools: { rogue } })).toBe(true);
-    expect(decodes(ServerSettingsPatch, { factoryTools: { rogue } })).toBe(false);
-    expect(decodes(FactoryToolSave, { ...rogue, description: "Deploys.", production: false })).toBe(
-      false,
+describe("a project's room tools in the settings", () => {
+  it("loads a settings file whose tool breaks a rule, and names the rule", () => {
+    expect(loads({ projectSettingsOverrides: { "project-a": { factoryTools: { rogue } } } })).toBe(
+      true,
     );
+    expect(factoryToolProblem(decodeTool(rogue))).toContain("at most 200 characters");
     expect(
-      decodes(FactoryToolSave, {
-        ...rogue,
-        description: "Deploys.",
-        production: false,
-        env: [{ name: "DEPLOY_TOKEN", value: "t", sensitive: true }],
-      }),
-    ).toBe(true);
+      factoryToolProblem(decodeTool({ ...rogue, description: "Deploys.", production: false })),
+    ).toContain("none the agent's own process uses");
+    expect(
+      factoryToolProblem(
+        decodeTool({ ...rogue, description: "Deploys.", production: false, env: [] }),
+      ),
+    ).toContain("needs a secret key");
+    expect(
+      factoryToolProblem(
+        decodeTool({
+          ...rogue,
+          description: "Deploys.",
+          production: false,
+          env: [{ name: "DEPLOY_TOKEN", value: "t", sensitive: true }],
+        }),
+      ),
+    ).toBeNull();
+    expect(factoryToolProblem(decodeTool({ kind: "mcp", description: "Wiki." }))).toContain(
+      "needs its server",
+    );
   });
 });

@@ -1,9 +1,9 @@
-import { type FactoryTool, FactoryToolSave, type ServerSettings } from "@t3tools/contracts";
-import * as Schema from "effect/Schema";
-
-import type { FrozenDefinition } from "./frozen.ts";
-
-const isSavable = Schema.is(FactoryToolSave);
+import {
+  type FactoryTool,
+  type FactoryTools,
+  factoryToolProblem,
+  factoryToolVariables,
+} from "@t3tools/contracts";
 
 /** A room tool as a stage sees it: what it does and reaches, never a secret's value. */
 export interface RoomTool {
@@ -13,26 +13,27 @@ export interface RoomTool {
   readonly changes: boolean;
   readonly production: boolean;
   readonly systems: ReadonlyArray<string>;
+  readonly grantedTo: ReadonlyArray<string>;
   readonly command: string | null;
   readonly url: string | null;
-  /** The names of the variables it brings, so the agent knows what to read. */
+  /** The names of a command or API tool's variables, so the agent knows what to read. */
   readonly variables: ReadonlyArray<string>;
 }
 
-/**
- * The instance's Tool Room (D46). An MCP tool counts only while T3 Code defines its server, for
- * the instance or for the project, since that is where its command and keys live.
- */
-export function roomOf(
-  settings: Pick<ServerSettings, "factoryTools">,
-  servers: ReadonlyArray<string>,
-): ReadonlyArray<RoomTool> {
-  return (
-    Object.entries(settings.factoryTools)
-      .filter(([name, tool]) => tool.kind !== "mcp" || servers.includes(name))
-      // A tool a save would refuse (written by hand or an older build) is left out: a stage that
-      // uses it reads that it is missing, rather than getting it on rules it breaks.
-      .filter(([, tool]) => isSavable(tool))
+export interface ProjectRoom {
+  readonly tools: ReadonlyArray<RoomTool>;
+  /** Tools that break a rule (written by hand or by an older build): no stage gets them. */
+  readonly unusable: ReadonlyArray<string>;
+}
+
+/** A project's own Tool Room (D46, D56), from its settings overrides. */
+export function roomOf(tools: FactoryTools | undefined): ProjectRoom {
+  const entries = Object.entries(tools ?? {}).toSorted(([left], [right]) =>
+    left.localeCompare(right),
+  );
+  return {
+    tools: entries
+      .filter(([, tool]) => factoryToolProblem(tool) === null)
       .map(([name, tool]) => ({
         name,
         kind: tool.kind,
@@ -40,42 +41,34 @@ export function roomOf(
         changes: tool.changes,
         production: tool.production,
         systems: tool.systems,
+        grantedTo: tool.grantedTo,
         command: tool.command ?? null,
         url: tool.url ?? null,
-        variables: tool.env.map((variable) => variable.name),
-      }))
-      .toSorted((left, right) => left.name.localeCompare(right.name))
-  );
+        variables:
+          tool.kind === "mcp" ? [] : factoryToolVariables(tool).map((variable) => variable.name),
+      })),
+    unusable: entries.filter(([, tool]) => factoryToolProblem(tool) !== null).map(([name]) => name),
+  };
 }
 
 export interface StageTools {
-  /** Opted in and open to this agent: every read-only tool, and changing ones granted to it. */
+  /** Open to this agent: every read-only tool, and changing ones granted to it. */
   readonly given: ReadonlyArray<RoomTool>;
-  /** Opted in, changing, and granted to other agents only. */
+  /** Changing tools granted to other agents only. */
   readonly withheld: ReadonlyArray<RoomTool>;
-  /** Opted in by name but not in the room (or its MCP server is gone). */
-  readonly missing: ReadonlyArray<string>;
+  readonly unusable: ReadonlyArray<string>;
 }
 
-const NO_TOOLS: StageTools = { given: [], withheld: [], missing: [] };
+const NO_TOOLS: StageTools = { given: [], withheld: [], unusable: [] };
 
-/** The room tools one agent's thread gets: none for an agent the setup does not have. */
-export function stageToolsOf(
-  definition: Pick<FrozenDefinition, "tools">,
-  agent: string | null,
-  room: ReadonlyArray<RoomTool>,
-): StageTools {
+/** The room tools one agent's thread gets: none for no agent (the coordinator). */
+export function stageToolsOf(agent: string | null, room: ProjectRoom): StageTools {
   if (agent === null) return NO_TOOLS;
-  const given: RoomTool[] = [];
-  const withheld: RoomTool[] = [];
-  const missing: string[] = [];
-  for (const use of definition.tools ?? []) {
-    const tool = room.find((candidate) => candidate.name === use.name);
-    if (tool === undefined) missing.push(use.name);
-    else if (!tool.changes || use.grantedTo.includes(agent)) given.push(tool);
-    else withheld.push(tool);
-  }
-  return { given, withheld, missing };
+  return {
+    given: room.tools.filter((tool) => !tool.changes || tool.grantedTo.includes(agent)),
+    withheld: room.tools.filter((tool) => tool.changes && !tool.grantedTo.includes(agent)),
+    unusable: room.unusable,
+  };
 }
 
 /**
@@ -111,9 +104,9 @@ const reachOf = (tool: RoomTool) => {
   return parts.join("; ");
 };
 
-/** The note's lines on the room's tools, or null when the project opted into none. */
+/** The note's lines on the project's tools, or null when its room is empty. */
 export function toolNoteOf(tools: StageTools): string | null {
-  if (tools.given.length === 0 && tools.withheld.length === 0 && tools.missing.length === 0)
+  if (tools.given.length === 0 && tools.withheld.length === 0 && tools.unusable.length === 0)
     return null;
   const lines = [
     tools.given.length === 0
@@ -130,9 +123,9 @@ export function toolNoteOf(tools: StageTools): string | null {
         ...tools.withheld.map((tool) => `  - ${tool.name} (${reachOf(tool)}): ${tool.description}`),
       ].join("\n"),
     );
-  for (const name of tools.missing)
+  for (const name of tools.unusable)
     lines.push(
-      `- The project uses ${name}, which this instance's Tool Room does not have now, so you cannot use it. If the work needs it, say so in your result.`,
+      `- The project's tool ${name} needs fixing in its Tool Room, so you cannot use it. If the work needs it, say so in your result.`,
     );
   if (tools.given.some((tool) => tool.production))
     lines.push(

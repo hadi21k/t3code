@@ -124,11 +124,11 @@ apps/server/src/binCli.ts
 apps/web/src/components/usage/UsagePage.tsx
 apps/web/src/components/usage/UsageShareBar.tsx
 
-# Factory Tool Room: room tools in the instance settings (merged per entry, their keys in the
-# secret store beside MCP servers' keys), and a thread switch that gives a stage a command-line
-# or API tool's variables in its session environment (Claude)
+# Factory Tool Room: each project's room tools in its settings overrides (their keys in the
+# secret store beside MCP servers' keys, named by project), and a thread switch that gives a
+# stage its project's room tools: MCP servers, and a command-line or API tool's variables in its
+# session environment (Claude); a client's switch change keeps them
 apps/server/src/mcpServerSecrets.ts
 apps/server/src/mcp/resolveAgentTools.ts
 packages/shared/src/agentTools.ts
-packages/shared/src/serverSettings.ts
 packages/provider-core/src/server/mcpSession.ts

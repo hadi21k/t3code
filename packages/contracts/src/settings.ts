@@ -25,7 +25,7 @@ import {
 } from "./baseSchemas.ts";
 import { UsageLimitSourceId } from "./usageLimitSourceId.ts";
 import { UsageModelFilter } from "./usage.ts";
-import { FactoryToolSave, FactoryTools } from "./factoryTools.ts";
+import { FactoryTools } from "./factoryTools.ts";
 import { SecretProviderId, SecretProviderSlug } from "./secretReference.ts";
 import { containsSecretReference, SettingsSecretValue } from "./settingsSecretValue.ts";
 import { EnvironmentMachineKind, ThreadEnvMode, WorktreeSubmodules } from "./environment.ts";
@@ -1302,7 +1302,9 @@ export const ProjectSettingsOverrides = Schema.Struct({
   // Sparse: merged per name over the environment's value, not a replacement.
   mcpServers: ForwardCompatibleOptional(McpServerProjectOverrides),
   disabledSkills: ForwardCompatibleOptional(DisabledSkillsProjectOverride),
-} satisfies Record<ProjectScopedServerSettingKey | "providerInstances", unknown>);
+  // The project's factory Tool Room (D56): its own, never inherited, so not a scoped setting.
+  factoryTools: ForwardCompatibleOptional(FactoryTools),
+} satisfies Record<ProjectScopedServerSettingKey | "providerInstances" | "factoryTools", unknown>);
 export type ProjectSettingsOverrides = typeof ProjectSettingsOverrides.Type;
 
 // Whole-entry writers must round-trip unknown keys; keep the type closed to catch misspellings.
@@ -1587,8 +1589,6 @@ export const ServerSettings = Schema.Struct({
   /** The author of factory agents' commits. Empty: filled from the forge login on the first run. */
   factoryCommitName: FactoryCommitText.pipe(Schema.withDecodingDefault(Effect.succeed(""))),
   factoryCommitEmail: FactoryCommitText.pipe(Schema.withDecodingDefault(Effect.succeed(""))),
-  /** The factory's Tool Room: tools described once for every project that opts in (D46). */
-  factoryTools: FactoryTools.pipe(Schema.withDecodingDefault(Effect.succeed({}))),
   /** Memory and CPUs each factory task's container may use on a sealed instance. */
   factoryTaskMemoryMb: FactoryTaskMemoryMb.pipe(
     Schema.withDecodingDefault(Effect.succeed(DEFAULT_FACTORY_TASK_MEMORY_MB)),
@@ -2052,8 +2052,6 @@ export const ServerSettingsPatch = Schema.Struct({
   factoryMaxConcurrentRuns: Schema.optionalKey(FactoryMaxConcurrentRuns),
   factoryCommitName: Schema.optionalKey(FactoryCommitText),
   factoryCommitEmail: Schema.optionalKey(FactoryCommitText),
-  /** Each entry replaces one tool; `null` removes it. Sensitive variables as in `mcpServers`. */
-  factoryTools: Schema.optionalKey(Schema.Record(McpServerName, Schema.NullOr(FactoryToolSave))),
   factoryTaskMemoryMb: Schema.optionalKey(FactoryTaskMemoryMb),
   factoryTaskCpus: Schema.optionalKey(FactoryTaskCpus),
   factoryOutboundAllowListEnabled: Schema.optionalKey(Schema.Boolean),
@@ -2173,9 +2171,7 @@ export function requiredScopesForServerSettingsPatch(
       key === "textGenerators" ||
       key === "secretProviders" ||
       // A server is a command T3 runs for every agent, like a provider binary.
-      key === "mcpServers" ||
-      // So is a room tool, and its keys reach the factory's agents.
-      key === "factoryTools"
+      key === "mcpServers"
     ) {
       changesProviders = true;
     } else {
@@ -2189,9 +2185,12 @@ export function requiredScopesForServerSettingsPatch(
     changesSettings = true;
   }
   // A project's own server is a command too. Switching an inherited one on or off is a setting.
+  // So is a factory room tool, whose keys reach the project's agents.
   if (
-    Object.values(patch.projectSettingsOverrides ?? {}).some((entry) =>
-      Object.values(entry?.mcpServers ?? {}).some((server) => server.transport !== undefined),
+    Object.values(patch.projectSettingsOverrides ?? {}).some(
+      (entry) =>
+        Object.values(entry?.mcpServers ?? {}).some((server) => server.transport !== undefined) ||
+        Object.keys(entry?.factoryTools ?? {}).length > 0,
     )
   ) {
     changesProviders = true;
