@@ -331,7 +331,12 @@ export const layerFake = (file: string | null) =>
             comments: [],
             actions: [],
           };
-          yield* save({ next: number + 1, pullRequests: [...state.pullRequests, created] });
+          // The file's other fields (who may write, which repository) stay as the test set them.
+          yield* save({
+            ...state,
+            next: number + 1,
+            pullRequests: [...state.pullRequests, created],
+          });
           return { number, url: created.url, commit: commit.commit, pushed: true };
         }),
         look: Effect.fn("FactoryForge.fakeLook")(function* (_projectId, pullRequest, seen) {
