@@ -106,10 +106,7 @@ export class FactoryStarterPort extends Context.Service<
       p: StarterPayload,
       runId: string,
     ) => Effect.Effect<StarterPrepared, FactoryStepError>;
-    /**
-     * Runs each check once in the checkout, in order; on a sealed instance a check that fails with
-     * the instance's own tools is tried again in its image.
-     */
+    /** Runs each check once in the checkout, in order, exactly as the owner was shown it. */
     readonly tryChecks: (
       p: StarterPayload,
       runId: string,

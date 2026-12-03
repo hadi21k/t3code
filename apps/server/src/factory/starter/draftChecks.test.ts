@@ -231,11 +231,21 @@ describe("running a check where its tool is missing", () => {
     image: "golang:1.22",
   };
 
-  it("runs it as written when the instance has the tool", () => {
-    expect(runnableOn(check, { tools: new Set(["go"]), docker: true })).toEqual({
+  it("runs it as written when the instance has the tool and no Docker, or it names no image", () => {
+    expect(runnableOn(check, { tools: new Set(["go"]), docker: false })).toEqual({
       run: "go test ./...",
       inDocker: false,
     });
+    expect(runnableOn({ ...check, image: null }, { tools: new Set(["go"]), docker: true })).toEqual(
+      {
+        run: "go test ./...",
+        inDocker: false,
+      },
+    );
+  });
+
+  it("prefers the image the project's CI pins over the instance's own tool", () => {
+    expect(runnableOn(check, { tools: new Set(["go"]), docker: true })?.inDocker).toBe(true);
   });
 
   it("runs it in the tool's image, giving the files back to the instance's user", () => {

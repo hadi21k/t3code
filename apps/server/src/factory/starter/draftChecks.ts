@@ -448,15 +448,20 @@ export function draftChecks(facts: ProjectFacts): ReadonlyArray<DraftCheck> {
   return checks.slice(0, MAX_CHECKS);
 }
 
-/** A draft as the instance will run it: as written when it has the tool, else through Docker. */
+/**
+ * A draft as the instance will run it: in its image when it names one and the instance has
+ * Docker, at the version the project's CI asks for whatever the instance has installed; else as
+ * written when the instance has its tool.
+ */
 export const runnableOn = (
   check: DraftCheck,
   instance: { readonly tools: ReadonlySet<string>; readonly docker: boolean },
 ): { readonly run: string; readonly inDocker: boolean } | null => {
+  if (check.image !== null && instance.docker)
+    return { run: inDocker(check.image, check.run), inDocker: true };
   if (check.tool === null || instance.tools.has(check.tool))
     return { run: check.run, inDocker: false };
-  if (!instance.docker || check.image === null) return null;
-  return { run: inDocker(check.image, check.run), inDocker: true };
+  return null;
 };
 
 export { inDocker };
