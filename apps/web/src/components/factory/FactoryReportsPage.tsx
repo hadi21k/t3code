@@ -219,9 +219,13 @@ function FactoryReportsView({
     value: wait.ms,
     color: shade(index),
   }));
+  // The share bar grows its segments by their values, so values that add up to less than one
+  // (a few cents) leave it short of full width; they go in scaled, and the legend shows dollars.
+  const modelTotal = reports.cost.models.reduce((total, model) => total + model.usd, 0);
+  const modelScale = modelTotal > 0 && modelTotal < 1 ? 1 / modelTotal : 1;
   const modelSegments = reports.cost.models.map((model, index) => ({
     label: model.model,
-    value: model.usd,
+    value: model.usd * modelScale,
     color: shade(index),
   }));
   // A stage that spent nothing (checks run no model) has no place in a cost ranking.
@@ -293,7 +297,7 @@ function FactoryReportsView({
         <UsageShareBar
           label={gt("Cost by model")}
           segments={modelSegments}
-          format={usd}
+          format={(value) => usd(value / modelScale)}
           labelsAreText
         />
       </section>
