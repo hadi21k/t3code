@@ -93,8 +93,16 @@ function AllowedAddressesRow() {
       settingKeys={["factoryOutboundAllowList"]}
       managed={useAllowListBlocked()}
       description={gt(
-        "One per line: a host such as registry.npmjs.org, a domain and its names such as *.github.com, either with a port when only that port is allowed.",
+        "One per line: a host such as registry.npmjs.org, or a domain and its names such as *.github.com. Add a port, such as :443, to allow only that port.",
       )}
+      resetAction={
+        mixed || settings.factoryOutboundAllowList.length > 0 ? (
+          <SettingResetButton
+            ariaLabel={gt("Reset allowed addresses to default")}
+            onClick={() => updateSettings({ factoryOutboundAllowList: [] })}
+          />
+        ) : null
+      }
       control={
         <div className="w-72">
           <Textarea
