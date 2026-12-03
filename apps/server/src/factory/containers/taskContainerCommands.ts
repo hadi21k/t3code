@@ -47,6 +47,15 @@ export interface TaskContainerSpec {
     readonly own: string;
     /** The server's Claude folder, shared for its sign-in and the sessions the server resumes. */
     readonly claude: string;
+    /**
+     * Folders and files laid over the shared Claude folder: the task's own (shell snapshots,
+     * other sessions) or the server's read-only (instructions, plugins, settings).
+     */
+    readonly overlays: ReadonlyArray<{
+      readonly source: string;
+      readonly target: string;
+      readonly mode: "rw" | "ro";
+    }>;
   };
   /** Read-only folders and files the stages are handed by path (skills, the task's files). */
   readonly readOnly: ReadonlyArray<string>;
@@ -94,6 +103,8 @@ export const runArgs = (spec: TaskContainerSpec): ReadonlyArray<string> => {
           `DOCKER_HOST=unix://${CONTAINER_DOCKER_FOLDER}/docker.sock`,
         ]),
     ...bind(spec.worktree),
+    // Git on the server follows this pointer; the task may not aim it at folders of its own.
+    ...bind(`${spec.worktree}/.git`, "ro"),
     ...(spec.git === null
       ? []
       : [
@@ -102,6 +113,7 @@ export const runArgs = (spec: TaskContainerSpec): ReadonlyArray<string> => {
           ...bind(spec.git.admin),
           ...bind(`${spec.git.admin}/commondir`, "ro"),
           ...bind(`${spec.git.admin}/gitdir`, "ro"),
+          ...bind(`${spec.git.admin}/config.worktree`, "ro"),
         ]),
     ...bind(spec.scratch),
     "-v",
@@ -111,6 +123,10 @@ export const runArgs = (spec: TaskContainerSpec): ReadonlyArray<string> => {
     // Its hooks run in every Claude session of the instance, the server's own included.
     "-v",
     `${spec.home.claude}/settings.json:${spec.home.path}/.claude/settings.json:ro`,
+    ...spec.home.overlays.flatMap((overlay) => [
+      "-v",
+      `${overlay.source}:${spec.home.path}/.claude/${overlay.target}:${overlay.mode}`,
+    ]),
     ...spec.readOnly.flatMap((path) => bind(path, "ro")),
     "--workdir",
     spec.worktree,

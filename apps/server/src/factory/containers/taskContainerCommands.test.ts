@@ -23,6 +23,14 @@ const spec = {
     path: "/data/home",
     own: "/data/t3/factory/tasks/task-1/home",
     claude: "/data/home/.claude",
+    overlays: [
+      { source: "/data/home/.claude/plugins", target: "plugins", mode: "ro" as const },
+      {
+        source: "/data/t3/factory/tasks/task-1/claude/shell-snapshots",
+        target: "shell-snapshots",
+        mode: "rw" as const,
+      },
+    ],
   },
   readOnly: ["/data/t3/factory/plugins", "/data/t3/attachments/brief.pdf"],
   dockerSocket: "/data/t3/factory/sockets/task-1",
@@ -39,6 +47,7 @@ describe("a task's container", () => {
     assert.deepStrictEqual(mounts(runArgs(spec)), [
       "/data/t3/factory/sockets/task-1:/var/run/t3-task:ro",
       "/data/t3/worktrees/shop/sh-1:/data/t3/worktrees/shop/sh-1:rw",
+      "/data/t3/worktrees/shop/sh-1/.git:/data/t3/worktrees/shop/sh-1/.git:ro",
       // The store's config, hooks and other worktrees' folders stay as the server made them.
       "/data/projects/shop/.git:/data/projects/shop/.git:ro",
       "/data/projects/shop/.git/objects:/data/projects/shop/.git/objects:rw",
@@ -46,11 +55,14 @@ describe("a task's container", () => {
       "/data/projects/shop/.git/worktrees/sh-1:/data/projects/shop/.git/worktrees/sh-1:rw",
       "/data/projects/shop/.git/worktrees/sh-1/commondir:/data/projects/shop/.git/worktrees/sh-1/commondir:ro",
       "/data/projects/shop/.git/worktrees/sh-1/gitdir:/data/projects/shop/.git/worktrees/sh-1/gitdir:ro",
+      "/data/projects/shop/.git/worktrees/sh-1/config.worktree:/data/projects/shop/.git/worktrees/sh-1/config.worktree:ro",
       "/data/t3/factory/tasks/task-1:/data/t3/factory/tasks/task-1:rw",
       // Its own home, with the shared Claude sign-in, whose settings run hooks everywhere.
       "/data/t3/factory/tasks/task-1/home:/data/home:rw",
       "/data/home/.claude:/data/home/.claude:rw",
       "/data/home/.claude/settings.json:/data/home/.claude/settings.json:ro",
+      "/data/home/.claude/plugins:/data/home/.claude/plugins:ro",
+      "/data/t3/factory/tasks/task-1/claude/shell-snapshots:/data/home/.claude/shell-snapshots:rw",
       "/data/t3/factory/plugins:/data/t3/factory/plugins:ro",
       "/data/t3/attachments/brief.pdf:/data/t3/attachments/brief.pdf:ro",
     ]);

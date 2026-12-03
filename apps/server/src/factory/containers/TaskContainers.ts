@@ -46,6 +46,13 @@ const homeConfig = Config.String("HOME").pipe(Config.withDefault("/data/home"));
 
 /** What a task's own home gets from the server's: its logins and config, never its Claude folder. */
 const HOME_COPIES = [".gitconfig", ".config/git", ".config/gh", ".ssh", ".claude.json"];
+/** Parts of the shared Claude folder every session obeys or runs: read-only in a task. */
+const CLAUDE_READ_ONLY = ["plugins", "agents", "skills", "commands", "output-styles", "hooks"];
+/** Parts of it each session writes and others read back: the task's own copy. */
+const CLAUDE_PER_TASK = ["shell-snapshots", "session-env", "todos", "ide", "statsig", "projects"];
+
+/** The folder Claude keeps a working folder's sessions in, under its `projects`. */
+const claudeProjectOf = (folder: string) => folder.replaceAll(/[^A-Za-z0-9]/g, "-");
 
 export interface EnterInput {
   readonly taskId: string;
@@ -133,6 +140,36 @@ export const layer = Layer.effect(
     const wanted = new Map<string, EnterInput>();
     /** Tasks whose container this server got running and ruled. */
     const running = new Set<string>();
+    /** The container process each task's network rule was made for. */
+    const ruled = new Map<string, string>();
+    /**
+     * The task image by its engine id, pinned on first use: a name a task could retag never
+     * decides what later containers and network rules run.
+     */
+    const pinned = yield* Ref.make<string | null>(null);
+    const imageId = Effect.gen(function* () {
+      const known = yield* Ref.get(pinned);
+      if (known !== null) return known;
+      const inspectId = docker(["image", "inspect", "--format", "{{.Id}}", taskImage]);
+      let found = yield* inspectId;
+      if (Number(found.code ?? 1) !== 0) {
+        yield* dockerOk(
+          "pull the task containers' image",
+          ["pull", "--quiet", taskImage],
+          "30 minutes",
+        );
+        found = yield* inspectId;
+      }
+      const id = found.stdout.trim();
+      if (!id.startsWith("sha256:")) {
+        return yield* new FactoryStepError({
+          operation: "start the task's container",
+          detail: "the task containers' image could not be read",
+        });
+      }
+      yield* Ref.set(pinned, id);
+      return id;
+    });
     const tokens = new Map<string, OutboundOwner>();
     const tokenOf = new Map<string, string>();
     const guards = new Map<string, { readonly close: () => Promise<void> }>();
@@ -231,6 +268,7 @@ export const layer = Layer.effect(
             rules: {
               taskId: input.taskId,
               taskContainer: containerNameOf(input.taskId),
+              taskImage: taskImage.length === 0 ? null : taskImage,
               bindable: [realPathOf(input.worktree), realPathOf(scratchOf(input.taskId))],
               resolve: realPathOf,
             },
@@ -241,25 +279,57 @@ export const layer = Layer.effect(
       return socket;
     });
 
-    /** The task's own home: copies of the server's logins and config, refreshed when made. */
-    const ownHome = Effect.fn("TaskContainers.ownHome")(function* (taskId: string) {
+    const exists = (target: string) =>
+      fileSystem.exists(target).pipe(Effect.orElseSucceed(() => false));
+
+    /**
+     * The task's own home: copies of the server's logins and config, refreshed when made. The
+     * shared Claude folder keeps the sign-in and the task's own sessions, which the server resumes;
+     * what other sessions run or obey is the task's own or read-only.
+     */
+    const ownHome = Effect.fn("TaskContainers.ownHome")(function* (
+      taskId: string,
+      worktree: string,
+    ) {
       const own = path.join(scratchOf(taskId), "home");
-      yield* fileSystem.remove(own, { recursive: true }).pipe(Effect.ignore);
-      yield* fileSystem.makeDirectory(own, { recursive: true });
+      const ownClaude = path.join(scratchOf(taskId), "claude");
+      for (const folder of [own, ownClaude]) {
+        yield* fileSystem.remove(folder, { recursive: true }).pipe(Effect.ignore);
+        yield* fileSystem.makeDirectory(folder, { recursive: true });
+      }
       for (const entry of HOME_COPIES) {
         const from = path.join(home, entry);
-        if (!(yield* fileSystem.exists(from).pipe(Effect.orElseSucceed(() => false)))) continue;
+        if (!(yield* exists(from))) continue;
         yield* fileSystem.makeDirectory(path.dirname(path.join(own, entry)), { recursive: true });
         yield* fileSystem.copy(from, path.join(own, entry)).pipe(Effect.ignore);
       }
       const claude = path.join(home, ".claude");
       yield* fileSystem.makeDirectory(claude, { recursive: true });
-      // Mounted read-only into tasks, so it must be a file before the engine would make a folder.
-      const claudeSettings = path.join(claude, "settings.json");
-      if (!(yield* fileSystem.exists(claudeSettings).pipe(Effect.orElseSucceed(() => false)))) {
-        yield* fileSystem.writeFileString(claudeSettings, "{}\n");
+      // Mounted read-only, so each must exist before the engine would make a root-owned folder.
+      if (!(yield* exists(path.join(claude, "settings.json")))) {
+        yield* fileSystem.writeFileString(path.join(claude, "settings.json"), "{}\n");
       }
-      return { path: home, own, claude };
+      const overlays: Array<{ source: string; target: string; mode: "rw" | "ro" }> = [];
+      for (const folder of CLAUDE_READ_ONLY) {
+        yield* fileSystem.makeDirectory(path.join(claude, folder), { recursive: true });
+        overlays.push({ source: path.join(claude, folder), target: folder, mode: "ro" });
+      }
+      if (yield* exists(path.join(claude, "CLAUDE.md"))) {
+        overlays.push({ source: path.join(claude, "CLAUDE.md"), target: "CLAUDE.md", mode: "ro" });
+      }
+      for (const folder of CLAUDE_PER_TASK) {
+        yield* fileSystem.makeDirectory(path.join(ownClaude, folder), { recursive: true });
+        overlays.push({ source: path.join(ownClaude, folder), target: folder, mode: "rw" });
+      }
+      // Only the task's own sessions are shared, for the server to resume and read them.
+      const sessions = path.join(claude, "projects", claudeProjectOf(worktree));
+      yield* fileSystem.makeDirectory(sessions, { recursive: true });
+      overlays.push({
+        source: sessions,
+        target: `projects/${claudeProjectOf(worktree)}`,
+        mode: "rw",
+      });
+      return { path: home, own, claude, overlays };
     });
 
     const create = Effect.fn("TaskContainers.create")(function* (
@@ -269,14 +339,7 @@ export const layer = Layer.effect(
       const current = yield* settings.getSettings.pipe(
         Effect.mapError(failed("read the instance's settings")),
       );
-      const present = yield* docker(["image", "inspect", "--format", "{{.Id}}", taskImage]);
-      if (Number(present.code ?? 1) !== 0) {
-        yield* dockerOk(
-          "pull the task containers' image",
-          ["pull", "--quiet", taskImage],
-          "30 minutes",
-        );
-      }
+      const image = yield* imageId;
       const git = yield* gitOf(input.projectRoot, input.worktree);
       if (git === null) {
         return yield* new FactoryStepError({
@@ -291,17 +354,24 @@ export const layer = Layer.effect(
           writable.push(full);
         }
       }
+      // Read-only in the container, so it exists before the engine would make a folder there.
+      const worktreeConfig = path.join(git.admin, "config.worktree");
+      if (!(yield* exists(worktreeConfig))) {
+        yield* fileSystem
+          .writeFileString(worktreeConfig, "")
+          .pipe(Effect.mapError(failed("prepare the task's git folder")));
+      }
       yield* fileSystem
         .makeDirectory(scratchOf(input.taskId), { recursive: true })
         .pipe(Effect.mapError(failed("make the task's folder")));
-      const homes = yield* ownHome(input.taskId).pipe(
+      const homes = yield* ownHome(input.taskId, input.worktree).pipe(
         Effect.mapError(failed("make the task's home")),
       );
       yield* dockerOk(
         "start the task's container",
         runArgs({
           taskId: input.taskId,
-          image: taskImage,
+          image,
           worktree: input.worktree,
           git: { ...git, writable },
           scratch: scratchOf(input.taskId),
@@ -315,11 +385,29 @@ export const layer = Layer.effect(
       );
     });
 
-    /** Gets the task's container running and ruled, once until it is stopped. */
+    /** The state of the task's container: running, its process and start, and whose it is. */
+    const stateOf = (name: string) =>
+      docker([
+        "container",
+        "inspect",
+        "--format",
+        `{{.State.Running}}\t{{.State.Pid}}\t{{.State.StartedAt}}\t{{index .Config.Labels "${TASK_LABEL}"}}\t{{index .Config.Labels "${WORKTREE_LABEL}"}}`,
+        name,
+      ]).pipe(
+        Effect.map((output) => {
+          if (Number(output.code ?? 1) !== 0) return null;
+          const [isRunning, pid, startedAt, task, worktree] = output.stdout.trim().split("\t");
+          return { running: isRunning === "true", pid: Number(pid), startedAt, task, worktree };
+        }),
+      );
+
+    /**
+     * Gets the task's container running and its network ruled. Asked on every launch: a container
+     * started again by anyone gets a new cgroup, which the earlier rule no longer covers.
+     */
     const ensure = (taskId: string) =>
       lock.withPermits(1)(
         Effect.gen(function* () {
-          if (running.has(taskId)) return;
           const input = wanted.get(taskId);
           if (input === undefined || ended.has(input.runId)) {
             return yield* new FactoryStepError({
@@ -329,22 +417,22 @@ export const layer = Layer.effect(
           }
           const name = containerNameOf(taskId);
           const socket = yield* ensureGuard(input);
-          const state = yield* docker([
-            "container",
-            "inspect",
-            "--format",
-            `{{.State.Running}}\t{{index .Config.Labels "${TASK_LABEL}"}}\t{{index .Config.Labels "${WORKTREE_LABEL}"}}`,
-            name,
-          ]);
-          const [isRunning, task, worktree] = state.stdout.trim().split("\t");
-          const exists = Number(state.code ?? 1) === 0;
-          // A container by this name that the factory did not make for this worktree is not it.
-          if (exists && (task !== taskId || worktree !== input.worktree)) {
-            yield* docker(["rm", "--force", name]).pipe(Effect.ignore);
+          let state = yield* stateOf(name);
+          if (
+            state !== null &&
+            state.running &&
+            ruled.get(taskId) === `${state.pid}@${state.startedAt}`
+          ) {
+            return;
           }
-          if (!exists || task !== taskId || worktree !== input.worktree) {
+          // A container by this name that the factory did not make for this worktree is not it.
+          if (state !== null && (state.task !== taskId || state.worktree !== input.worktree)) {
+            yield* docker(["rm", "--force", name]).pipe(Effect.ignore);
+            state = null;
+          }
+          if (state === null) {
             yield* create(input, socket);
-          } else if (isRunning !== "true") {
+          } else if (!state.running) {
             yield* dockerOk("start the task's container", ["start", name]);
             // Its processes died with the stop; a pid left on file could name a new one.
             yield* docker(clearAgentsArgs(name)).pipe(Effect.ignore);
@@ -352,19 +440,18 @@ export const layer = Layer.effect(
             // Agents an earlier run of the server started here would work beside resumed ones.
             yield* docker(reapArgs(name, [...registry.launched])).pipe(Effect.ignore);
           }
-          const pid = Number(
-            yield* dockerOk("read the task's container", [
-              "container",
-              "inspect",
-              "--format",
-              "{{.State.Pid}}",
-              name,
-            ]),
-          );
+          const started = yield* stateOf(name);
+          if (started === null || !started.running) {
+            return yield* new FactoryStepError({
+              operation: "start the task's container",
+              detail: "it is not running",
+            });
+          }
           // Fails closed: a container whose egress is not ruled never runs a stage.
-          yield* dockerOk("rule the task's network", egressArgs(taskImage, pid)).pipe(
+          yield* dockerOk("rule the task's network", egressArgs(yield* imageId, started.pid)).pipe(
             Effect.tapError(() => docker(["stop", "--time", "5", name]).pipe(Effect.ignore)),
           );
+          ruled.set(taskId, `${started.pid}@${started.startedAt}`);
           running.add(taskId);
         }),
       );
@@ -483,12 +570,14 @@ export const layer = Layer.effect(
       const all = yield* startedBy(taskId, false);
       yield* docker(["stop", "--time", "10", name, ...all]).pipe(Effect.ignore);
       running.delete(taskId);
+      ruled.delete(taskId);
     });
 
     const pause = Effect.fn("TaskContainers.pause")(function* (taskId: string) {
       // A replayed run pauses at every wait it passed; only a container this server runs stops.
-      if (!running.has(taskId)) return;
-      yield* lock.withPermits(1)(stopAll(taskId));
+      yield* lock.withPermits(1)(
+        Effect.suspend(() => (running.has(taskId) ? stopAll(taskId) : Effect.void)),
+      );
     });
 
     const secure = Effect.fn("TaskContainers.secure")(function* (
@@ -510,6 +599,7 @@ export const layer = Layer.effect(
           const children = yield* startedBy(taskId, true);
           yield* docker(["rm", "--force", name, ...children]).pipe(Effect.ignore);
           running.delete(taskId);
+          ruled.delete(taskId);
           wanted.delete(taskId);
           yield* registry.forget(name);
           for (const [token, owner] of tokens) {

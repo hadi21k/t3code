@@ -18,14 +18,15 @@ import {
 const rules: DockerGuardRules = {
   taskId: "task-1",
   taskContainer: "t3-factory-task-1",
+  taskImage: "registry.example/t3code-server:sha-1",
   bindable: ["/data/t3/worktrees/shop/sh-1", "/data/t3/factory/tasks/task-1"],
   // A link inside the worktree that points at the database folder.
   resolve: (path) =>
     NodePath.resolve(path).replace("/data/t3/worktrees/shop/sh-1/db-link", "/data/t3/userdata"),
 };
 
-const mine = { id: "a1b2", task: "task-1" };
-const theirs = { id: "c3d4", task: "task-2" };
+const mine = { id: "a1b2", name: "/db", task: "task-1" };
+const theirs = { id: "c3d4", name: "/db", task: "task-2" };
 
 const check = (method: string, url: string, body: unknown = undefined, owned: Ownership = {}) =>
   checkDockerRequest(
@@ -143,12 +144,96 @@ describe("a task's Docker socket", () => {
     );
   });
 
-  it("keeps the task's own container as it was made", () => {
-    const owned = { container: { id: "t3-factory-task-1", task: "task-1" } };
+  it("keeps the task's own container as it was made, by its name or its id", () => {
+    const owned = { container: { id: "9f8e7d", name: "/t3-factory-task-1", task: "task-1" } };
     assert.isTrue(check("POST", "/containers/t3-factory-task-1/exec", {}, owned).allow);
-    assert.isFalse(check("POST", "/containers/t3-factory-task-1/update", {}, owned).allow);
-    assert.isFalse(check("POST", "/containers/t3-factory-task-1/rename", {}, owned).allow);
-    assert.isFalse(check("DELETE", "/containers/t3-factory-task-1", {}, owned).allow);
+    for (const ref of ["t3-factory-task-1", "9f8e7d"]) {
+      for (const action of ["update", "rename", "restart", "stop", "kill", "start"]) {
+        assert.isFalse(check("POST", `/containers/${ref}/${action}`, {}, owned).allow, action);
+      }
+      assert.isFalse(check("DELETE", `/containers/${ref}`, {}, owned).allow);
+    }
+    // Nothing else of the task's may take a factory container's name either.
+    assert.isFalse(
+      check("POST", "/containers/db/rename?name=t3-factory-task-2", {}, { container: mine }).allow,
+    );
+  });
+
+  it("reads the fields it checks in the case the engine would honour", () => {
+    // The engine matches field names in any case: a spelling the guard does not read is refused.
+    assert.isFalse(
+      check("POST", "/containers/create", {
+        Image: "alpine",
+        hostconfig: { Privileged: true, Binds: ["/:/host"] },
+      }).allow,
+    );
+    assert.isFalse(
+      check("POST", "/containers/create", {
+        Image: "alpine",
+        HostConfig: { privileged: true },
+      }).allow,
+    );
+    assert.isFalse(
+      check(
+        "POST",
+        "/networks/n1/connect",
+        { Container: "db", container: "theirs" },
+        { network: mine, connecting: mine },
+      ).allow,
+    );
+  });
+
+  it("refuses a privileged exec, and names of another task's in a new container", () => {
+    assert.isFalse(
+      check("POST", "/containers/db/exec", { Cmd: ["sh"], Privileged: true }, { container: mine })
+        .allow,
+    );
+    const volumes = new Map([
+      ["mine", mine],
+      ["theirs", theirs],
+      ["fresh", null],
+    ]);
+    const named = (hostConfig: Record<string, unknown>, extra: Record<string, unknown> = {}) =>
+      check(
+        "POST",
+        "/containers/create",
+        { Image: "postgres", HostConfig: hostConfig, ...extra },
+        {
+          volumes,
+          networks: new Map([
+            ["net-mine", mine],
+            ["net-theirs", theirs],
+          ]),
+          containers: new Map([
+            ["db-mine", mine],
+            ["db-theirs", theirs],
+          ]),
+        },
+      ).allow;
+    assert.isTrue(named({ Binds: ["mine:/x", "fresh:/y"], NetworkMode: "net-mine" }));
+    assert.isFalse(named({ Binds: ["theirs:/x"] }));
+    assert.isFalse(named({ Mounts: [{ Type: "volume", Source: "theirs", Target: "/x" }] }));
+    assert.isFalse(named({ NetworkMode: "net-theirs" }));
+    assert.isFalse(named({}, { NetworkingConfig: { EndpointsConfig: { "net-theirs": {} } } }));
+    assert.isFalse(named({ Links: ["db-theirs:db"] }));
+    assert.isTrue(named({ NetworkMode: "container:db-mine" }));
+    assert.isFalse(named({ NetworkMode: "container:db-theirs" }));
+    assert.isFalse(
+      check("POST", "/networks/create", {
+        Name: "n",
+        Options: { "com.docker.network.bridge.name": "br-other" },
+      }).allow,
+    );
+  });
+
+  it("leaves the task containers' image alone", () => {
+    assert.isFalse(
+      check("POST", "/images/evil/tag?repo=registry.example/t3code-server&tag=sha-1").allow,
+    );
+    assert.isFalse(check("POST", "/build?t=registry.example/t3code-server:sha-1").allow);
+    assert.isFalse(check("DELETE", "/images/registry.example/t3code-server:sha-1").allow);
+    assert.isTrue(check("POST", "/images/app/tag?repo=app&tag=v2").allow);
+    assert.isTrue(check("POST", "/build?t=app:dev").allow);
   });
 
   it("refuses every route it does not know, and odd spellings of the ones it does", () => {

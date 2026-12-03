@@ -31,8 +31,9 @@ const scriptedDocker = () => {
       if (!containers.has(name)) {
         return Effect.succeed({ stdout: "", stderr: "No such container", code: 1 } as never);
       }
-      return ok(args.includes("{{.State.Pid}}") ? "4242\n" : "true\ttask-1\t" + worktree + "\n");
+      return ok(`true\t4242\t2026-12-03T10:00:00Z\ttask-1\t${worktree}\n`);
     }
+    if (args[0] === "image" && args[1] === "inspect") return ok("sha256:0123abcd\n");
     if (args[0] === "run" && args[1] === "--detach") {
       containers.add(args[args.indexOf("--name") + 1] ?? "");
     }

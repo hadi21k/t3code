@@ -82,33 +82,38 @@ const splitByWriteAccess = Effect.fn("FactoryForge.splitByWriteAccess")(function
   return { comments: writers, outside };
 });
 
-/** GitHub's own answer for a commenter, or null when it could not be read. */
+/**
+ * GitHub's own answer for a commenter, or null when it could not be read. On another forge there
+ * is no answer to ask for: the comment is shown and not acted on.
+ */
 const gitHubWriteAccess =
   (runner: ProcessRunner["Service"]) =>
   (host: string | undefined, repository: string) =>
   (login: string) =>
-    runner
-      .run({
-        command: "gh",
-        args: [
-          "api",
-          ...(host === undefined || host === "github.com" ? [] : ["--hostname", host]),
-          `repos/${repository}/collaborators/${encodeURIComponent(login)}/permission`,
-          "--jq",
-          ".permission",
-        ],
-        timeout: "20 seconds",
-      })
-      .pipe(
-        Effect.map((output) => {
-          if (Number(output.code ?? 1) !== 0) {
-            // GitHub answers 404 for a login it does not know: no access, not a failed read.
-            return /HTTP 404/.test(output.stderr) ? false : null;
-          }
-          return WRITE_PERMISSIONS.has(output.stdout.trim());
-        }),
-        Effect.orElseSucceed(() => null),
-      );
+    host !== undefined && host !== "github.com"
+      ? Effect.succeed<boolean | null>(false)
+      : runner
+          .run({
+            command: "gh",
+            args: [
+              "api",
+              ...(host === undefined || host === "github.com" ? [] : ["--hostname", host]),
+              `repos/${repository}/collaborators/${encodeURIComponent(login)}/permission`,
+              "--jq",
+              ".permission",
+            ],
+            timeout: "20 seconds",
+          })
+          .pipe(
+            Effect.map((output) => {
+              if (Number(output.code ?? 1) !== 0) {
+                // GitHub answers 404 for a login it does not know: no access, not a failed read.
+                return /HTTP 404/.test(output.stderr) ? false : null;
+              }
+              return WRITE_PERMISSIONS.has(output.stdout.trim());
+            }),
+            Effect.orElseSucceed(() => null),
+          );
 
 /** T3's own source control: `commit_push_pr` on the worktree, then the PR service to read it. */
 export const layer = Layer.effect(

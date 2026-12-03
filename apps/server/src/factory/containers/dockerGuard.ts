@@ -14,8 +14,10 @@ import { TASK_LABEL } from "./taskContainerCommands.ts";
  */
 export interface DockerGuardRules {
   readonly taskId: string;
-  /** The task's own container, which its agents may enter but not reshape or rename. */
+  /** The task's own container, which its agents may enter but not reshape, stop or rename. */
   readonly taskContainer: string;
+  /** The image task containers run, which no task may retag, rebuild or remove. */
+  readonly taskImage: string | null;
   /** Folders whose contents the task may bind into a container it starts. */
   readonly bindable: ReadonlyArray<string>;
   /**
@@ -38,9 +40,10 @@ export const realPathOf = (path: string): string => {
   }
 };
 
-/** Who made an object, as the engine's labels say; `id` is the engine's own id for it. */
+/** Who made an object, as the engine's labels say, by the engine's own id and name for it. */
 export interface Owned {
   readonly id: string;
+  readonly name: string;
   readonly task: string | null;
 }
 
@@ -50,6 +53,7 @@ export type DockerRoute =
   | { readonly kind: "create-container" }
   | { readonly kind: "create-volume" }
   | { readonly kind: "create-network" }
+  | { readonly kind: "image-name"; readonly names: ReadonlyArray<string> }
   | { readonly kind: "container"; readonly ref: string; readonly action: string }
   | { readonly kind: "exec"; readonly id: string }
   | { readonly kind: "volume"; readonly name: string }
@@ -83,10 +87,24 @@ const CONTAINER_ACTIONS = new Set([
   "rename",
   "update",
 ]);
-/** Actions that would reshape or hide the task's own container. */
-const TASK_CONTAINER_LOCKED = new Set(["rename", "update", "remove"]);
+/**
+ * What the task's own container keeps out of its agents' hands: its limits, its name and its
+ * life. A start the server did not make would run it without its network rule.
+ */
+const TASK_CONTAINER_LOCKED = new Set([
+  "rename",
+  "update",
+  "remove",
+  "start",
+  "stop",
+  "restart",
+  "kill",
+  "pause",
+  "unpause",
+]);
 /** Routes that may switch to a raw stream; anything else asking to upgrade is refused. */
 const UPGRADABLE = new Set(["attach", "exec-start", "session", "grpc"]);
+const BUILTIN_NETWORKS = new Set(["", "default", "bridge", "host", "none"]);
 
 /** The request path without its version prefix, or null when it is not a plain engine path. */
 const enginePathOf = (url: string): string | null => {
@@ -104,6 +122,7 @@ export const routeOf = (method: string, url: string): DockerRoute => {
   if (path === null) return refuseRoute("an unusual request path");
   const is = (verb: string, pattern: RegExp) => method === verb && pattern.test(path);
   const match = (pattern: RegExp) => pattern.exec(path);
+  const query = queryOf(url);
   if ((method === "GET" || method === "HEAD") && path === "/_ping") return { kind: "open" };
   if (
     method === "GET" &&
@@ -117,17 +136,23 @@ export const routeOf = (method: string, url: string): DockerRoute => {
   if (is("GET", new RegExp(`^/distribution/${NAME}/json$`))) return { kind: "open" };
   if (is("POST", /^\/images\/create$/)) {
     // An import from a URL makes the engine itself reach out for the task.
-    return queryOf(url).has("fromSrc") ? refuseRoute("an import from a URL") : { kind: "open" };
+    if (query.has("fromSrc")) return refuseRoute("an import from a URL");
+    return { kind: "image-name", names: [query.get("fromImage") ?? ""] };
   }
   if (is("POST", /^\/images\/(load|prune)$/)) return { kind: "open" };
-  if (is("POST", new RegExp(`^/images/${NAME}/tag$`))) return { kind: "open" };
-  if (is("DELETE", new RegExp(`^/images/${NAME}$`))) return { kind: "open" };
-  if (is("POST", /^\/build(\/prune)?$/)) return { kind: "open" };
+  const tag = match(new RegExp(`^/images/${NAME}/tag$`));
+  if (tag !== null && method === "POST") {
+    return { kind: "image-name", names: [query.get("repo") ?? ""] };
+  }
+  const image = match(new RegExp(`^/images/${NAME}$`));
+  if (image !== null && method === "DELETE") return { kind: "image-name", names: [image[1] ?? ""] };
+  if (is("POST", /^\/build$/)) return { kind: "image-name", names: query.getAll("t") };
+  if (is("POST", /^\/build\/prune$/)) return { kind: "open" };
   if (is("POST", /^\/session$/)) return { kind: "open" };
   if (is("POST", /^\/grpc$/)) return { kind: "open" };
   if (is("POST", /^\/containers\/create$/)) {
-    const name = queryOf(url).get("name") ?? "";
-    return name.replace(/^\//, "").startsWith("t3-factory-")
+    const name = (query.get("name") ?? "").replace(/^\//, "");
+    return name.startsWith("t3-factory-")
       ? refuseRoute("a factory container's name")
       : { kind: "create-container" };
   }
@@ -141,8 +166,19 @@ export const routeOf = (method: string, url: string): DockerRoute => {
         : refuseRoute("this container route");
     }
     if (!CONTAINER_ACTIONS.has(action)) return refuseRoute(`a container's ${action}`);
-    const read = action === "json" || action === "logs" || action === "top";
-    const reads = read || action === "stats" || action === "changes" || action === "export";
+    if (
+      action === "rename" &&
+      (query.get("name") ?? "").replace(/^\//, "").startsWith("t3-factory-")
+    ) {
+      return refuseRoute("a factory container's name");
+    }
+    const reads =
+      action === "json" ||
+      action === "logs" ||
+      action === "top" ||
+      action === "stats" ||
+      action === "changes" ||
+      action === "export";
     if (action === "archive") {
       return method === "GET" || method === "HEAD" || method === "PUT"
         ? { kind: "container", ref, action }
@@ -177,6 +213,14 @@ export const routeOf = (method: string, url: string): DockerRoute => {
   return refuseRoute("this Docker request");
 };
 
+/** Whether a route's request body is JSON the guard reads, checks and sends on itself. */
+const readsBodyOf = (route: DockerRoute) =>
+  route.kind === "create-container" ||
+  route.kind === "create-volume" ||
+  route.kind === "create-network" ||
+  (route.kind === "container" && route.action === "exec") ||
+  (route.kind === "network" && route.action !== "remove");
+
 export type DockerVerdict =
   | { readonly allow: true; readonly body?: Buffer; readonly path?: string }
   | { readonly allow: false; readonly reason: string };
@@ -187,6 +231,87 @@ type Json = Record<string, unknown>;
 const objectOf = (value: unknown): Json =>
   value !== null && typeof value === "object" && !Array.isArray(value) ? (value as Json) : {};
 const listOf = (value: unknown): ReadonlyArray<unknown> => (Array.isArray(value) ? value : []);
+
+/** Every field name the guard reads; the engine matches field names in any case. */
+const CHECKED_FIELDS = [
+  "HostConfig",
+  "Privileged",
+  "PidMode",
+  "IpcMode",
+  "UsernsMode",
+  "UTSMode",
+  "CgroupnsMode",
+  "NetworkMode",
+  "Devices",
+  "DeviceRequests",
+  "DeviceCgroupRules",
+  "VolumesFrom",
+  "MaskedPaths",
+  "ReadonlyPaths",
+  "CgroupParent",
+  "Runtime",
+  "Sysctls",
+  "CapAdd",
+  "SecurityOpt",
+  "Binds",
+  "Mounts",
+  "Type",
+  "Source",
+  "VolumeOptions",
+  "DriverConfig",
+  "Name",
+  "Options",
+  "Labels",
+  "Driver",
+  "DriverOpts",
+  "Container",
+  "Links",
+  "NetworkingConfig",
+  "EndpointsConfig",
+  "Image",
+];
+const CHECKED_BY_LOWER = new Map(CHECKED_FIELDS.map((field) => [field.toLowerCase(), field]));
+/** Maps whose keys are the caller's own (label names, driver options), not the engine's fields. */
+const FREE_FORM = new Set([
+  "Labels",
+  "Options",
+  "DriverOpts",
+  "Sysctls",
+  "EndpointsConfig",
+  "ExposedPorts",
+  "PortBindings",
+  "Volumes",
+  "StorageOpt",
+  "Tmpfs",
+  "Annotations",
+]);
+
+/**
+ * A field spelled in a case the guard does not read, or two fields differing only in case: the
+ * engine would honour what the guard skipped. Null when the body is plain.
+ */
+const oddSpelling = (value: unknown): string | null => {
+  if (Array.isArray(value)) {
+    for (const item of value) {
+      const found = oddSpelling(item);
+      if (found !== null) return found;
+    }
+    return null;
+  }
+  if (value === null || typeof value !== "object") return null;
+  const seen = new Set<string>();
+  for (const [key, inner] of Object.entries(value as Json)) {
+    const lower = key.toLowerCase();
+    if (seen.has(lower)) return key;
+    seen.add(lower);
+    const checked = CHECKED_BY_LOWER.get(lower);
+    if (checked !== undefined && checked !== key) return key;
+    if (FREE_FORM.has(key)) continue;
+    const found = oddSpelling(inner);
+    if (found !== null) return found;
+  }
+  return null;
+};
 
 const within = (rules: DockerGuardRules, path: string) => {
   const resolved = (rules.resolve ?? NodePath.resolve)(path);
@@ -229,8 +354,51 @@ const checkVolumeOptions = (rules: DockerGuardRules, options: Json): string | nu
   return within(rules, device) ? null : `a volume over ${device}`;
 };
 
-const checkCreate = (rules: DockerGuardRules, body: Json): DockerVerdict => {
+/** The volumes, networks and containers a container create names, by the names it uses. */
+const referencesOf = (body: unknown) => {
+  const json = objectOf(body);
+  const host = objectOf(json.HostConfig);
+  const volumes = new Set<string>();
+  const networks = new Set<string>();
+  const containers = new Set<string>();
+  for (const bind of listOf(host.Binds)) {
+    const source = typeof bind === "string" ? (bind.split(":")[0] ?? "") : "";
+    if (source !== "" && !source.startsWith("/")) volumes.add(source);
+  }
+  for (const mount of listOf(host.Mounts)) {
+    const entry = objectOf(mount);
+    if (entry.Type === "volume" && typeof entry.Source === "string" && entry.Source !== "") {
+      volumes.add(entry.Source);
+    }
+  }
+  const mode = typeof host.NetworkMode === "string" ? host.NetworkMode : "";
+  if (mode.startsWith("container:")) containers.add(mode.slice("container:".length));
+  else if (!BUILTIN_NETWORKS.has(mode)) networks.add(mode);
+  for (const name of Object.keys(objectOf(objectOf(json.NetworkingConfig).EndpointsConfig))) {
+    if (!BUILTIN_NETWORKS.has(name)) networks.add(name);
+  }
+  for (const link of listOf(host.Links)) {
+    if (typeof link === "string") containers.add((link.split(":")[0] ?? "").replace(/^\//, ""));
+  }
+  return { volumes: [...volumes], networks: [...networks], containers: [...containers] };
+};
+
+/** What the engine says about the objects a request names, keyed by the name it used. */
+export interface Ownership {
+  readonly container?: Owned | null;
+  readonly network?: Owned | null;
+  readonly volume?: Owned | null;
+  /** The container a network connect names, from its body. */
+  readonly connecting?: Owned | null;
+  readonly execOwned?: boolean;
+  readonly volumes?: ReadonlyMap<string, Owned | null>;
+  readonly networks?: ReadonlyMap<string, Owned | null>;
+  readonly containers?: ReadonlyMap<string, Owned | null>;
+}
+
+const checkCreate = (rules: DockerGuardRules, body: Json, owned: Ownership): DockerVerdict => {
   const host = objectOf(body.HostConfig);
+  const mine = (object: Owned | null | undefined) => object?.task === rules.taskId;
   if (host.Privileged === true) return refuse("privileged containers");
   for (const mode of ["PidMode", "IpcMode", "UsernsMode", "UTSMode", "CgroupnsMode"] as const) {
     const value = host[mode];
@@ -238,9 +406,6 @@ const checkCreate = (rules: DockerGuardRules, body: Json): DockerVerdict => {
     if (typeof value === "string" && value.startsWith("container:")) {
       return refuse("another container's namespaces");
     }
-  }
-  if (typeof host.NetworkMode === "string" && host.NetworkMode.startsWith("container:")) {
-    return refuse("another container's network");
   }
   if (listOf(host.Devices).length > 0 || listOf(host.DeviceRequests).length > 0) {
     return refuse("devices");
@@ -267,15 +432,14 @@ const checkCreate = (rules: DockerGuardRules, body: Json): DockerVerdict => {
   if (capped !== undefined) return refuse(`the capability ${String(capped)}`);
   if (
     listOf(host.SecurityOpt).some(
-      (option) => typeof option === "string" && /unconfined|systempaths/.test(option),
+      (option) => typeof option === "string" && /unconfined|systempaths|seccomp=/.test(option),
     )
   ) {
-    return refuse("an unconfined profile");
+    return refuse("a security profile of its own");
   }
   for (const bind of listOf(host.Binds)) {
     if (typeof bind !== "string") return refuse("an unreadable bind mount");
     const source = bind.split(":")[0] ?? "";
-    // A bare name is a named volume; its options were checked when it was made.
     if (source.startsWith("/") && !within(rules, source))
       return refuse(`a bind mount of ${source}`);
   }
@@ -295,6 +459,20 @@ const checkCreate = (rules: DockerGuardRules, body: Json): DockerVerdict => {
     } else if (entry.Type !== "tmpfs") {
       return refuse(`a ${String(entry.Type)} mount`);
     }
+  }
+  const references = referencesOf(body);
+  // A name not made yet is made by the guard as the task's before the create goes on.
+  for (const name of references.volumes) {
+    const found = owned.volumes?.get(name);
+    if (found !== null && found !== undefined && !mine(found)) {
+      return refuse("a volume another task made");
+    }
+  }
+  for (const name of references.networks) {
+    if (!mine(owned.networks?.get(name))) return refuse("a network another task made");
+  }
+  for (const name of references.containers) {
+    if (!mine(owned.containers?.get(name))) return refuse("a container another task started");
   }
   return {
     allow: true,
@@ -318,25 +496,32 @@ const checkNetworkCreate = (rules: DockerGuardRules, body: Json): DockerVerdict 
   if (typeof body.Driver === "string" && body.Driver !== "" && body.Driver !== "bridge") {
     return refuse(`the network driver ${body.Driver}`);
   }
+  // A bridge of its own choosing could be another network's.
+  if (Object.keys(objectOf(body.Options)).some((key) => key.startsWith("com.docker.network."))) {
+    return refuse("the engine's network options");
+  }
   return {
     allow: true,
     body: Buffer.from(JSON.stringify({ ...body, Labels: labelled(rules, body.Labels) })),
   };
 };
 
-/** What the guard knows about the objects a request names, looked up from the engine. */
-export interface Ownership {
-  readonly container?: Owned | null;
-  readonly network?: Owned | null;
-  readonly volume?: Owned | null;
-  /** The container a network connect names, from its body. */
-  readonly connecting?: Owned | null;
-  readonly execOwned?: boolean;
-}
+/** An image name without its tag or digest. */
+const repositoryOf = (name: string) => name.replace(/@.*$/, "").replace(/:[^:/]*$/, "");
+
+/** The request path with the object it names replaced by the engine's id for it. */
+const onIdOf = (url: string, collection: string, id: string) => {
+  const [bare, query] = url.split("?");
+  const segments = (bare ?? "").split("/");
+  const at = segments.indexOf(collection);
+  if (at >= 0 && at + 1 < segments.length) segments[at + 1] = id;
+  const replaced = segments.join("/");
+  return query === undefined ? replaced : `${replaced}?${query}`;
+};
 
 /**
  * Whether the engine should see this request, the body and path to send on, given the route and
- * what the engine says about the objects it names.
+ * what the engine says about the objects it names. Bodies the guard read go on as it wrote them.
  */
 export const checkDockerRequest = (
   rules: DockerGuardRules,
@@ -344,48 +529,54 @@ export const checkDockerRequest = (
   route: DockerRoute,
   owned: Ownership,
 ): DockerVerdict => {
-  const parse = () => {
+  let parsed: unknown = null;
+  if (readsBodyOf(route)) {
     try {
-      return objectOf(JSON.parse(request.body.toString("utf8") || "{}"));
+      parsed = JSON.parse(request.body.toString("utf8") || "{}");
     } catch {
-      return null;
+      return refuse("an unreadable request");
     }
-  };
+    const odd = oddSpelling(parsed);
+    if (odd !== null) return refuse(`the field ${odd} spelled so`);
+  }
+  const body = objectOf(parsed);
+  const resent = Buffer.from(JSON.stringify(body));
   const mine = (object: Owned | null | undefined) =>
     object !== null && object !== undefined && object.task === rules.taskId;
-  const onId = (ref: string, id: string) => {
-    const [bare, query] = request.url.split("?");
-    const replaced = (bare ?? "").replace(`/${ref}`, `/${id}`);
-    return query === undefined ? replaced : `${replaced}?${query}`;
-  };
   switch (route.kind) {
     case "refuse":
       return refuse(route.reason);
     case "open":
       return { allow: true };
-    case "create-container":
-    case "create-volume":
-    case "create-network": {
-      const body = parse();
-      if (body === null) return refuse("an unreadable request");
-      return route.kind === "create-container"
-        ? checkCreate(rules, body)
-        : route.kind === "create-volume"
-          ? checkVolumeCreate(rules, body)
-          : checkNetworkCreate(rules, body);
+    case "image-name": {
+      const taskRepository = rules.taskImage === null ? null : repositoryOf(rules.taskImage);
+      return taskRepository !== null &&
+        route.names.some((name) => name !== "" && repositoryOf(name) === taskRepository)
+        ? refuse("the task containers' image")
+        : { allow: true };
     }
+    case "create-container":
+      return checkCreate(rules, body, owned);
+    case "create-volume":
+      return checkVolumeCreate(rules, body);
+    case "create-network":
+      return checkNetworkCreate(rules, body);
     case "container": {
       const container = owned.container;
       if (!mine(container) || container === null || container === undefined) {
         return refuse("a container another task started");
       }
-      const isTaskContainer =
-        container.id === rules.taskContainer || route.ref === rules.taskContainer;
-      if (isTaskContainer && TASK_CONTAINER_LOCKED.has(route.action)) {
-        return refuse("changing the task's own container");
+      if (container.name.replace(/^\//, "") === rules.taskContainer) {
+        if (TASK_CONTAINER_LOCKED.has(route.action))
+          return refuse("changing the task's own container");
       }
+      if (route.action === "exec" && body.Privileged === true) return refuse("a privileged exec");
       // Sent on by id, so a name taken over between the check and the request names nothing else.
-      return { allow: true, path: onId(route.ref, container.id) };
+      return {
+        allow: true,
+        path: onIdOf(request.url, "containers", container.id),
+        ...(route.action === "exec" ? { body: resent } : {}),
+      };
     }
     case "exec":
       return owned.execOwned === true ? { allow: true } : refuse("an exec another task started");
@@ -399,7 +590,11 @@ export const checkDockerRequest = (
       if (route.action !== "remove" && !mine(owned.connecting)) {
         return refuse("a container another task started");
       }
-      return { allow: true, path: onId(route.ref, network.id) };
+      return {
+        allow: true,
+        path: onIdOf(request.url, "networks", network.id),
+        ...(route.action === "remove" ? {} : { body: resent }),
+      };
     }
   }
 };
@@ -416,54 +611,67 @@ export const serveDockerGuard = (input: {
   readonly engine: string;
   readonly rules: DockerGuardRules;
 }): Promise<{ readonly close: () => Promise<void> }> => {
-  const ownerOfId = new Map<string, string | null>();
   const execs = new Set<string>();
-  /** The engine's id and task label for an object, or null when it has none. */
-  const inspect = (kind: "containers" | "networks" | "volumes", ref: string) =>
-    new Promise<Owned | null>((resolve) => {
+  /** A call to the engine's API, with its status and parsed JSON body. */
+  const engineCall = (method: string, path: string, body?: unknown) =>
+    new Promise<{ readonly status: number; readonly json: unknown }>((resolve) => {
+      const payload = body === undefined ? undefined : Buffer.from(JSON.stringify(body));
       const request = NodeHttp.request(
         {
           socketPath: input.engine,
-          method: "GET",
-          path: `/${kind}/${encodeURIComponent(ref)}${kind === "containers" ? "/json" : ""}`,
+          method,
+          path,
+          headers:
+            payload === undefined
+              ? {}
+              : { "content-type": "application/json", "content-length": String(payload.length) },
         },
         (answer) => {
           const chunks: Array<Buffer> = [];
           answer.on("data", (chunk: Buffer) => chunks.push(chunk));
           answer.on("end", () => {
-            if (answer.statusCode !== 200) return resolve(null);
+            let json: unknown = null;
             try {
-              const body = objectOf(JSON.parse(Buffer.concat(chunks).toString("utf8")));
-              const labels = objectOf(
-                kind === "containers" ? objectOf(body.Config).Labels : body.Labels,
-              );
-              const id =
-                typeof body.Id === "string"
-                  ? body.Id
-                  : typeof body.Name === "string"
-                    ? body.Name
-                    : ref;
-              const task = labels[TASK_LABEL];
-              resolve({ id, task: typeof task === "string" ? task : null });
+              json = JSON.parse(Buffer.concat(chunks).toString("utf8") || "null");
             } catch {
-              resolve(null);
+              json = null;
             }
+            resolve({ status: answer.statusCode ?? 0, json });
           });
-          answer.on("error", () => resolve(null));
+          answer.on("error", () => resolve({ status: 0, json: null }));
         },
       );
-      request.on("error", () => resolve(null));
-      request.end();
+      request.on("error", () => resolve({ status: 0, json: null }));
+      request.end(payload);
     });
-  const ownedContainer = async (ref: string) => {
-    const found = await inspect("containers", ref);
-    if (found !== null) ownerOfId.set(found.id, found.task);
-    return found;
+  /** The engine's id, name and task label for an object, or null when there is none. */
+  const inspect = async (kind: "containers" | "networks" | "volumes", ref: string) => {
+    const answer = await engineCall(
+      "GET",
+      `/${kind}/${encodeURIComponent(ref)}${kind === "containers" ? "/json" : ""}`,
+    );
+    if (answer.status !== 200) return null;
+    const body = objectOf(answer.json);
+    const labels = objectOf(kind === "containers" ? objectOf(body.Config).Labels : body.Labels);
+    const task = labels[TASK_LABEL];
+    const name = typeof body.Name === "string" ? body.Name : ref;
+    return {
+      id: typeof body.Id === "string" ? body.Id : name,
+      name,
+      task: typeof task === "string" ? task : null,
+    } satisfies Owned;
   };
+  const lookAll = async (
+    kind: "containers" | "networks" | "volumes",
+    names: ReadonlyArray<string>,
+  ) =>
+    new Map(
+      await Promise.all(names.map(async (name) => [name, await inspect(kind, name)] as const)),
+    );
   const ownership = async (route: DockerRoute, body: Buffer): Promise<Ownership> => {
     switch (route.kind) {
       case "container":
-        return { container: await ownedContainer(route.ref) };
+        return { container: await inspect("containers", route.ref) };
       case "exec":
         return { execOwned: execs.has(route.id) };
       case "volume":
@@ -473,12 +681,25 @@ export const serveDockerGuard = (input: {
         if (route.action !== "remove") {
           try {
             const target = objectOf(JSON.parse(body.toString("utf8") || "{}")).Container;
-            if (typeof target === "string") connecting = await ownedContainer(target);
+            if (typeof target === "string") connecting = await inspect("containers", target);
           } catch {
             connecting = null;
           }
         }
         return { network: await inspect("networks", route.ref), connecting };
+      }
+      case "create-container": {
+        let references = referencesOf({});
+        try {
+          references = referencesOf(JSON.parse(body.toString("utf8") || "{}"));
+        } catch {
+          // An unreadable body is refused by the check itself.
+        }
+        return {
+          volumes: await lookAll("volumes", references.volumes),
+          networks: await lookAll("networks", references.networks),
+          containers: await lookAll("containers", references.containers),
+        };
       }
       default:
         return {};
@@ -486,15 +707,20 @@ export const serveDockerGuard = (input: {
   };
   const decide = async (method: string, url: string, body: Buffer) => {
     const route = routeOf(method, url);
-    return {
-      route,
-      verdict: checkDockerRequest(
-        input.rules,
-        { method, url, body },
-        route,
-        await ownership(route, body),
-      ),
-    };
+    const owned = await ownership(route, body);
+    const verdict = checkDockerRequest(input.rules, { method, url, body }, route, owned);
+    // A volume a new container names that no one made yet is made now, as the task's.
+    if (verdict.allow && route.kind === "create-container") {
+      for (const [name, found] of owned.volumes ?? []) {
+        if (found === null) {
+          await engineCall("POST", "/volumes/create", {
+            Name: name,
+            Labels: { [TASK_LABEL]: input.rules.taskId },
+          });
+        }
+      }
+    }
+    return { route, verdict };
   };
   const refusal = (reason: string) =>
     JSON.stringify({ message: `Refused for this factory task: ${reason}` });
@@ -512,14 +738,7 @@ export const serveDockerGuard = (input: {
     const url = request.url ?? "/";
     const chunks: Array<Buffer> = [];
     let size = 0;
-    let streaming = false;
     const route = routeOf(method, url);
-    // Bodies the guard must read are small JSON; uploads (archives, images, builds) stream on.
-    const readsBody =
-      route.kind === "create-container" ||
-      route.kind === "create-volume" ||
-      route.kind === "create-network" ||
-      (route.kind === "network" && route.action !== "remove");
     const forward = (verdict: DockerVerdict, body: Buffer | null) => {
       if (!verdict.allow) {
         response.writeHead(403, { "content-type": "application/json" });
@@ -562,20 +781,16 @@ export const serveDockerGuard = (input: {
       upstream.on("error", () => response.destroy());
       response.on("close", () => upstream.destroy());
       if (sent !== null) upstream.end(sent);
-      else {
-        streaming = true;
-        request.pipe(upstream);
-      }
+      else request.pipe(upstream);
     };
     request.on("error", () => response.destroy());
-    if (!readsBody) {
+    if (!readsBodyOf(route)) {
       decide(method, url, Buffer.alloc(0))
         .then(({ verdict }) => forward(verdict, null))
         .catch(() => response.destroy());
       return;
     }
     request.on("data", (chunk: Buffer) => {
-      if (streaming) return;
       size += chunk.length;
       if (size > MAX_BODY) {
         response.writeHead(413, { "content-type": "application/json" });
