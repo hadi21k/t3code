@@ -1,6 +1,6 @@
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { assert, describe, it } from "@effect/vitest";
-import { FactoryTaskId } from "@t3tools/contracts";
+import { FactoryTaskId, ProviderInstanceId } from "@t3tools/contracts";
 import * as NodeSqliteClient from "@t3tools/shared/nodeSqliteClient";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
@@ -204,6 +204,8 @@ const withRecord = <A, E>(
     | SqlClient.SqlClient
     | FactoryRunStore.FactoryRunStore
     | FactoryStore.FactoryStore
+    | FileSystem.FileSystem
+    | Path.Path
   >,
 ) =>
   Effect.gen(function* () {
@@ -230,7 +232,11 @@ const withRecord = <A, E>(
       Layer.provide(
         ServerSettings.layerTest({
           providerInstances: {
-            claudeAgent: { driver: "claudeAgent", enabled: true, config: { homePath: claude } },
+            [ProviderInstanceId.make("claudeAgent")]: {
+              driver: "claudeAgent",
+              enabled: true,
+              config: { homePath: claude },
+            },
           },
         }),
       ),
