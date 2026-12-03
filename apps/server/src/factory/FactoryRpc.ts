@@ -1,3 +1,6 @@
+// @effect-diagnostics nodeBuiltinImport:off - an imported setup's digest is one plain call.
+import * as NodeCrypto from "node:crypto";
+
 import {
   type FactoryApprovalAnswerInput,
   type FactoryTaskCancelInput,
@@ -315,15 +318,23 @@ const make = Effect.gen(function* () {
     const row = yield* orDieOnStore(store.getProject(input.projectId));
     if (Option.isNone(row) || !row.value.enabled)
       return yield* factoryProjectUnavailable(Option.isSome(row));
+    // Receipts are kept for good; an imported setup's files are kept there as their digest only.
+    const payload =
+      "files" in input
+        ? {
+            ...input,
+            files: NodeCrypto.createHash("sha256").update(jsonText(input.files)).digest("hex"),
+          }
+        : input;
     const receipt = {
       requestId: input.requestId,
       method,
       sessionId: session.sessionId,
-      payload: input,
+      payload,
     };
     return yield* once(
       input.requestId,
-      input,
+      payload,
       // Only a write is kept: a refused write changed nothing, so its retry checks again.
       write(location, { actor: "owner", sessionId: session.sessionId }, (saved) =>
         store.recordReceipt({

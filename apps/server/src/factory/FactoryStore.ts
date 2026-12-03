@@ -81,6 +81,8 @@ export interface FactorySetupEntry {
   readonly hash: string;
   readonly ordinal: number;
   readonly versionCreatedAt: string;
+  /** Where this entry's files are stored; counts README.md, which the version hash leaves out. */
+  readonly filesHash: string;
   readonly kind: FactorySetupKind;
   readonly actor: FactorySetupActor;
   readonly restoredFrom: number | null;
@@ -231,27 +233,37 @@ export class FactoryStore extends Context.Service<
     readonly setupHistory: (
       projectId: ProjectId,
     ) => Effect.Effect<ReadonlyArray<FactorySetupEntry>, FactoryStoreError>;
-    /** A stored version's files, as the setup screens and a run's start read them. */
+    /** A history entry's files, by its files hash. */
     readonly setupFiles: (
+      projectId: ProjectId,
+      filesHash: string,
+    ) => Effect.Effect<Option.Option<ReadonlyArray<FactoryFile>>, FactoryStoreError>;
+    /** The files a task froze when it started under version `hash`, if one did. */
+    readonly pinnedFiles: (
       projectId: ProjectId,
       hash: string,
     ) => Effect.Effect<Option.Option<ReadonlyArray<FactoryFile>>, FactoryStoreError>;
     /**
-     * Makes a valid setup the current version: its content is stored once per hash, its files with
-     * it, and a history entry says who made it current and how. Refused (`none`) when the current
-     * version is no longer `expectedHash`, so two writers never both win.
+     * Makes a valid setup the current version: its content is stored once per version hash, its
+     * files once per files hash, and a history entry says who made it current and how. Refused
+     * (`none`) when the current entry's files are no longer `expectedFilesHash`, so two writers
+     * never both win.
      */
     readonly recordSetup: (input: {
       readonly projectId: ProjectId;
       readonly check: FactoryDefinitionCheck;
       readonly files: ReadonlyArray<FactoryFile>;
+      readonly filesHash: string;
       readonly kind: FactorySetupKind;
       readonly author: FactorySetupAuthor;
-      readonly expectedHash: string | null;
+      readonly expectedFilesHash: string | null;
       readonly restoredFrom?: number;
     }) => Effect.Effect<Option.Option<FactorySetupEntry>, FactoryStoreError>;
-    /** Keeps why a project's `.factory/` folder could not be imported, while it has no setup. */
-    readonly recordImportProblems: (input: {
+    /**
+     * Keeps why the project's setup does not work (a folder that can't import, a stored setup that
+     * no longer checks), for the board's banner; empty clears it. The current version stays.
+     */
+    readonly recordProblems: (input: {
       readonly projectId: ProjectId;
       readonly problems: ReadonlyArray<FactoryDefinitionProblem>;
     }) => Effect.Effect<void, FactoryStoreError>;
@@ -404,6 +416,7 @@ interface SetupEntryDbRow {
   readonly hash: string;
   readonly ordinal: number;
   readonly version_created_at: string;
+  readonly files_hash: string;
   readonly kind: FactorySetupKind;
   readonly actor: FactorySetupActor;
   readonly restored_from: number | null;
@@ -415,11 +428,18 @@ const setupEntryOf = (row: SetupEntryDbRow): FactorySetupEntry => ({
   hash: row.hash,
   ordinal: row.ordinal,
   versionCreatedAt: row.version_created_at,
+  filesHash: row.files_hash,
   kind: row.kind,
   actor: row.actor,
   restoredFrom: row.restored_from,
   createdAt: row.created_at,
 });
+
+/**
+ * A setup's files share the table of the files a task froze at its start, which are keyed by the
+ * version hash and may hold another README.md; a prefix keeps the two from meeting.
+ */
+const setupFilesKey = (filesHash: string) => `setup:${filesHash}`;
 
 const nowIso = Effect.map(DateTime.now, DateTime.formatIso);
 const jsonText = (value: unknown): string => JSON.stringify(value) ?? "null";
@@ -501,10 +521,25 @@ const make = Effect.gen(function* () {
             ${jsonText({ payload: receipt.payload, response })}, ${at})
   `;
 
+  const selectFiles = (projectId: ProjectId, key: string) =>
+    sql<{ readonly files_json: string }>`
+      SELECT files_json FROM factory_definition_files
+      WHERE project_id = ${projectId} AND hash = ${key}
+    `.pipe(
+      Effect.map((rows) =>
+        Option.map(Option.fromNullishOr(rows[0]), (row) =>
+          filesOf(parseJson<StoredFiles>(row.files_json, {})).toSorted((a, b) =>
+            a.path < b.path ? -1 : a.path > b.path ? 1 : 0,
+          ),
+        ),
+      ),
+    );
+
   /** Newest first; with `number`, only that entry. */
   const selectSetupEntries = (projectId: ProjectId, number?: number) =>
     sql<SetupEntryDbRow>`
-      SELECT s.number, s.hash, v.ordinal, v.created_at AS version_created_at, s.kind, s.actor,
+      SELECT s.number, s.hash, v.ordinal, v.created_at AS version_created_at, s.files_hash, s.kind,
+        s.actor,
         s.restored_from, s.created_at
       FROM factory_setup_versions s
       JOIN factory_definition_versions v ON v.project_id = s.project_id AND v.hash = s.hash
@@ -664,22 +699,14 @@ const make = Effect.gen(function* () {
     setupHistory: Effect.fn("FactoryStore.setupHistory")(function* (projectId) {
       return yield* read("read the setup's history", selectSetupEntries(projectId));
     }),
-    setupFiles: Effect.fn("FactoryStore.setupFiles")(function* (projectId, hash) {
+    setupFiles: Effect.fn("FactoryStore.setupFiles")(function* (projectId, filesHash) {
       return yield* read(
         "read a setup version's files",
-        sql<{ readonly files_json: string }>`
-          SELECT files_json FROM factory_definition_files
-          WHERE project_id = ${projectId} AND hash = ${hash}
-        `.pipe(
-          Effect.map((rows) =>
-            Option.map(Option.fromNullishOr(rows[0]), (row) =>
-              filesOf(parseJson<StoredFiles>(row.files_json, {})).toSorted((a, b) =>
-                a.path < b.path ? -1 : a.path > b.path ? 1 : 0,
-              ),
-            ),
-          ),
-        ),
+        selectFiles(projectId, setupFilesKey(filesHash)),
       );
+    }),
+    pinnedFiles: Effect.fn("FactoryStore.pinnedFiles")(function* (projectId, hash) {
+      return yield* read("read a started version's files", selectFiles(projectId, hash));
     }),
     recordSetup: Effect.fn("FactoryStore.recordSetup")(function* (input) {
       return yield* commit(
@@ -693,18 +720,15 @@ const make = Effect.gen(function* () {
               cause: "only a valid setup is stored",
             });
           const at = yield* nowIso;
-          const [project] = yield* sql<{ readonly current_definition_hash: string | null }>`
-            SELECT current_definition_hash FROM factory_projects
-            WHERE project_id = ${input.projectId}
+          const [project] = yield* sql<{ readonly project_id: string }>`
+            SELECT project_id FROM factory_projects WHERE project_id = ${input.projectId}
           `;
           if (project === undefined) return Option.none();
-          const [{ stored } = { stored: 0 }] = yield* sql<{ readonly stored: number }>`
-            SELECT count(*) AS stored FROM factory_setup_versions
-            WHERE project_id = ${input.projectId}
+          const [latest] = yield* sql<{ readonly files_hash: string }>`
+            SELECT files_hash FROM factory_setup_versions WHERE project_id = ${input.projectId}
+            ORDER BY number DESC LIMIT 1
           `;
-          // Before the first entry the folder's last check may have left a current hash behind.
-          const current = stored === 0 ? null : project.current_definition_hash;
-          if (current !== input.expectedHash) return Option.none();
+          if ((latest?.files_hash ?? null) !== input.expectedFilesHash) return Option.none();
           const [{ next } = { next: 1 }] = yield* sql<{ readonly next: number }>`
             SELECT coalesce(max(ordinal), 0) + 1 AS next FROM factory_definition_versions
             WHERE project_id = ${input.projectId}
@@ -717,21 +741,21 @@ const make = Effect.gen(function* () {
               ${jsonText(content)}, ${input.check.commandsHash}, ${jsonText(warnings)}, ${at})
             ON CONFLICT (project_id, hash) DO NOTHING
           `;
-          // The hash leaves out README.md, so a version's files may differ only in it.
+          // Stored by what they hold, so no entry's files, and no started task's, are ever replaced.
           yield* sql`
             INSERT INTO factory_definition_files (project_id, hash, files_json, created_at)
-            VALUES (${input.projectId}, ${input.check.hash}, ${jsonText(storeFiles(input.files))},
-              ${at})
-            ON CONFLICT (project_id, hash) DO UPDATE SET files_json = excluded.files_json
+            VALUES (${input.projectId}, ${setupFilesKey(input.filesHash)},
+              ${jsonText(storeFiles(input.files))}, ${at})
+            ON CONFLICT (project_id, hash) DO NOTHING
           `;
           const [inserted] = yield* sql<{ readonly number: number }>`
-            INSERT INTO factory_setup_versions (project_id, number, hash, kind, actor,
+            INSERT INTO factory_setup_versions (project_id, number, hash, files_hash, kind, actor,
               actor_session, restored_from, created_at)
             VALUES (${input.projectId},
               (SELECT coalesce(max(number), 0) + 1 FROM factory_setup_versions
                WHERE project_id = ${input.projectId}),
-              ${input.check.hash}, ${input.kind}, ${input.author.actor}, ${input.author.sessionId},
-              ${input.restoredFrom ?? null}, ${at})
+              ${input.check.hash}, ${input.filesHash}, ${input.kind}, ${input.author.actor},
+              ${input.author.sessionId}, ${input.restoredFrom ?? null}, ${at})
             RETURNING number
           `;
           const [entry] = yield* selectSetupEntries(input.projectId, inserted?.number ?? 0);
@@ -748,33 +772,24 @@ const make = Effect.gen(function* () {
         }),
       );
     }),
-    recordImportProblems: Effect.fn("FactoryStore.recordImportProblems")(function* (input) {
+    recordProblems: Effect.fn("FactoryStore.recordProblems")(function* (input) {
       yield* commit(
         "record the factory setup's problems",
         (changed) => (changed ? { projectId: input.projectId, taskId: null } : null),
         Effect.gen(function* () {
           const at = yield* nowIso;
-          const problemsJson = jsonText(input.problems);
-          // Only a project with nothing stored yet: its folder is its one way in.
+          const problemsJson = input.problems.length === 0 ? null : jsonText(input.problems);
+          // Written only when they differ, so reading a setup that still works writes nothing.
           const changed = yield* sql<{ readonly project_id: string }>`
             UPDATE factory_projects SET
-              current_definition_hash = NULL,
               definition_problem_json = ${problemsJson},
               definition_checked_at = ${at},
               revision = revision + 1,
               updated_at = ${at}
             WHERE project_id = ${input.projectId}
-              AND NOT EXISTS (SELECT 1 FROM factory_setup_versions
-                              WHERE project_id = ${input.projectId})
-              AND (current_definition_hash IS NOT NULL
-                   OR definition_problem_json IS NOT ${problemsJson})
+              AND definition_problem_json IS NOT ${problemsJson}
             RETURNING project_id
           `;
-          if (changed.length === 0)
-            yield* sql`
-              UPDATE factory_projects SET definition_checked_at = ${at}
-              WHERE project_id = ${input.projectId}
-            `;
           return changed.length > 0;
         }),
       );

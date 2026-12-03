@@ -7,6 +7,7 @@ import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Path from "effect/Path";
+import * as SqlClient from "effect/sql/SqlClient";
 import { ChildProcess, ChildProcessSpawner } from "effect/process";
 
 import * as VcsProcess from "../vcs/VcsProcess.ts";
@@ -277,6 +278,90 @@ it.live("each save is a version with its author and diff, and any earlier one co
           repository: { status: "", sameHead: true },
         },
       );
+
+      // README.md is outside the version a task pins, yet each entry keeps its own and a return
+      // brings it back.
+      const readme = (text: string) =>
+        definitions
+          .read(shop.location)
+          .pipe(
+            Effect.flatMap((read) =>
+              definitions.save(
+                shop.location,
+                { baseSetupHash: read.setupHash, changes: [{ path: "README.md", content: text }] },
+                owner,
+              ),
+            ),
+          );
+      const readmeA = yield* readme("A\n");
+      yield* readme("B\n");
+      const entryA = (yield* definitions.history(shop.location)).entries[1]!;
+      const back = yield* definitions.restore(
+        shop.location,
+        {
+          number: entryA.number,
+          baseSetupHash: (yield* definitions.read(shop.location)).setupHash,
+        },
+        owner,
+      );
+      const readmeNow = (yield* definitions.read(shop.location)).files.find(
+        (file) => file.path === "README.md",
+      )?.content;
+      assert.deepStrictEqual(
+        {
+          sameVersion: back.current?.hash === readmeA.current?.hash,
+          readmeNow,
+          kinds: (yield* definitions.history(shop.location)).entries
+            .slice(0, 3)
+            .map((entry) => entry.kind),
+        },
+        { sameVersion: true, readmeNow: "A\n", kinds: ["restore", "save", "save"] },
+      );
+    }).pipe(Effect.provide(services));
+  }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
+);
+
+it.live("an upgraded project whose folder no longer imports keeps the version it ran with", () =>
+  Effect.gen(function* () {
+    const { services, checkout, fileSystem, path } = yield* setup();
+    const shop = yield* checkout("shop", VALID);
+    yield* Effect.gen(function* () {
+      const definitions = yield* FactoryDefinitions.FactoryDefinitions;
+      const sql = yield* SqlClient.SqlClient;
+      yield* enable(shop.project);
+      // As a database from before the setup was stored leaves it: a current version, the files a
+      // task froze when it started under it, and no history.
+      const working = yield* definitions.read(shop.location);
+      const hash = working.current!.hash;
+      const [frozen] = yield* sql<{ readonly files_json: string }>`
+        SELECT files_json FROM factory_definition_files WHERE hash LIKE 'setup:%'
+      `;
+      yield* sql`DELETE FROM factory_setup_versions`;
+      yield* sql`
+        INSERT INTO factory_definition_files (project_id, hash, files_json, created_at)
+        VALUES (${shop.project.projectId}, ${hash}, ${frozen!.files_json}, '2026-01-01T00:00:00Z')
+      `;
+      yield* fileSystem.writeFileString(
+        path.join(shop.root, ".factory", "workflows", "default.yaml"),
+        "start: nowhere\n",
+      );
+
+      const read = yield* definitions.read(shop.location);
+      assert.deepStrictEqual(
+        {
+          current: read.current?.hash === hash,
+          files: read.files.map((file) => file.path),
+          history: (yield* definitions.history(shop.location)).entries.map((entry) => [
+            entry.kind,
+            entry.actor,
+          ]),
+        },
+        {
+          current: true,
+          files: working.files.map((file) => file.path),
+          history: [["import", "factory"]],
+        },
+      );
     }).pipe(Effect.provide(services));
   }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
 );
@@ -311,6 +396,16 @@ it.live("an invalid save, a stale base and a path out of the setup store nothing
           { path: "agents/builder.md", content: "y" },
         ]),
       );
+      // Paths no disk could hold at once: a file that is also a folder, and a case-only twin.
+      const fileAndFolder = yield* reasonOf(
+        save([
+          { path: "skills/notes", content: "x" },
+          { path: "skills/notes/SKILL.md", content: "y" },
+        ]),
+      );
+      const caseTwin = yield* reasonOf(
+        save([{ path: "agents/Builder.md", content: VALID["agents/builder.md"]! }]),
+      );
       const after = yield* definitions.read(shop.location);
 
       assert.deepStrictEqual(
@@ -320,6 +415,8 @@ it.live("an invalid save, a stale base and a path out of the setup store nothing
           stale,
           outside,
           twice,
+          fileAndFolder,
+          caseTwin,
           unchanged: [after.setupHash === setupHash, after.current?.ordinal],
           history: (yield* definitions.history(shop.location)).entries.length,
         },
@@ -334,6 +431,8 @@ it.live("an invalid save, a stale base and a path out of the setup store nothing
           stale: "save-conflict",
           outside: "invalid-input",
           twice: "invalid-input",
+          fileAndFolder: "invalid-input",
+          caseTwin: "invalid-input",
           unchanged: [true, 1],
           history: 1,
         },
@@ -496,7 +595,7 @@ it.live("a starter is stored for a project with no setup, writes nothing, and ne
           problems,
         },
         {
-          refusals: ["save-conflict", "save-conflict", "save-conflict", "setup-problem"],
+          refusals: ["setup-problem", "setup-problem", "setup-problem", "setup-problem"],
           file: "mine\n",
           empty: [],
           goneCreated: false,

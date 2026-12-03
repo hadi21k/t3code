@@ -46,8 +46,8 @@ const modelOf = (value: unknown): ModelDraft | null => {
 };
 
 /**
- * Personal overrides: kept in this instance's project settings and never written to the
- * repository. They change models and only make the factory stricter.
+ * Personal overrides: kept in this instance's project settings, never in the project's setup or
+ * its exports. They change models and only make the factory stricter.
  */
 export function FactoryOverridesPanel({
   environmentId,
@@ -96,7 +96,7 @@ export function FactoryOverridesPanel({
   // Rows and names come from the version new tasks start with, as the server checks them.
   const agents = effective.agents;
   const filesByAgent = new Map(factoryAgentsOf(data.files).map((agent) => [agent.name, agent]));
-  // Options come from the repository's own cap, so a saved override can always be changed back.
+  // Options come from the setup's own cap, so a saved override can always be changed back.
   const repositoryCap = effective.repositoryMaxRuntimeMode;
   const lowerModes = FACTORY_RUNTIME_MODES.slice(
     0,
@@ -165,7 +165,7 @@ export function FactoryOverridesPanel({
     >
       <p className="text-muted-foreground">
         <T>
-          These settings stay on this instance and are never written to the repository, so
+          These settings stay on this instance and are never part of the setup or its exports, so
           colleagues never get them. They may change models and make the factory stricter, never
           looser. New tasks start with them; running tasks keep what they started with.
         </T>
@@ -206,16 +206,16 @@ export function FactoryOverridesPanel({
               title={<span className="font-mono">{agent.name}</span>}
               description={
                 repository?.model
-                  ? gt("Repository: {model}", { model: repository.model })
-                  : gt("Repository: project default")
+                  ? gt("Setup: {model}", { model: repository.model })
+                  : gt("Setup: project default")
               }
               control={
                 <FactoryModelPicker
                   environmentId={environmentId}
                   projectId={projectId}
                   value={override}
-                  emptyLabel={gt("Same as the repository")}
-                  resetLabel={gt("Use the repository's model for {agent}", {
+                  emptyLabel={gt("Same as the setup")}
+                  resetLabel={gt("Use the setup's model for {agent}", {
                     agent: agent.name,
                   })}
                   ariaLabel={gt("Model for {agent} on this instance", { agent: agent.name })}
@@ -237,14 +237,14 @@ export function FactoryOverridesPanel({
               <SettingsRow
                 key={gate.stage}
                 title={gate.title}
-                description={gt("On in the repository. It can't be switched off here.")}
+                description={gt("On in the setup. It can't be switched off here.")}
                 control={<Switch checked disabled aria-label={gate.title} />}
               />
             ) : (
               <SettingsRow
                 key={gate.stage}
                 title={gate.title}
-                description={gt("Off in the repository. Switch it on for tasks here.")}
+                description={gt("Off in the setup. Switch it on for tasks here.")}
                 control={
                   <Switch
                     checked={gates.has(gate.stage)}
@@ -276,11 +276,11 @@ export function FactoryOverridesPanel({
             >
               <SelectTrigger size="sm" aria-label={gt("Permission cap")}>
                 <SelectValue>
-                  {maxMode === "" ? gt("Same as the repository") : modeLabel(maxMode, resolve)}
+                  {maxMode === "" ? gt("Same as the setup") : modeLabel(maxMode, resolve)}
                 </SelectValue>
               </SelectTrigger>
               <SelectPopup align="end" alignItemWithTrigger={false}>
-                <SelectItem value="">{gt("Same as the repository")}</SelectItem>
+                <SelectItem value="">{gt("Same as the setup")}</SelectItem>
                 {lowerModes.map((mode) => (
                   <SelectItem key={mode.id} value={mode.id}>
                     {resolve(mode.label)}

@@ -14,7 +14,7 @@ import {
   RotateCwIcon,
   TriangleAlertIcon,
 } from "lucide-react";
-import { lazy, Suspense, useState } from "react";
+import { lazy, type ReactNode, Suspense, useState } from "react";
 
 import { WorkspaceBreadcrumbText } from "~/components/WorkspaceBreadcrumb";
 import { Alert, AlertAction, AlertDescription, AlertTitle } from "~/components/ui/alert";
@@ -239,6 +239,16 @@ function FactorySetup({
             setChosenFile(path);
           }}
           onReload={definition.refresh}
+          importAction={
+            <FactorySetupImportButton
+              environmentId={environmentId}
+              projectId={projectId}
+              baseSetupHash={data.setupHash}
+              disabled={readOnly}
+              size="xs"
+              onImported={reload}
+            />
+          }
         />
         {definition.error === null ? null : (
           <Alert variant="error">
@@ -385,6 +395,7 @@ function SetupHeader({
   reviewChecks,
   onReviewChecks,
   onReload,
+  importAction,
 }: {
   readonly data: FactoryDefinitionReadResult;
   readonly tab: SetupTab;
@@ -394,6 +405,8 @@ function SetupHeader({
   /** Opens a checks file, by its path in the setup. */
   readonly onReviewChecks: (path: string) => void;
   readonly onReload: () => void;
+  /** Offered beside Reload while a folder can't be imported: a file is the other way in. */
+  readonly importAction: ReactNode;
 }) {
   const gt = useGT();
   const firstError = data.problems.find((problem) => problem.severity === "error");
@@ -477,6 +490,7 @@ function SetupHeader({
                 <RotateCwIcon />
                 <T>Reload</T>
               </Button>
+              {importAction}
             </AlertAction>
           )}
         </Alert>

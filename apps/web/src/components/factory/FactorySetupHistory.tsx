@@ -35,6 +35,8 @@ import {
 } from "./factorySetupFile.logic";
 import { factoryFailureToast } from "./factoryToast";
 
+const DIFFS_AT_ONCE = 5;
+
 /** How a version became current; an import is the factory's own, every other kind the owner's. */
 const HOW = {
   import: msg("Imported by the factory from the project's {folder} folder"),
@@ -50,12 +52,14 @@ export function FactorySetupImportButton({
   projectId,
   baseSetupHash,
   disabled,
+  size = "sm",
   onImported,
 }: {
   readonly environmentId: EnvironmentId;
   readonly projectId: ProjectId;
   readonly baseSetupHash: string;
   readonly disabled: boolean;
+  readonly size?: "xs" | "sm";
   readonly onImported: () => void;
 }) {
   const gt = useGT();
@@ -120,7 +124,7 @@ export function FactorySetupImportButton({
       />
       <Button
         variant="outline"
-        size="sm"
+        size={size}
         disabled={disabled || !allowed || busy}
         onClick={() => input.current?.click()}
       >
@@ -308,6 +312,7 @@ export function FactorySetupHistory({
       </SettingsSection>
       {shown === undefined ? null : (
         <FactorySetupVersionChanges
+          key={shown.number}
           environmentId={environmentId}
           projectId={projectId}
           entry={shown}
@@ -331,8 +336,11 @@ function FactorySetupVersionChanges({
   const version = useEnvironmentQuery(
     factory.definitionVersion({ environmentId, input: { projectId, number: entry.number } }),
   );
+  // A first version adds every file; diffs are drawn a few at a time so a large setup stays light.
+  const [shown, setShown] = useState(DIFFS_AT_ONCE);
   const data = version.data;
   const changes = data === null ? [] : factorySetupChanges(data.previousFiles, data.files);
+  const more = Math.min(DIFFS_AT_ONCE, changes.length - shown);
   const title = gt("Changes in version {ordinal}", { ordinal: entry.version.ordinal });
   return (
     <SettingsSection title={title} variant="plain">
@@ -353,7 +361,7 @@ function FactorySetupVersionChanges({
         </p>
       ) : (
         <div className="flex flex-col gap-3">
-          {changes.map((change) => (
+          {changes.slice(0, shown).map((change) => (
             <div
               key={change.path}
               className="overflow-auto rounded-lg border text-xs"
@@ -373,6 +381,18 @@ function FactorySetupVersionChanges({
               />
             </div>
           ))}
+          {more > 0 ? (
+            <Button
+              variant="outline"
+              size="sm"
+              className="self-start"
+              onClick={() => setShown((count) => count + DIFFS_AT_ONCE)}
+            >
+              {gt("{count, plural, =1 {Show the next file} other {Show the next {count} files}}", {
+                count: more,
+              })}
+            </Button>
+          ) : null}
         </div>
       )}
     </SettingsSection>

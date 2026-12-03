@@ -346,8 +346,8 @@ const yamlText = (text: string) =>
 const factoryYaml = (project: FactoryStarterProject): string => {
   const guides = AGENT_GUIDES.filter((file) => project.rootFiles.has(file));
   return `# Software Factory definition for this project.
-# Edited in the app's factory setup screens or by hand; both are validated the
-# same way. Saves from the app are left uncommitted for you to review.
+# Kept by T3 Code, not in the repository, and edited in the setup screens. Every
+# save is checked and becomes a version you can see and return to in History.
 
 format: 1
 

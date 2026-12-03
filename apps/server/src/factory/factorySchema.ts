@@ -228,12 +228,14 @@ const step003FactoryTaskAttachments = Effect.gen(function* () {
 const step004FactoryStoredSetup = Effect.gen(function* () {
   const sql = yield* SqlClient.SqlClient;
   // The setup is the application's own (D50): each time a version becomes current, who made it so
-  // and how. The newest row is the current version; its files are in factory_definition_files.
+  // and how. The newest row is the current version. `hash` is the version a task pins; its files
+  // are in factory_definition_files under `files_hash`, which also counts README.md.
   yield* sql`
     CREATE TABLE factory_setup_versions (
       project_id TEXT NOT NULL REFERENCES factory_projects(project_id) ON DELETE CASCADE,
       number INTEGER NOT NULL CHECK (number >= 1),
       hash TEXT NOT NULL,
+      files_hash TEXT NOT NULL,
       kind TEXT NOT NULL CHECK (kind IN ('import', 'starter', 'save', 'restore', 'file')),
       actor TEXT NOT NULL CHECK (actor IN ('owner', 'factory')),
       actor_session TEXT,
