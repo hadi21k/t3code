@@ -12,6 +12,7 @@ import { ChildProcess, ChildProcessSpawner } from "effect/process";
 import * as VcsProcess from "../vcs/VcsProcess.ts";
 import { factoryFolderHash } from "./FactoryDefinition.ts";
 import * as FactoryDefinitions from "./FactoryDefinitions.ts";
+import type { FactoryProjectContext } from "./FactoryBoard.ts";
 import * as FactoryStore from "./FactoryStore.ts";
 import * as FactoryTasks from "./FactoryTasks.ts";
 
@@ -87,7 +88,7 @@ const setup = Effect.fn("setup")(function* () {
   return { services, checkout, home, fileSystem, path };
 });
 
-const enable = (project: FactoryTasks.FactoryProjectContext) =>
+const enable = (project: FactoryProjectContext) =>
   FactoryTasks.FactoryTasks.pipe(
     Effect.flatMap((tasks) =>
       tasks.enableProject(
