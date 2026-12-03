@@ -3320,10 +3320,7 @@
     {
       "t": "span",
       "i": 2,
-      "c": [
-        " ",
-        "no computador que abriu esta página"
-      ]
+      "c": [" ", "no computador que abriu esta página"]
     }
   ],
   "b2d53b4d1d48fbef": [
@@ -3335,10 +3332,7 @@
     {
       "t": "span",
       "i": 2,
-      "c": [
-        " ",
-        "· quem executar recebe este acesso"
-      ]
+      "c": [" ", "· quem executar recebe este acesso"]
     }
   ],
   "c54cc9c75db9dc58": "Aprove apenas um login que você acabou de iniciar.",
@@ -6315,13 +6309,14 @@
   "e5b25e213abf1a2b": "Nova ferramenta",
   "b01398c25b945791": "Os agentes da fábrica dos projetos que a usam a encontram por esta descrição. As chaves dela ficam neste servidor.",
   "4074828697d8d4a6": "Como os agentes a chamam",
+  "bf1988f006bdd9b6": "ex.: wiki",
   "025c1bd0abcb3f33": "O que ela faz",
-  "baa5484942d84a7f": "Pesquisa a wiki do projeto",
+  "da5ceb8c37801113": "ex.: Pesquisa a wiki do projeto",
   "44bbcfd33b751bd6": "Endereço",
   "a1b2b38b1dd0bd20": "Comando ou endereço",
   "7c8c09679a49ed00": "Sistemas que ela alcança",
   "3f07f335ee792fb1": "Separados por vírgulas",
-  "9bd8ab4f8f4e9e6a": "GitHub, Grafana",
+  "cdb4e326d1bd92bd": "ex.: GitHub, Grafana",
   "1ae56f8bd083d1fc": "Uma ferramenta que alcança a produção só lê: qualquer alteração lá é sua.",
   "d7c5fffbc9708948": "Só os agentes a quem um projeto a concede a recebem. Ferramentas somente leitura alcançam todos os agentes.",
   "f364a7131b402de3": "Dê a ela chaves sem permissão de escrita. Os agentes só leem a produção.",

@@ -3320,10 +3320,7 @@
     {
       "t": "span",
       "i": 2,
-      "c": [
-        " ",
-        "sur l’ordinateur qui a ouvert cette page"
-      ]
+      "c": [" ", "sur l’ordinateur qui a ouvert cette page"]
     }
   ],
   "b2d53b4d1d48fbef": [
@@ -3335,10 +3332,7 @@
     {
       "t": "span",
       "i": 2,
-      "c": [
-        " ",
-        "· quiconque l’exécute obtient cet accès"
-      ]
+      "c": [" ", "· quiconque l’exécute obtient cet accès"]
     }
   ],
   "c54cc9c75db9dc58": "N’approuvez qu’une connexion que vous venez de lancer.",
@@ -6316,13 +6310,14 @@
   "e5b25e213abf1a2b": "Nouvel outil",
   "b01398c25b945791": "Les agents de la factory des projets qui l'utilisent le trouvent grâce à cette description. Ses clés restent sur ce serveur.",
   "4074828697d8d4a6": "Comment les agents l'appellent",
+  "bf1988f006bdd9b6": "ex. wiki",
   "025c1bd0abcb3f33": "Ce qu'il fait",
-  "baa5484942d84a7f": "Recherche dans le wiki du projet",
+  "da5ceb8c37801113": "ex. Recherche dans le wiki du projet",
   "44bbcfd33b751bd6": "Adresse",
   "a1b2b38b1dd0bd20": "Commande ou adresse",
   "7c8c09679a49ed00": "Systèmes qu'il atteint",
   "3f07f335ee792fb1": "Séparés par des virgules",
-  "9bd8ab4f8f4e9e6a": "GitHub, Grafana",
+  "cdb4e326d1bd92bd": "ex. GitHub, Grafana",
   "1ae56f8bd083d1fc": "Un outil qui atteint la production ne fait que lire : toute modification y est à votre charge.",
   "d7c5fffbc9708948": "Seuls les agents auxquels un projet l'accorde le reçoivent. Les outils en lecture seule atteignent tous les agents.",
   "f364a7131b402de3": "Donnez-lui des clés sans droit d'écriture. Les agents ne font que lire la production.",

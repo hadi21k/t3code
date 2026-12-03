@@ -3320,10 +3320,7 @@
     {
       "t": "span",
       "i": 2,
-      "c": [
-        " ",
-        "na komputerze, który otworzył tę stronę"
-      ]
+      "c": [" ", "na komputerze, który otworzył tę stronę"]
     }
   ],
   "b2d53b4d1d48fbef": [
@@ -3335,10 +3332,7 @@
     {
       "t": "span",
       "i": 2,
-      "c": [
-        " ",
-        "· dostęp otrzymuje każdy, kto go uruchamia"
-      ]
+      "c": [" ", "· dostęp otrzymuje każdy, kto go uruchamia"]
     }
   ],
   "c54cc9c75db9dc58": "Zatwierdzaj tylko logowanie, które właśnie rozpocząłeś.",
@@ -6317,13 +6311,14 @@
   "e5b25e213abf1a2b": "Nowe narzędzie",
   "b01398c25b945791": "Agenci fabryki w projektach, które go używają, znajdują je po tym opisie. Jego klucze zostają na tym serwerze.",
   "4074828697d8d4a6": "Jak agenci go wywołują",
+  "bf1988f006bdd9b6": "np. wiki",
   "025c1bd0abcb3f33": "Co robi",
-  "baa5484942d84a7f": "Przeszukuje wiki projektu",
+  "da5ceb8c37801113": "np. Przeszukuje wiki projektu",
   "44bbcfd33b751bd6": "Adres",
   "a1b2b38b1dd0bd20": "Polecenie lub adres",
   "7c8c09679a49ed00": "Systemy, do których sięga",
   "3f07f335ee792fb1": "Oddzielone przecinkami",
-  "9bd8ab4f8f4e9e6a": "GitHub, Grafana",
+  "cdb4e326d1bd92bd": "np. GitHub, Grafana",
   "1ae56f8bd083d1fc": "Narzędzie sięgające do produkcji tylko czyta: zmiany tam należą do Ciebie.",
   "d7c5fffbc9708948": "Dostają je tylko agenci, którym projekt je przyznaje. Narzędzia tylko do odczytu trafiają do każdego agenta.",
   "f364a7131b402de3": "Daj mu klucze bez prawa zapisu. Agenci tylko czytają produkcję.",

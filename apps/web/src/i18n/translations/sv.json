@@ -3320,10 +3320,7 @@
     {
       "t": "span",
       "i": 2,
-      "c": [
-        " ",
-        "på datorn som öppnade den här sidan"
-      ]
+      "c": [" ", "på datorn som öppnade den här sidan"]
     }
   ],
   "b2d53b4d1d48fbef": [
@@ -3335,10 +3332,7 @@
     {
       "t": "span",
       "i": 2,
-      "c": [
-        " ",
-        "· den som kör den får den här åtkomsten"
-      ]
+      "c": [" ", "· den som kör den får den här åtkomsten"]
     }
   ],
   "c54cc9c75db9dc58": "Godkänn bara en inloggning som du själv precis har startat.",
@@ -6316,13 +6310,14 @@
   "e5b25e213abf1a2b": "Nytt verktyg",
   "b01398c25b945791": "Fabrikens agenter i projekt som använder det hittar det via den här beskrivningen. Dess nycklar stannar på den här servern.",
   "4074828697d8d4a6": "Hur agenter anropar det",
+  "bf1988f006bdd9b6": "t.ex. wiki",
   "025c1bd0abcb3f33": "Vad det gör",
-  "baa5484942d84a7f": "Söker i projektets wiki",
+  "da5ceb8c37801113": "t.ex. Söker i projektets wiki",
   "44bbcfd33b751bd6": "Adress",
   "a1b2b38b1dd0bd20": "Kommando eller adress",
   "7c8c09679a49ed00": "System det når",
   "3f07f335ee792fb1": "Avgränsade med kommatecken",
-  "9bd8ab4f8f4e9e6a": "GitHub, Grafana",
+  "cdb4e326d1bd92bd": "t.ex. GitHub, Grafana",
   "1ae56f8bd083d1fc": "Ett verktyg som når produktion läser bara: ändringar där gör du själv.",
   "d7c5fffbc9708948": "Bara de agenter som ett projekt tilldelar det får det. Skrivskyddade verktyg når alla agenter.",
   "f364a7131b402de3": "Ge det nycklar som inte kan skriva. Agenter läser bara produktion.",

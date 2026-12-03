@@ -3321,10 +3321,7 @@
     {
       "t": "span",
       "i": 2,
-      "c": [
-        " ",
-        "auf dem Computer, der diese Seite geöffnet hat"
-      ]
+      "c": [" ", "auf dem Computer, der diese Seite geöffnet hat"]
     }
   ],
   "b2d53b4d1d48fbef": [
@@ -3336,10 +3333,7 @@
     {
       "t": "span",
       "i": 2,
-      "c": [
-        " ",
-        "· wer es ausführt, erhält diesen Zugriff"
-      ]
+      "c": [" ", "· wer es ausführt, erhält diesen Zugriff"]
     }
   ],
   "c54cc9c75db9dc58": "Genehmige nur eine Anmeldung, die du gerade selbst gestartet hast.",
@@ -6316,13 +6310,14 @@
   "e5b25e213abf1a2b": "Neues Werkzeug",
   "b01398c25b945791": "Factory-Agenten von Projekten, die es nutzen, finden es anhand dieser Beschreibung. Die Schlüssel bleiben auf diesem Server.",
   "4074828697d8d4a6": "Wie Agenten es aufrufen",
+  "bf1988f006bdd9b6": "z. B. wiki",
   "025c1bd0abcb3f33": "Was es tut",
-  "baa5484942d84a7f": "Durchsucht das Projekt-Wiki",
+  "da5ceb8c37801113": "z. B. Durchsucht das Projekt-Wiki",
   "44bbcfd33b751bd6": "Adresse",
   "a1b2b38b1dd0bd20": "Befehl oder Adresse",
   "7c8c09679a49ed00": "Systeme, auf die es zugreift",
   "3f07f335ee792fb1": "Durch Kommas getrennt",
-  "9bd8ab4f8f4e9e6a": "GitHub, Grafana",
+  "cdb4e326d1bd92bd": "z. B. GitHub, Grafana",
   "1ae56f8bd083d1fc": "Ein Werkzeug mit Zugriff auf die Produktion liest nur: Änderungen dort nimmst du selbst vor.",
   "d7c5fffbc9708948": "Nur die Agenten, denen ein Projekt es freigibt, bekommen es. Schreibgeschützte Werkzeuge erreichen jeden Agenten.",
   "f364a7131b402de3": "Gib ihm Schlüssel ohne Schreibrechte. Agenten lesen die Produktion nur.",

@@ -3320,10 +3320,7 @@
     {
       "t": "span",
       "i": 2,
-      "c": [
-        " ",
-        "en el ordenador que abrió esta página"
-      ]
+      "c": [" ", "en el ordenador que abrió esta página"]
     }
   ],
   "b2d53b4d1d48fbef": [
@@ -3335,10 +3332,7 @@
     {
       "t": "span",
       "i": 2,
-      "c": [
-        " ",
-        "· quien lo ejecute obtiene este acceso"
-      ]
+      "c": [" ", "· quien lo ejecute obtiene este acceso"]
     }
   ],
   "c54cc9c75db9dc58": "Aprueba solo un inicio de sesión que acabes de iniciar.",
@@ -6315,13 +6309,14 @@
   "e5b25e213abf1a2b": "Nueva herramienta",
   "b01398c25b945791": "Los agentes de la factoría de los proyectos que la usan la encuentran por esta descripción. Sus claves permanecen en este servidor.",
   "4074828697d8d4a6": "Cómo la llaman los agentes",
+  "bf1988f006bdd9b6": "p. ej., wiki",
   "025c1bd0abcb3f33": "Qué hace",
-  "baa5484942d84a7f": "Busca en la wiki del proyecto",
+  "da5ceb8c37801113": "p. ej., Busca en la wiki del proyecto",
   "44bbcfd33b751bd6": "Dirección",
   "a1b2b38b1dd0bd20": "Comando o dirección",
   "7c8c09679a49ed00": "Sistemas a los que llega",
   "3f07f335ee792fb1": "Separados por comas",
-  "9bd8ab4f8f4e9e6a": "GitHub, Grafana",
+  "cdb4e326d1bd92bd": "p. ej., GitHub, Grafana",
   "1ae56f8bd083d1fc": "Una herramienta que llega a producción solo lee: los cambios ahí los haces tú.",
   "d7c5fffbc9708948": "Solo la reciben los agentes a los que un proyecto se la concede. Las herramientas de solo lectura llegan a todos los agentes.",
   "f364a7131b402de3": "Dale claves sin permiso de escritura. Los agentes solo leen producción.",
