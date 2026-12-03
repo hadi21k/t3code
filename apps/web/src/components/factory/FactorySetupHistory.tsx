@@ -36,6 +36,8 @@ import {
   readFactorySetupExport,
 } from "./factorySetupFile.logic";
 import { factoryFailureToast } from "./factoryToast";
+import { useFactoryRoom } from "./FactoryToolRoom";
+import { factoryToolKeysToSet } from "./factoryToolRoom.logic";
 
 /** How a version became current; an import or a kept version is the factory's, the rest the owner's. */
 const HOW = {
@@ -75,10 +77,11 @@ export function FactorySetupImportButton({
   });
   const input = useRef<HTMLInputElement>(null);
   const [busy, setBusy] = useState(false);
+  const { room, save: saveRoom } = useFactoryRoom(environmentId, projectId);
 
   const importFile = async (file: File) => {
-    const files = readFactorySetupExport(await file.text());
-    if (files === null) {
+    const exported = readFactorySetupExport(await file.text());
+    if (exported === null) {
       factoryFailureToast(
         gt("Could not import the setup"),
         gt("{name} is not a factory setup exported from T3 Code.", { name: file.name }),
@@ -88,7 +91,7 @@ export function FactorySetupImportButton({
     setBusy(true);
     const result = await importDefinition({
       environmentId,
-      input: { requestId: newFactoryRequestId(), projectId, baseSetupHash, files },
+      input: { requestId: newFactoryRequestId(), projectId, baseSetupHash, files: exported.files },
     });
     setBusy(false);
     if (result._tag === "Failure") {
@@ -105,12 +108,24 @@ export function FactorySetupImportButton({
       );
       return;
     }
+    // The file's tools join the project's room without their keys' values.
+    const tools = exported.tools ?? {};
+    const keysToSet = Object.entries(tools).flatMap(([name, tool]) =>
+      factoryToolKeysToSet(tool).map((key) => `${name} ${key}`),
+    );
+    const toolsSaved =
+      Object.keys(tools).length === 0 ? true : await saveRoom({ ...room, ...tools });
     toastManager.add({
       type: "success",
       title: gt("Setup imported"),
-      description: result.value.current
-        ? gt("New tasks start with the imported setup.")
-        : undefined,
+      description:
+        toolsSaved && keysToSet.length > 0
+          ? gt("Set these keys in its Tool Room before agents can use them: {keys}", {
+              keys: keysToSet.join(", "),
+            })
+          : result.value.current
+            ? gt("New tasks start with the imported setup.")
+            : undefined,
     });
     onImported();
   };
@@ -163,6 +178,7 @@ export function FactorySetupHistory({
 }) {
   const gt = useGT();
   const m = useMessages();
+  const { room } = useFactoryRoom(environmentId, projectId);
   const history = useFactoryQuery(
     factory.definitionHistory({ environmentId, input: { projectId } }),
   );
@@ -217,7 +233,7 @@ export function FactorySetupHistory({
   };
 
   const exportSetup = () => {
-    const blob = new Blob([factorySetupExportOf(files)], { type: "application/json" });
+    const blob = new Blob([factorySetupExportOf(files, room)], { type: "application/json" });
     const url = URL.createObjectURL(blob);
     const anchor = document.createElement("a");
     anchor.href = url;

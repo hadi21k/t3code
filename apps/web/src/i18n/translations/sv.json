@@ -3320,7 +3320,10 @@
     {
       "t": "span",
       "i": 2,
-      "c": [" ", "på datorn som öppnade den här sidan"]
+      "c": [
+        " ",
+        "på datorn som öppnade den här sidan"
+      ]
     }
   ],
   "b2d53b4d1d48fbef": [
@@ -3332,7 +3335,10 @@
     {
       "t": "span",
       "i": 2,
-      "c": [" ", "· den som kör den får den här åtkomsten"]
+      "c": [
+        " ",
+        "· den som kör den får den här åtkomsten"
+      ]
     }
   ],
   "c54cc9c75db9dc58": "Godkänn bara en inloggning som du själv precis har startat.",
@@ -6029,6 +6035,7 @@
   "b76364668f387c78": "{name} är ingen fabriksuppsättning som exporterats från T3 Code.",
   "cd2e3cef81abdb1e": "Konfigurationen i filen fungerar inte.",
   "234e9f9f9926a874": "Uppsättningen importerades",
+  "5b975b59361c7024": "Ange dessa nycklar i dess Verktygsrum innan agenter kan använda det: {keys}",
   "cf15b57492392739": "Nya uppgifter startar med den importerade uppsättningen.",
   "863e67dea03232d2": "Det gick inte att återgå till version {number}",
   "49fa2ddc00f42c4a": "Uppsättningen har ändrats sedan sidan läste in den. Läs in igen och försök sedan på nytt.",
@@ -6140,15 +6147,6 @@
   "833b937d32334d29": "10 minuter",
   "36996e84011eec18": "Miljövariabler",
   "a79b1aa47563e792": "En per rad, som NAMN=värde",
-  "0246f296a9647801": "Verktyg",
-  "7ba5eb27774c8c18": "Verktygsrummet har inga verktyg än",
-  "9ccd3d1a4536274f": "Lägg till verktyg i Inställningar > Fabrik utan något valt projekt; då kan det här projektet använda dem.",
-  "d5720da9c7a7c9d3": "Finns inte längre i verktygsrummet, så ingen agent får det.",
-  "82bd7d9c55d54b55": "Alla agenter i det här projektet får det.",
-  "37e1fa788f5d11ba": "Ingen agent har fått det ännu.",
-  "1feee602ebf5bf33": "Tilldelat {agents}",
-  "fa2bd0ed21369184": "Agenter med tillgång till {name}",
-  "86abcddce1c25e54": "Använd {name} i det här projektet",
   "73275f1bdebeb351": "Varje agent får den",
   "65e429c03667f4eb": "Ingen agent använder den",
   "d788a8c8d2e04727": "Används av {agents}",
@@ -6305,19 +6303,20 @@
   "3b8c40c691db4888": "Kan ändra saker",
   "4dde9c4364432a7b": "Når produktion",
   "4b8e1921409eff5a": "Når {systems}",
-  "8c9a764e5c5a504e": "Ta bort {name} från verktygsrummet? Fabrikens agenter slutar få det. Dess MCP-server finns kvar på den här servern.",
-  "4e1ff7d1f4ea006c": "Ta bort {name} från verktygsrummet? Fabrikens agenter slutar få det, och dess nycklar raderas.",
+  "9e8c7e7d16caffff": "Det gick inte att spara Verktygsrummet",
+  "cde8b1ad99afeb34": "Ta bort {name} från det här projektets Verktygsrum? Dess agenter slutar få det, och dess nycklar raderas.",
   "05f460c7fbaae819": "Verktygsrum",
-  "a171b409bb2e0bbe": "Varje server har sitt eget verktygsrum",
-  "03b21538ca395910": "Välj en miljö för att se och ändra dess verktyg.",
   "ce62ebf657c68132": "Inga verktyg än",
-  "9c727dbd81e4147b": "Lägg till ett verktyg en gång, beskriv vad det gör och om det kan ändra något, så får varje projekt som väljer det.",
-  "cb2cd383eaa42d49": "En MCP-server på den här servern som fabrikens agenter inte hittar än.",
-  "0c5c7324570d7ab5": "Dess MCP-server finns inte längre i den här serverns inställningar, så ingen agent får det.",
+  "a37f9228af152030": "Lägg till de verktyg som det här projektets agenter får använda, och ange vad varje verktyg gör och om det kan ändra något. De stannar hos det här projektet.",
+  "43e4c5698980c5d8": "Ingen agent får det förrän det är åtgärdat: öppna Redigera för att se vad som är fel.",
+  "82bd7d9c55d54b55": "Alla agenter i det här projektet får det.",
+  "37e1fa788f5d11ba": "Ingen agent har fått det ännu.",
+  "1feee602ebf5bf33": "Tilldelat {agents}",
+  "10ce0a4e2ed9e9d9": "Ange dess nycklar innan agenter kan använda det: {keys}",
+  "fa2bd0ed21369184": "Agenter med tillgång till {name}",
   "a23f6a80bc8334c5": "Åtgärder för {name}",
-  "bc0d67457f36e4b9": "Beskriv {name}",
   "e5b25e213abf1a2b": "Nytt verktyg",
-  "b01398c25b945791": "Fabrikens agenter i projekt som använder det hittar det via den här beskrivningen. Dess nycklar stannar på den här servern.",
+  "969bb805275661f8": "Det här projektets fabriksagenter hittar det via den här beskrivningen. Den och dess nycklar stannar hos det här projektet.",
   "4074828697d8d4a6": "Hur agenter anropar det",
   "bf1988f006bdd9b6": "t.ex. wiki",
   "025c1bd0abcb3f33": "Vad det gör",
@@ -6339,7 +6338,6 @@
   "8ebf2bb61a36ae16": "Spara verktyg",
   "d62017442fe543ae": "Lägg till verktyg",
   "0030f6bc9b9ed633": "Nytt verktyg",
-  "7c87d05384c650e4": "Beskriv",
   "f5b66c481aa3e4df": "Redigera",
   "868452da2e05ca4d": "Ta bort",
   "a2261cfdb2c36c18": "Lägg till en nyckel",
@@ -6402,7 +6400,6 @@
   "5c6e6acf578abe89": "En del av konfigurationen saknas.",
   "deb2facf0af5a122": "En färdighetsfil ligger utanför sin färdighet.",
   "2e8d13de55720052": "Inget steg använder den här agenten.",
-  "820873681b4d7379": "Ett verktyg är tilldelat en agent som inte kör något steg: hjälpare använder verktygen hos agenten som startar dem, och koordinatorn får inga.",
   "8973237b5e067a29": "Inget steg kör de här kontrollerna.",
   "c84c891af2f36074": "Fabriken läser inte den här delen.",
   "55269e17c71fd721": "Den nämner en agent som konfigurationen inte har.",
@@ -6432,7 +6429,6 @@
   "984a15d8459f6336": "Använd små bokstäver, siffror, bindestreck och understreck.",
   "0d470b278aabd8f6": "Det namnet tillhör T3 Codes egen server.",
   "4f2b5e91f14f3d22": "Verktygsrummet har redan ett verktyg med det namnet.",
-  "a9fc0ae57bef898a": "Den här servern kör redan en MCP-server med det namnet. Beskriv den i stället.",
   "fc4fb1df1b4c2129": "Skriv på en rad vad det gör.",
   "c9f805abbf0ec6c1": "Ange API:ets adress.",
   "f1543b2c9df5f92a": "Ange kommandot som agenterna kör.",

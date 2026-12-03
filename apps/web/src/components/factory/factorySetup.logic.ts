@@ -194,9 +194,6 @@ const PROBLEM_TEXT: Readonly<Record<string, string>> = {
   "missing-file": msg("A part of the setup is missing."),
   "invalid-skill": msg("A skill file is outside its skill."),
   "unused-agent": msg("No stage uses this agent."),
-  "tool-grant-unused": msg(
-    "A tool is granted to an agent that runs no stage: helpers use the tools of the agent that launches them, and the coordinator gets none.",
-  ),
   "unused-check": msg("No stage runs these checks."),
   "unknown-file": msg("The factory does not read this part."),
   "unknown-agent": msg("It names an agent the setup does not have."),

@@ -3320,7 +3320,10 @@
     {
       "t": "span",
       "i": 2,
-      "c": [" ", "na komputerze, który otworzył tę stronę"]
+      "c": [
+        " ",
+        "na komputerze, który otworzył tę stronę"
+      ]
     }
   ],
   "b2d53b4d1d48fbef": [
@@ -3332,7 +3335,10 @@
     {
       "t": "span",
       "i": 2,
-      "c": [" ", "· dostęp otrzymuje każdy, kto go uruchamia"]
+      "c": [
+        " ",
+        "· dostęp otrzymuje każdy, kto go uruchamia"
+      ]
     }
   ],
   "c54cc9c75db9dc58": "Zatwierdzaj tylko logowanie, które właśnie rozpocząłeś.",
@@ -6030,6 +6036,7 @@
   "b76364668f387c78": "{name} nie jest konfiguracją factory wyeksportowaną z T3 Code.",
   "cd2e3cef81abdb1e": "Konfiguracja w tym pliku nie działa.",
   "234e9f9f9926a874": "Zaimportowano konfigurację",
+  "5b975b59361c7024": "Ustaw te klucze w jego Narzędziowni, zanim agenci będą mogli z niego korzystać: {keys}",
   "cf15b57492392739": "Nowe zadania zaczynają od zaimportowanej konfiguracji.",
   "863e67dea03232d2": "Nie udało się wrócić do wersji {number}",
   "49fa2ddc00f42c4a": "Konfiguracja zmieniła się od wczytania tej strony. Odśwież i spróbuj ponownie.",
@@ -6141,15 +6148,6 @@
   "833b937d32334d29": "10 minut",
   "36996e84011eec18": "Zmienne środowiskowe",
   "a79b1aa47563e792": "Po jednej w wierszu, w formacie NAZWA=wartość",
-  "0246f296a9647801": "Narzędzia",
-  "7ba5eb27774c8c18": "Narzędziownia nie ma jeszcze narzędzi",
-  "9ccd3d1a4536274f": "Dodaj narzędzia w Ustawienia > Fabryka bez wybranego projektu; ten projekt będzie mógł z nich potem korzystać.",
-  "d5720da9c7a7c9d3": "Nie ma go już w narzędziowni, więc żaden agent go nie dostaje.",
-  "82bd7d9c55d54b55": "Dostają je wszyscy agenci tego projektu.",
-  "37e1fa788f5d11ba": "Żaden agent nie ma go jeszcze przyznanego.",
-  "1feee602ebf5bf33": "Przyznane: {agents}",
-  "fa2bd0ed21369184": "Agenci z dostępem do {name}",
-  "86abcddce1c25e54": "Używaj {name} w tym projekcie",
   "73275f1bdebeb351": "Każdy agent ją dostaje",
   "65e429c03667f4eb": "Żaden agent jej nie używa",
   "d788a8c8d2e04727": "Używane przez: {agents}",
@@ -6306,19 +6304,20 @@
   "3b8c40c691db4888": "Może coś zmieniać",
   "4dde9c4364432a7b": "Sięga do produkcji",
   "4b8e1921409eff5a": "Sięga do: {systems}",
-  "8c9a764e5c5a504e": "Usunąć {name} z narzędziowni? Agenci fabryki przestaną go dostawać. Jego serwer MCP zostaje na tym serwerze.",
-  "4e1ff7d1f4ea006c": "Usunąć {name} z narzędziowni? Agenci fabryki przestaną go dostawać, a jego klucze zostaną usunięte.",
+  "9e8c7e7d16caffff": "Nie udało się zapisać Narzędziowni",
+  "cde8b1ad99afeb34": "Usunąć {name} z Narzędziowni tego projektu? Jego agenci przestaną je dostawać, a klucze zostaną usunięte.",
   "05f460c7fbaae819": "Narzędziownia",
-  "a171b409bb2e0bbe": "Każdy serwer ma własną narzędziownię",
-  "03b21538ca395910": "Wybierz jedno środowisko, aby zobaczyć i zmienić jego narzędzia.",
   "ce62ebf657c68132": "Brak narzędzi",
-  "9c727dbd81e4147b": "Dodaj narzędzie raz, napisz, co robi i czy może coś zmieniać, a dostanie je każdy projekt, który się na to zdecyduje.",
-  "cb2cd383eaa42d49": "Serwer MCP na tym serwerze, którego agenci fabryki jeszcze nie znajdują.",
-  "0c5c7324570d7ab5": "Jego serwera MCP nie ma już w ustawieniach tego serwera, więc żaden agent go nie dostaje.",
+  "a37f9228af152030": "Dodaj narzędzia, z których mogą korzystać agenci tego projektu, i opisz, co każde robi oraz czy może coś zmienić. Zostają przy tym projekcie.",
+  "43e4c5698980c5d8": "Żaden agent go nie dostanie, dopóki nie zostanie naprawione: otwórz Edytuj, aby zobaczyć, co jest nie tak.",
+  "82bd7d9c55d54b55": "Dostają je wszyscy agenci tego projektu.",
+  "37e1fa788f5d11ba": "Żaden agent nie ma go jeszcze przyznanego.",
+  "1feee602ebf5bf33": "Przyznane: {agents}",
+  "10ce0a4e2ed9e9d9": "Ustaw jego klucze, zanim agenci będą mogli z niego korzystać: {keys}",
+  "fa2bd0ed21369184": "Agenci z dostępem do {name}",
   "a23f6a80bc8334c5": "Akcje dla {name}",
-  "bc0d67457f36e4b9": "Opisz {name}",
   "e5b25e213abf1a2b": "Nowe narzędzie",
-  "b01398c25b945791": "Agenci fabryki w projektach, które go używają, znajdują je po tym opisie. Jego klucze zostają na tym serwerze.",
+  "969bb805275661f8": "Agenci fabryki tego projektu znajdują je po tym opisie. Opis i klucze zostają przy tym projekcie.",
   "4074828697d8d4a6": "Jak agenci go wywołują",
   "bf1988f006bdd9b6": "np. wiki",
   "025c1bd0abcb3f33": "Co robi",
@@ -6340,7 +6339,6 @@
   "8ebf2bb61a36ae16": "Zapisz narzędzie",
   "d62017442fe543ae": "Dodaj narzędzie",
   "0030f6bc9b9ed633": "Nowe narzędzie",
-  "7c87d05384c650e4": "Opisz",
   "f5b66c481aa3e4df": "Edytuj",
   "868452da2e05ca4d": "Usuń",
   "a2261cfdb2c36c18": "Dodaj klucz",
@@ -6403,7 +6401,6 @@
   "5c6e6acf578abe89": "Brakuje części konfiguracji.",
   "deb2facf0af5a122": "Plik skilla leży poza swoim skillem.",
   "2e8d13de55720052": "Żaden etap nie używa tego agenta.",
-  "820873681b4d7379": "Narzędzie jest przyznane agentowi, który nie wykonuje żadnego etapu: pomocnicy używają narzędzi agenta, który ich uruchamia, a koordynator nie dostaje żadnych.",
   "8973237b5e067a29": "Żaden etap nie uruchamia tych kontroli.",
   "c84c891af2f36074": "Fabryka nie czyta tej części.",
   "55269e17c71fd721": "Wskazuje agenta, którego konfiguracja nie ma.",
@@ -6433,7 +6430,6 @@
   "984a15d8459f6336": "Użyj małych liter, cyfr, myślników i podkreślników.",
   "0d470b278aabd8f6": "Ta nazwa należy do własnego serwera T3 Code.",
   "4f2b5e91f14f3d22": "W narzędziowni jest już narzędzie o tej nazwie.",
-  "a9fc0ae57bef898a": "Ten serwer już uruchamia serwer MCP o tej nazwie. Opisz go zamiast tego.",
   "fc4fb1df1b4c2129": "Napisz w jednym wierszu, co robi.",
   "c9f805abbf0ec6c1": "Podaj adres API.",
   "f1543b2c9df5f92a": "Podaj polecenie, które uruchamiają agenci.",

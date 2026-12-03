@@ -3320,7 +3320,10 @@
     {
       "t": "span",
       "i": 2,
-      "c": [" ", "en el ordenador que abrió esta página"]
+      "c": [
+        " ",
+        "en el ordenador que abrió esta página"
+      ]
     }
   ],
   "b2d53b4d1d48fbef": [
@@ -3332,7 +3335,10 @@
     {
       "t": "span",
       "i": 2,
-      "c": [" ", "· quien lo ejecute obtiene este acceso"]
+      "c": [
+        " ",
+        "· quien lo ejecute obtiene este acceso"
+      ]
     }
   ],
   "c54cc9c75db9dc58": "Aprueba solo un inicio de sesión que acabes de iniciar.",
@@ -6028,6 +6034,7 @@
   "b76364668f387c78": "{name} no es una configuración de factory exportada desde T3 Code.",
   "cd2e3cef81abdb1e": "La configuración de ese archivo no funciona.",
   "234e9f9f9926a874": "Configuración importada",
+  "5b975b59361c7024": "Define estas claves en su Sala de herramientas antes de que los agentes puedan usarlas: {keys}",
   "cf15b57492392739": "Las tareas nuevas empiezan con la configuración importada.",
   "863e67dea03232d2": "No se pudo volver a la versión {number}",
   "49fa2ddc00f42c4a": "La configuración cambió desde que esta página la cargó. Recarga y vuelve a intentarlo.",
@@ -6139,15 +6146,6 @@
   "833b937d32334d29": "10 minutos",
   "36996e84011eec18": "Variables de entorno",
   "a79b1aa47563e792": "Una por línea, como NOMBRE=valor",
-  "0246f296a9647801": "Herramientas",
-  "7ba5eb27774c8c18": "La sala de herramientas aún no tiene herramientas",
-  "9ccd3d1a4536274f": "Añade herramientas en Ajustes > Factoría sin ningún proyecto seleccionado; este proyecto podrá usarlas después.",
-  "d5720da9c7a7c9d3": "Ya no está en la sala de herramientas, así que ningún agente la recibe.",
-  "82bd7d9c55d54b55": "Todos los agentes de este proyecto la reciben.",
-  "37e1fa788f5d11ba": "Aún no se ha concedido a ningún agente.",
-  "1feee602ebf5bf33": "Concedida a {agents}",
-  "fa2bd0ed21369184": "Agentes con acceso a {name}",
-  "86abcddce1c25e54": "Usar {name} en este proyecto",
   "73275f1bdebeb351": "Todos los agentes la reciben",
   "65e429c03667f4eb": "Ningún agente la usa",
   "d788a8c8d2e04727": "La usan {agents}",
@@ -6304,19 +6302,20 @@
   "3b8c40c691db4888": "Puede cambiar cosas",
   "4dde9c4364432a7b": "Llega a producción",
   "4b8e1921409eff5a": "Llega a {systems}",
-  "8c9a764e5c5a504e": "¿Quitar {name} de la sala de herramientas? Los agentes de la factoría dejarán de recibirla. Su servidor MCP seguirá en este servidor.",
-  "4e1ff7d1f4ea006c": "¿Quitar {name} de la sala de herramientas? Los agentes de la factoría dejarán de recibirla y se borrarán sus claves.",
+  "9e8c7e7d16caffff": "No se pudo guardar la Sala de herramientas",
+  "cde8b1ad99afeb34": "¿Quitar {name} de la Sala de herramientas de este proyecto? Sus agentes dejan de recibirla y sus claves se eliminan.",
   "05f460c7fbaae819": "Sala de herramientas",
-  "a171b409bb2e0bbe": "Cada servidor tiene su propia sala de herramientas",
-  "03b21538ca395910": "Selecciona un entorno para ver y cambiar sus herramientas.",
   "ce62ebf657c68132": "Aún no hay herramientas",
-  "9c727dbd81e4147b": "Añade una herramienta una sola vez, indica qué hace y si puede cambiar algo, y todos los proyectos que la activen la recibirán.",
-  "cb2cd383eaa42d49": "Un servidor MCP de este servidor que los agentes de la factoría aún no encuentran.",
-  "0c5c7324570d7ab5": "Su servidor MCP ya no está en los ajustes de este servidor, así que ningún agente la recibe.",
+  "a37f9228af152030": "Añade las herramientas que pueden usar los agentes de este proyecto e indica qué hace cada una y si puede cambiar algo. Se quedan con este proyecto.",
+  "43e4c5698980c5d8": "Ningún agente la recibe hasta que se corrija: abre Editar para ver qué falla.",
+  "82bd7d9c55d54b55": "Todos los agentes de este proyecto la reciben.",
+  "37e1fa788f5d11ba": "Aún no se ha concedido a ningún agente.",
+  "1feee602ebf5bf33": "Concedida a {agents}",
+  "10ce0a4e2ed9e9d9": "Define sus claves antes de que los agentes puedan usarla: {keys}",
+  "fa2bd0ed21369184": "Agentes con acceso a {name}",
   "a23f6a80bc8334c5": "Acciones para {name}",
-  "bc0d67457f36e4b9": "Describir {name}",
   "e5b25e213abf1a2b": "Nueva herramienta",
-  "b01398c25b945791": "Los agentes de la factoría de los proyectos que la usan la encuentran por esta descripción. Sus claves permanecen en este servidor.",
+  "969bb805275661f8": "Los agentes de la fábrica de este proyecto la encuentran por esta descripción. Ella y sus claves se quedan con este proyecto.",
   "4074828697d8d4a6": "Cómo la llaman los agentes",
   "bf1988f006bdd9b6": "p. ej., wiki",
   "025c1bd0abcb3f33": "Qué hace",
@@ -6338,7 +6337,6 @@
   "8ebf2bb61a36ae16": "Guardar herramienta",
   "d62017442fe543ae": "Añadir herramienta",
   "0030f6bc9b9ed633": "Nueva herramienta",
-  "7c87d05384c650e4": "Describir",
   "f5b66c481aa3e4df": "Editar",
   "868452da2e05ca4d": "Quitar",
   "a2261cfdb2c36c18": "Añadir una clave",
@@ -6401,7 +6399,6 @@
   "5c6e6acf578abe89": "Falta una parte de la configuración.",
   "deb2facf0af5a122": "Un archivo de skill está fuera de su skill.",
   "2e8d13de55720052": "Ninguna fase usa este agente.",
-  "820873681b4d7379": "Una herramienta está asignada a un agente que no ejecuta ninguna etapa: los ayudantes usan las herramientas del agente que los lanza, y el coordinador no recibe ninguna.",
   "8973237b5e067a29": "Ninguna fase ejecuta estas comprobaciones.",
   "c84c891af2f36074": "La factoría no lee esta parte.",
   "55269e17c71fd721": "Nombra un agente que la configuración no tiene.",
@@ -6431,7 +6428,6 @@
   "984a15d8459f6336": "Usa letras minúsculas, dígitos, guiones y guiones bajos.",
   "0d470b278aabd8f6": "Ese nombre pertenece al propio servidor de T3 Code.",
   "4f2b5e91f14f3d22": "La sala de herramientas ya tiene una herramienta con ese nombre.",
-  "a9fc0ae57bef898a": "Este servidor ya ejecuta un servidor MCP con ese nombre. Descríbelo en su lugar.",
   "fc4fb1df1b4c2129": "Indica en una línea qué hace.",
   "c9f805abbf0ec6c1": "Indica la dirección de la API.",
   "f1543b2c9df5f92a": "Indica el comando que ejecutan los agentes.",

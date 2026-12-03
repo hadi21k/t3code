@@ -1,9 +1,4 @@
-import type {
-  EnvironmentId,
-  FactoryDefinitionFile,
-  ProjectId,
-  ServerSettings,
-} from "@t3tools/contracts";
+import type { EnvironmentId, FactoryDefinitionFile, ProjectId } from "@t3tools/contracts";
 import {
   factoryAgentNameOf,
   factorySkillNames,
@@ -16,7 +11,6 @@ import {
   FACTORY_PROJECT_PATH,
   editFactoryYaml,
   factoryChecksNameOf,
-  factoryToolUseEdits,
   factoryWorkflowPath,
   readFactoryChecks,
   readFactoryProject,
@@ -42,7 +36,6 @@ import {
 } from "~/components/ui/dialog";
 import { Input } from "~/components/ui/input";
 import { Label } from "~/components/ui/label";
-import { Menu, MenuCheckboxItem, MenuPopup, MenuTrigger } from "~/components/ui/menu";
 import {
   Select,
   SelectItem,
@@ -66,7 +59,6 @@ import {
   modeLabel,
 } from "./factorySetup.logic";
 import { factoryFailureToast } from "./factoryToast";
-import { FactoryToolBadges } from "./FactoryToolRoom";
 import { useUnsavedChangesGuard } from "./useUnsavedChangesGuard";
 
 interface SectionProps {
@@ -938,108 +930,6 @@ function CheckDialog({
         </DialogFooter>
       </DialogPopup>
     </Dialog>
-  );
-}
-
-/**
- * The project's opt-in to the instance's Tool Room (D46): a read-only tool reaches every agent of
- * the project, one that can change things only the agents it is granted to.
- */
-export function FactoryToolsSection({
-  room,
-  ...props
-}: SectionProps & { readonly room: ServerSettings["factoryTools"] }) {
-  const gt = useGT();
-  const apply = useApplyEdits(props);
-  const content = contentOf(props.files, FACTORY_PROJECT_PATH);
-  if (content === null) return null;
-  const used = new Map(readFactoryProject(content).tools.map((tool) => [tool.name, tool]));
-  const agents = factoryAgentsOf(props.files).map((agent) => agent.name);
-  const names = [...new Set([...Object.keys(room), ...used.keys()])].toSorted();
-  const setTool = (name: string, use: { readonly grantedTo: ReadonlyArray<string> } | null) =>
-    apply(FACTORY_PROJECT_PATH, factoryToolUseEdits(content, name, use));
-  return (
-    <SettingsSection title={gt("Tools")}>
-      {names.length === 0 ? (
-        <SettingsRow
-          title={gt("The Tool Room has no tools yet")}
-          description={gt(
-            "Add tools in Settings > Factory with no project selected; this project can then use them.",
-          )}
-        />
-      ) : (
-        names.map((name) => {
-          const tool = room[name];
-          const use = used.get(name);
-          return (
-            <SettingsRow
-              key={name}
-              title={name}
-              description={
-                tool?.description ?? gt("No longer in the Tool Room, so no agent gets it.")
-              }
-              status={
-                tool === undefined ? undefined : (
-                  <div className="flex flex-col gap-1">
-                    <FactoryToolBadges tool={tool} />
-                    {use === undefined ? null : !tool.changes ? (
-                      <span>{gt("Every agent of this project gets it.")}</span>
-                    ) : use.grantedTo.length === 0 ? (
-                      <span>{gt("No agent is granted it yet.")}</span>
-                    ) : (
-                      <span>{gt("Granted to {agents}", { agents: use.grantedTo.join(", ") })}</span>
-                    )}
-                  </div>
-                )
-              }
-              control={
-                <div className="flex items-center gap-2">
-                  {use !== undefined && tool?.changes === true ? (
-                    <Menu>
-                      <MenuTrigger
-                        render={
-                          <Button
-                            size="sm"
-                            variant="outline"
-                            disabled={props.readOnly}
-                            aria-label={gt("Agents granted {name}", { name })}
-                          />
-                        }
-                      >
-                        <T>Grant</T>
-                      </MenuTrigger>
-                      <MenuPopup align="end">
-                        {agents.map((agent) => (
-                          <MenuCheckboxItem
-                            key={agent}
-                            disabled={props.readOnly}
-                            checked={use.grantedTo.includes(agent)}
-                            onCheckedChange={(on) => {
-                              const next = on
-                                ? [...use.grantedTo, agent]
-                                : use.grantedTo.filter((granted) => granted !== agent);
-                              void setTool(name, { grantedTo: next });
-                            }}
-                          >
-                            {agent}
-                          </MenuCheckboxItem>
-                        ))}
-                      </MenuPopup>
-                    </Menu>
-                  ) : null}
-                  <Switch
-                    checked={use !== undefined}
-                    disabled={props.readOnly || (tool === undefined && use === undefined)}
-                    aria-label={gt("Use {name} in this project", { name })}
-                    onCheckedChange={(on) => void setTool(name, on ? { grantedTo: [] } : null)}
-                  />
-                </div>
-              }
-            />
-          );
-        })
-      )}
-    </SettingsSection>
   );
 }
 

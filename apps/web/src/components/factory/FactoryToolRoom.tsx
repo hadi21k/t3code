@@ -1,16 +1,18 @@
-import type { FactoryTool, FactoryToolKind, ServerSettings } from "@t3tools/contracts";
+import {
+  AuthProvidersManageScope,
+  type EnvironmentId,
+  type FactoryTool,
+  type FactoryToolKind,
+  type FactoryTools,
+  type ProjectId,
+} from "@t3tools/contracts";
 import { T, useGT, useMessages } from "gt-react";
 import { MoreHorizontalIcon, PencilIcon, PlusIcon, Trash2Icon, XIcon } from "lucide-react";
 import { useState } from "react";
 
-import { useSingleServerTarget } from "~/components/settings/FactorySettingsRows";
 import { Field } from "~/components/settings/ScheduledTasksSettings";
 import { SecretInput } from "~/components/settings/SecretInput";
 import { SettingsRow, SettingsSection } from "~/components/settings/settingsLayout";
-import {
-  useScopedSettings,
-  useUpdateScopedSettings,
-} from "~/components/settings/useScopedSettings";
 import { Badge } from "~/components/ui/badge";
 import { Button } from "~/components/ui/button";
 import {
@@ -25,7 +27,14 @@ import {
 } from "~/components/ui/dialog";
 import { Input } from "~/components/ui/input";
 import { Label } from "~/components/ui/label";
-import { Menu, MenuItem, MenuPopup, MenuSeparator, MenuTrigger } from "~/components/ui/menu";
+import {
+  Menu,
+  MenuCheckboxItem,
+  MenuItem,
+  MenuPopup,
+  MenuSeparator,
+  MenuTrigger,
+} from "~/components/ui/menu";
 import {
   Select,
   SelectItem,
@@ -35,16 +44,22 @@ import {
 } from "~/components/ui/select";
 import { Switch } from "~/components/ui/switch";
 import { requestConfirmDialog } from "~/confirmDialog";
+import { useServerConfigs } from "~/state/entities";
+import { serverEnvironment } from "~/state/server";
+import { useEnvironmentScopeDenied } from "~/state/session";
+import { useAtomCommand } from "~/state/use-atom-command";
 
 import {
   FACTORY_TOOL_KIND_LABELS,
   type FactoryToolDraft,
   factoryRoomRows,
+  factoryRoomWith,
   factoryToolDraftOf,
   factoryToolDraftProblem,
-  factoryToolPatch,
+  factoryToolOf,
   newFactoryToolKey,
 } from "./factoryToolRoom.logic";
+import { factoryFailureToast } from "./factoryToast";
 
 const KINDS: ReadonlyArray<FactoryToolKind> = ["mcp", "command", "api"];
 const TARGET_EXAMPLES: Record<FactoryToolKind, string> = {
@@ -54,7 +69,7 @@ const TARGET_EXAMPLES: Record<FactoryToolKind, string> = {
 };
 
 /** What a room tool can reach and change, as badges beside its kind. */
-export function FactoryToolBadges({ tool }: { readonly tool: FactoryTool }) {
+function FactoryToolBadges({ tool }: { readonly tool: FactoryTool }) {
   const gt = useGT();
   const resolve = useMessages();
   return (
@@ -69,35 +84,85 @@ export function FactoryToolBadges({ tool }: { readonly tool: FactoryTool }) {
   );
 }
 
-/**
- * The instance's Tool Room in Settings > Factory: tools described once, by what they do, reach
- * and can change, for every project that opts in (D46). MCP servers T3 Code runs are listed
- * too, so describing one reuses its command and keys.
- */
-export function FactoryToolRoomSection() {
+/** A project's Tool Room as its environment's settings hold it, and how to save a new one. */
+export function useFactoryRoom(environmentId: EnvironmentId, projectId: ProjectId) {
   const gt = useGT();
-  const settings = useScopedSettings();
-  const updateSettings = useUpdateScopedSettings();
-  const { spansSeveral } = useSingleServerTarget();
+  const settings = useServerConfigs().get(environmentId)?.settings;
+  // A tool is a command the server runs, so changing the room needs the providers scope.
+  const denied = useEnvironmentScopeDenied(environmentId, AuthProvidersManageScope);
+  const persist = useAtomCommand(serverEnvironment.updateSettings, {
+    label: "factory tool room",
+    reportFailure: false,
+  });
+  const [saving, setSaving] = useState(false);
+  const save = async (next: FactoryTools) => {
+    if (settings === undefined) return false;
+    setSaving(true);
+    const result = await persist({
+      environmentId,
+      input: {
+        patch: {
+          projectSettingsOverrides: {
+            [projectId]: { ...settings.projectSettingsOverrides[projectId], factoryTools: next },
+          },
+        },
+      },
+    });
+    setSaving(false);
+    if (result._tag === "Success") return true;
+    factoryFailureToast(gt("Could not save the Tool Room"), result);
+    return false;
+  };
+  return {
+    room: settings?.projectSettingsOverrides[projectId]?.factoryTools,
+    canChange: !denied && settings !== undefined,
+    saving,
+    save,
+  };
+}
+
+/**
+ * A project's Tool Room on its Settings > Factory page (D46, D56): its tools, by what they do,
+ * reach and can change. Read-only tools reach every agent of the project; one that can change
+ * things only the agents it is granted to. Tools and keys stay with this project.
+ */
+export function FactoryToolRoomSection({
+  environmentId,
+  projectId,
+  agents,
+  readOnly,
+}: {
+  readonly environmentId: EnvironmentId;
+  readonly projectId: ProjectId;
+  /** The setup's agents, for grants. */
+  readonly agents: ReadonlyArray<string>;
+  readonly readOnly: boolean;
+}) {
+  const gt = useGT();
+  const { room, canChange, saving, save } = useFactoryRoom(environmentId, projectId);
+  const locked = readOnly || !canChange;
   const [editor, setEditor] = useState<FactoryToolDraft | null>(null);
-  const rows = factoryRoomRows(settings);
-  const remove = async (name: string, tool: FactoryTool) => {
-    const message =
-      tool.kind === "mcp"
-        ? gt(
-            "Remove {name} from the Tool Room? Factory agents stop getting it. Its MCP server stays on this server.",
-            { name },
-          )
-        : gt(
-            "Remove {name} from the Tool Room? Factory agents stop getting it, and its keys are deleted.",
-            {
-              name,
-            },
-          );
+  const rows = factoryRoomRows(room);
+
+  const remove = async (name: string) => {
+    const message = gt(
+      "Remove {name} from this project's Tool Room? Its agents stop getting it, and its keys are deleted.",
+      { name },
+    );
     const confirmed =
       (await requestConfirmDialog(message, { variant: "destructive" })) ?? window.confirm(message);
-    if (confirmed) updateSettings({ factoryTools: { [name]: null } });
+    if (confirmed) await save(factoryRoomWith(room, name, null));
   };
+  const grant = (name: string, tool: FactoryTool, agent: string, on: boolean) =>
+    void save(
+      factoryRoomWith(room, name, {
+        ...tool,
+        grantedTo: on
+          ? [...tool.grantedTo, agent]
+          : tool.grantedTo.filter((granted) => granted !== agent),
+      }),
+    );
+
   return (
     <SettingsSection
       title={gt("Tool Room")}
@@ -105,82 +170,106 @@ export function FactoryToolRoomSection() {
         <Button
           size="xs"
           variant="ghost-muted"
-          disabled={spansSeveral}
-          onClick={() => setEditor(factoryToolDraftOf(null, null, false))}
+          disabled={locked || saving}
+          onClick={() => setEditor(factoryToolDraftOf(null, null))}
         >
           <PlusIcon className="size-3" />
           <T>New tool</T>
         </Button>
       }
     >
-      {spansSeveral ? (
-        <SettingsRow
-          title={gt("Each server keeps its own Tool Room")}
-          description={gt("Select one environment to see and change its tools.")}
-        />
-      ) : rows.length === 0 ? (
+      {rows.length === 0 ? (
         <SettingsRow
           title={gt("No tools yet")}
           description={gt(
-            "Add a tool once, say what it does and whether it can change anything, and every project that opts in gets it.",
+            "Add the tools this project's agents may use, say what each does and whether it can change anything. They stay with this project.",
           )}
         />
       ) : (
-        rows.map((row) =>
-          row.tool === null ? (
-            <SettingsRow
-              key={row.name}
-              title={row.name}
-              description={gt("An MCP server on this server that factory agents cannot find yet.")}
-              control={
-                <Button
-                  size="sm"
-                  variant="outline"
-                  onClick={() => setEditor(factoryToolDraftOf(row.name, null, true))}
-                >
-                  <T>Describe</T>
-                </Button>
-              }
-            />
-          ) : (
-            <SettingsRow
-              key={row.name}
-              title={row.name}
-              description={row.tool.description}
-              status={
-                <div className="flex flex-col gap-1">
-                  <FactoryToolBadges tool={row.tool} />
-                  {row.serverMissing ? (
-                    <span className="text-destructive">
-                      {gt(
-                        "Its MCP server is gone from this server's settings, so no agent gets it.",
-                      )}
-                    </span>
-                  ) : null}
-                </div>
-              }
-              control={
+        rows.map((row) => (
+          <SettingsRow
+            key={row.name}
+            title={row.name}
+            description={row.tool.description}
+            status={
+              <div className="flex flex-col gap-1">
+                <FactoryToolBadges tool={row.tool} />
+                {row.unusable ? (
+                  <span className="text-destructive">
+                    {gt("No agent gets it until it is fixed: open Edit to see what is wrong.")}
+                  </span>
+                ) : !row.tool.changes ? (
+                  <span>{gt("Every agent of this project gets it.")}</span>
+                ) : row.tool.grantedTo.length === 0 ? (
+                  <span>{gt("No agent is granted it yet.")}</span>
+                ) : (
+                  <span>
+                    {gt("Granted to {agents}", { agents: row.tool.grantedTo.join(", ") })}
+                  </span>
+                )}
+                {row.keysToSet.length > 0 ? (
+                  <span className="text-destructive">
+                    {gt("Set its keys before agents can use it: {keys}", {
+                      keys: row.keysToSet.join(", "),
+                    })}
+                  </span>
+                ) : null}
+              </div>
+            }
+            control={
+              <div className="flex items-center gap-2">
+                {row.tool.changes ? (
+                  <Menu>
+                    <MenuTrigger
+                      render={
+                        <Button
+                          size="sm"
+                          variant="outline"
+                          disabled={locked || saving}
+                          aria-label={gt("Agents granted {name}", { name: row.name })}
+                        />
+                      }
+                    >
+                      <T>Grant</T>
+                    </MenuTrigger>
+                    <MenuPopup align="end">
+                      {agents.map((agent) => (
+                        <MenuCheckboxItem
+                          key={agent}
+                          disabled={locked || saving}
+                          checked={row.tool.grantedTo.includes(agent)}
+                          onCheckedChange={(on) => grant(row.name, row.tool, agent, Boolean(on))}
+                        >
+                          {agent}
+                        </MenuCheckboxItem>
+                      ))}
+                    </MenuPopup>
+                  </Menu>
+                ) : null}
                 <FactoryToolMenu
                   name={row.name}
-                  onEdit={() => setEditor(factoryToolDraftOf(row.name, row.tool, false))}
-                  onRemove={() => row.tool && void remove(row.name, row.tool)}
+                  disabled={locked || saving}
+                  onEdit={() => setEditor(factoryToolDraftOf(row.name, row.tool))}
+                  onRemove={() => void remove(row.name)}
                 />
-              }
-            />
-          ),
-        )
+              </div>
+            }
+          />
+        ))
       )}
       {editor === null ? null : (
         <FactoryToolDialog
           key={editor.editing ?? editor.name}
           initial={editor}
-          settings={settings}
+          room={room}
           onSave={(draft) => {
             setEditor(null);
             // A refused save opens the dialog again with what was typed, unless another is open.
-            updateSettings(factoryToolPatch(draft), {
-              onFailed: () => setEditor((current) => current ?? draft),
-            });
+            void save(factoryRoomWith(room, draft.name.trim(), factoryToolOf(draft))).then(
+              (saved) => {
+                if (!saved) setEditor((current) => current ?? draft);
+              },
+            );
           }}
           onClose={() => setEditor(null)}
         />
@@ -191,10 +280,12 @@ export function FactoryToolRoomSection() {
 
 function FactoryToolMenu({
   name,
+  disabled,
   onEdit,
   onRemove,
 }: {
   readonly name: string;
+  readonly disabled: boolean;
   readonly onEdit: () => void;
   readonly onRemove: () => void;
 }) {
@@ -203,7 +294,12 @@ function FactoryToolMenu({
     <Menu>
       <MenuTrigger
         render={
-          <Button size="icon-sm" variant="ghost" aria-label={gt("Actions for {name}", { name })} />
+          <Button
+            size="icon-sm"
+            variant="ghost"
+            disabled={disabled}
+            aria-label={gt("Actions for {name}", { name })}
+          />
         }
       >
         <MoreHorizontalIcon className="size-4" />
@@ -225,23 +321,23 @@ function FactoryToolMenu({
 
 function FactoryToolDialog({
   initial,
-  settings,
+  room,
   onSave,
   onClose,
 }: {
   readonly initial: FactoryToolDraft;
-  readonly settings: Pick<ServerSettings, "factoryTools" | "mcpServers">;
+  readonly room: FactoryTools | undefined;
   readonly onSave: (draft: FactoryToolDraft) => void;
   readonly onClose: () => void;
 }) {
   const gt = useGT();
   const resolve = useMessages();
   const [draft, setDraft] = useState(initial);
-  const [tried, setTried] = useState(false);
+  // An edit is checked from the first render, so what made a tool unusable shows at once.
+  const [tried, setTried] = useState(initial.editing !== null);
   const edit = (change: Partial<FactoryToolDraft>) => setDraft({ ...draft, ...change });
-  const problem = factoryToolDraftProblem(draft, settings);
-  const fixed = draft.editing !== null || draft.existingServer;
-  const showsKeys = !(draft.kind === "mcp" && draft.existingServer);
+  const problem = factoryToolDraftProblem(draft, room);
+  const fixed = draft.editing !== null;
   return (
     <Dialog
       open
@@ -254,15 +350,11 @@ function FactoryToolDialog({
       <DialogPopup className="max-w-xl">
         <DialogHeader>
           <DialogTitle>
-            {draft.editing !== null
-              ? gt("Edit {name}", { name: draft.editing })
-              : draft.existingServer
-                ? gt("Describe {name}", { name: draft.name })
-                : gt("New tool")}
+            {draft.editing !== null ? gt("Edit {name}", { name: draft.editing }) : gt("New tool")}
           </DialogTitle>
           <DialogDescription>
             {gt(
-              "Factory agents of projects that use it find it by this description. Its keys stay on this server.",
+              "This project's factory agents find it by this description. It and its keys stay with this project.",
             )}
           </DialogDescription>
         </DialogHeader>
@@ -307,27 +399,25 @@ function FactoryToolDialog({
                 onChange={(event) => edit({ description: event.target.value })}
               />
             </Field>
-            {draft.kind === "mcp" && draft.existingServer ? null : (
-              <Field
-                label={
-                  draft.kind === "api"
-                    ? gt("Address")
-                    : draft.kind === "command"
-                      ? gt("Command")
-                      : gt("Command or address")
-                }
-                htmlFor="factory-tool-target"
-              >
-                <Input
-                  id="factory-tool-target"
-                  value={draft.target}
-                  autoCapitalize="none"
-                  spellCheck={false}
-                  placeholder={TARGET_EXAMPLES[draft.kind]}
-                  onChange={(event) => edit({ target: event.target.value })}
-                />
-              </Field>
-            )}
+            <Field
+              label={
+                draft.kind === "api"
+                  ? gt("Address")
+                  : draft.kind === "command"
+                    ? gt("Command")
+                    : gt("Command or address")
+              }
+              htmlFor="factory-tool-target"
+            >
+              <Input
+                id="factory-tool-target"
+                value={draft.target}
+                autoCapitalize="none"
+                spellCheck={false}
+                placeholder={TARGET_EXAMPLES[draft.kind]}
+                onChange={(event) => edit({ target: event.target.value })}
+              />
+            </Field>
             <Field
               label={gt("Systems it reaches")}
               hint={gt("Separated by commas")}
@@ -363,67 +453,65 @@ function FactoryToolDialog({
               checked={draft.production}
               onChange={(production) => edit({ production })}
             />
-            {showsKeys ? (
-              <Field
-                label={gt("Keys")}
-                hint={
-                  draft.kind === "mcp"
-                    ? gt("Environment variables or headers, kept in the secret store")
-                    : gt("Environment variables agents get, kept in the secret store")
-                }
-              >
-                <div className="space-y-2">
-                  {draft.keys.map((key, index) => (
-                    <div key={key.id} className="flex items-center gap-2">
-                      <Input
-                        className="w-52 shrink-0"
-                        aria-label={gt("Key name")}
-                        value={key.name}
-                        autoCapitalize="none"
-                        spellCheck={false}
-                        // oxlint-disable-next-line t3code/no-untranslated-copy -- a variable name stays English
-                        placeholder="API_TOKEN"
-                        onChange={(event) =>
-                          edit({
-                            keys: draft.keys.map((other, at) =>
-                              at === index ? { ...other, name: event.target.value } : other,
-                            ),
-                          })
-                        }
-                      />
-                      <SecretInput
-                        aria-label={gt("Key value")}
-                        configured={key.storedAs !== null}
-                        value={key.value}
-                        onChange={(event) =>
-                          edit({
-                            keys: draft.keys.map((other, at) =>
-                              at === index ? { ...other, value: event.target.value } : other,
-                            ),
-                          })
-                        }
-                      />
-                      <Button
-                        size="icon-sm"
-                        variant="ghost-destructive"
-                        aria-label={gt("Remove the key {name}", { name: key.name })}
-                        onClick={() => edit({ keys: draft.keys.filter((_, at) => at !== index) })}
-                      >
-                        <XIcon />
-                      </Button>
-                    </div>
-                  ))}
-                  <Button
-                    size="xs"
-                    variant="ghost-muted"
-                    onClick={() => edit({ keys: [...draft.keys, newFactoryToolKey()] })}
-                  >
-                    <PlusIcon className="size-3" />
-                    <T>Add a key</T>
-                  </Button>
-                </div>
-              </Field>
-            ) : null}
+            <Field
+              label={gt("Keys")}
+              hint={
+                draft.kind === "mcp"
+                  ? gt("Environment variables or headers, kept in the secret store")
+                  : gt("Environment variables agents get, kept in the secret store")
+              }
+            >
+              <div className="space-y-2">
+                {draft.keys.map((key, index) => (
+                  <div key={key.id} className="flex items-center gap-2">
+                    <Input
+                      className="w-52 shrink-0"
+                      aria-label={gt("Key name")}
+                      value={key.name}
+                      autoCapitalize="none"
+                      spellCheck={false}
+                      // oxlint-disable-next-line t3code/no-untranslated-copy -- a variable name stays English
+                      placeholder="API_TOKEN"
+                      onChange={(event) =>
+                        edit({
+                          keys: draft.keys.map((other, at) =>
+                            at === index ? { ...other, name: event.target.value } : other,
+                          ),
+                        })
+                      }
+                    />
+                    <SecretInput
+                      aria-label={gt("Key value")}
+                      configured={key.stored}
+                      value={key.value}
+                      onChange={(event) =>
+                        edit({
+                          keys: draft.keys.map((other, at) =>
+                            at === index ? { ...other, value: event.target.value } : other,
+                          ),
+                        })
+                      }
+                    />
+                    <Button
+                      size="icon-sm"
+                      variant="ghost-destructive"
+                      aria-label={gt("Remove the key {name}", { name: key.name })}
+                      onClick={() => edit({ keys: draft.keys.filter((_, at) => at !== index) })}
+                    >
+                      <XIcon />
+                    </Button>
+                  </div>
+                ))}
+                <Button
+                  size="xs"
+                  variant="ghost-muted"
+                  onClick={() => edit({ keys: [...draft.keys, newFactoryToolKey()] })}
+                >
+                  <PlusIcon className="size-3" />
+                  <T>Add a key</T>
+                </Button>
+              </div>
+            </Field>
             {tried && problem !== null ? (
               <p role="alert" className="text-xs text-destructive">
                 {resolve(problem)}

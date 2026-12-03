@@ -3321,7 +3321,10 @@
     {
       "t": "span",
       "i": 2,
-      "c": [" ", "auf dem Computer, der diese Seite geöffnet hat"]
+      "c": [
+        " ",
+        "auf dem Computer, der diese Seite geöffnet hat"
+      ]
     }
   ],
   "b2d53b4d1d48fbef": [
@@ -3333,7 +3336,10 @@
     {
       "t": "span",
       "i": 2,
-      "c": [" ", "· wer es ausführt, erhält diesen Zugriff"]
+      "c": [
+        " ",
+        "· wer es ausführt, erhält diesen Zugriff"
+      ]
     }
   ],
   "c54cc9c75db9dc58": "Genehmige nur eine Anmeldung, die du gerade selbst gestartet hast.",
@@ -6029,6 +6035,7 @@
   "b76364668f387c78": "{name} ist kein aus T3 Code exportiertes Factory-Setup.",
   "cd2e3cef81abdb1e": "Das Setup in dieser Datei funktioniert nicht.",
   "234e9f9f9926a874": "Setup importiert",
+  "5b975b59361c7024": "Lege diese Schlüssel in seinem Werkzeugraum fest, bevor Agenten es nutzen können: {keys}",
   "cf15b57492392739": "Neue Aufgaben starten mit dem importierten Setup.",
   "863e67dea03232d2": "Rückkehr zu Version {number} nicht möglich",
   "49fa2ddc00f42c4a": "Das Setup hat sich geändert, seit diese Seite es geladen hat. Lade neu und versuche es dann noch einmal.",
@@ -6140,15 +6147,6 @@
   "833b937d32334d29": "10 Minuten",
   "36996e84011eec18": "Umgebungsvariablen",
   "a79b1aa47563e792": "Eine pro Zeile, als NAME=Wert",
-  "0246f296a9647801": "Werkzeuge",
-  "7ba5eb27774c8c18": "Der Werkzeugraum hat noch keine Werkzeuge",
-  "9ccd3d1a4536274f": "Füge Werkzeuge unter Einstellungen > Factory hinzu, ohne ein Projekt auszuwählen; dieses Projekt kann sie dann nutzen.",
-  "d5720da9c7a7c9d3": "Nicht mehr im Werkzeugraum, daher bekommt kein Agent es.",
-  "82bd7d9c55d54b55": "Jeder Agent dieses Projekts bekommt es.",
-  "37e1fa788f5d11ba": "Noch kein Agent hat Zugriff darauf.",
-  "1feee602ebf5bf33": "Freigegeben für {agents}",
-  "fa2bd0ed21369184": "Agenten mit Zugriff auf {name}",
-  "86abcddce1c25e54": "{name} in diesem Projekt verwenden",
   "73275f1bdebeb351": "Jeder Agent erhält sie",
   "65e429c03667f4eb": "Kein Agent verwendet sie",
   "d788a8c8d2e04727": "Verwendet von {agents}",
@@ -6305,19 +6303,20 @@
   "3b8c40c691db4888": "Kann etwas ändern",
   "4dde9c4364432a7b": "Greift auf die Produktion zu",
   "4b8e1921409eff5a": "Greift auf {systems} zu",
-  "8c9a764e5c5a504e": "{name} aus dem Werkzeugraum entfernen? Factory-Agenten bekommen es dann nicht mehr. Der MCP-Server bleibt auf diesem Server.",
-  "4e1ff7d1f4ea006c": "{name} aus dem Werkzeugraum entfernen? Factory-Agenten bekommen es dann nicht mehr, und die Schlüssel werden gelöscht.",
+  "9e8c7e7d16caffff": "Der Werkzeugraum konnte nicht gespeichert werden",
+  "cde8b1ad99afeb34": "{name} aus dem Werkzeugraum dieses Projekts entfernen? Seine Agenten bekommen es nicht mehr, und seine Schlüssel werden gelöscht.",
   "05f460c7fbaae819": "Werkzeugraum",
-  "a171b409bb2e0bbe": "Jeder Server hat seinen eigenen Werkzeugraum",
-  "03b21538ca395910": "Wähle eine Umgebung aus, um ihre Werkzeuge zu sehen und zu ändern.",
   "ce62ebf657c68132": "Noch keine Werkzeuge",
-  "9c727dbd81e4147b": "Füge ein Werkzeug einmal hinzu, beschreibe, was es tut und ob es etwas ändern kann, und jedes Projekt, das sich dafür entscheidet, bekommt es.",
-  "cb2cd383eaa42d49": "Ein MCP-Server auf diesem Server, den Factory-Agenten noch nicht finden können.",
-  "0c5c7324570d7ab5": "Sein MCP-Server fehlt in den Einstellungen dieses Servers, daher bekommt kein Agent es.",
+  "a37f9228af152030": "Füge die Werkzeuge hinzu, die die Agenten dieses Projekts nutzen dürfen, und gib an, was jedes tut und ob es etwas ändern kann. Sie bleiben bei diesem Projekt.",
+  "43e4c5698980c5d8": "Kein Agent bekommt es, bis es behoben ist: Öffne Bearbeiten, um zu sehen, was falsch ist.",
+  "82bd7d9c55d54b55": "Jeder Agent dieses Projekts bekommt es.",
+  "37e1fa788f5d11ba": "Noch kein Agent hat Zugriff darauf.",
+  "1feee602ebf5bf33": "Freigegeben für {agents}",
+  "10ce0a4e2ed9e9d9": "Lege seine Schlüssel fest, bevor Agenten es nutzen können: {keys}",
+  "fa2bd0ed21369184": "Agenten mit Zugriff auf {name}",
   "a23f6a80bc8334c5": "Aktionen für {name}",
-  "bc0d67457f36e4b9": "{name} beschreiben",
   "e5b25e213abf1a2b": "Neues Werkzeug",
-  "b01398c25b945791": "Factory-Agenten von Projekten, die es nutzen, finden es anhand dieser Beschreibung. Die Schlüssel bleiben auf diesem Server.",
+  "969bb805275661f8": "Die Factory-Agenten dieses Projekts finden es anhand dieser Beschreibung. Sie und seine Schlüssel bleiben bei diesem Projekt.",
   "4074828697d8d4a6": "Wie Agenten es aufrufen",
   "bf1988f006bdd9b6": "z. B. wiki",
   "025c1bd0abcb3f33": "Was es tut",
@@ -6339,7 +6338,6 @@
   "8ebf2bb61a36ae16": "Werkzeug speichern",
   "d62017442fe543ae": "Werkzeug hinzufügen",
   "0030f6bc9b9ed633": "Neues Werkzeug",
-  "7c87d05384c650e4": "Beschreiben",
   "f5b66c481aa3e4df": "Bearbeiten",
   "868452da2e05ca4d": "Entfernen",
   "a2261cfdb2c36c18": "Schlüssel hinzufügen",
@@ -6402,7 +6400,6 @@
   "5c6e6acf578abe89": "Ein Teil des Setups fehlt.",
   "deb2facf0af5a122": "Eine Skill-Datei liegt außerhalb ihres Skills.",
   "2e8d13de55720052": "Keine Phase verwendet diesen Agent.",
-  "820873681b4d7379": "Ein Werkzeug ist einem Agenten zugewiesen, der keine Phase ausführt: Helfer nutzen die Werkzeuge des Agenten, der sie startet, und der Koordinator bekommt keine.",
   "8973237b5e067a29": "Keine Phase führt diese Prüfungen aus.",
   "c84c891af2f36074": "Die Factory liest diesen Teil nicht.",
   "55269e17c71fd721": "Es nennt einen Agent, den das Setup nicht hat.",
@@ -6432,7 +6429,6 @@
   "984a15d8459f6336": "Verwende Kleinbuchstaben, Ziffern, Bindestriche und Unterstriche.",
   "0d470b278aabd8f6": "Dieser Name gehört dem eigenen Server von T3 Code.",
   "4f2b5e91f14f3d22": "Im Werkzeugraum gibt es bereits ein Werkzeug mit diesem Namen.",
-  "a9fc0ae57bef898a": "Auf diesem Server läuft bereits ein MCP-Server mit diesem Namen. Beschreibe ihn stattdessen.",
   "fc4fb1df1b4c2129": "Sag in einer Zeile, was es tut.",
   "c9f805abbf0ec6c1": "Gib die Adresse der API an.",
   "f1543b2c9df5f92a": "Gib den Befehl an, den Agenten ausführen.",

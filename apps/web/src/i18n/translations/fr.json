@@ -3320,7 +3320,10 @@
     {
       "t": "span",
       "i": 2,
-      "c": [" ", "sur l’ordinateur qui a ouvert cette page"]
+      "c": [
+        " ",
+        "sur l’ordinateur qui a ouvert cette page"
+      ]
     }
   ],
   "b2d53b4d1d48fbef": [
@@ -3332,7 +3335,10 @@
     {
       "t": "span",
       "i": 2,
-      "c": [" ", "· quiconque l’exécute obtient cet accès"]
+      "c": [
+        " ",
+        "· quiconque l’exécute obtient cet accès"
+      ]
     }
   ],
   "c54cc9c75db9dc58": "N’approuvez qu’une connexion que vous venez de lancer.",
@@ -6029,6 +6035,7 @@
   "b76364668f387c78": "{name} n'est pas une configuration de factory exportée depuis T3 Code.",
   "cd2e3cef81abdb1e": "La configuration de ce fichier ne fonctionne pas.",
   "234e9f9f9926a874": "Configuration importée",
+  "5b975b59361c7024": "Définissez ces clés dans sa Salle des outils avant que les agents puissent l’utiliser : {keys}",
   "cf15b57492392739": "Les nouvelles tâches démarrent avec la configuration importée.",
   "863e67dea03232d2": "Impossible de revenir à la version {number}",
   "49fa2ddc00f42c4a": "La configuration a changé depuis que cette page l'a chargée. Rechargez, puis réessayez.",
@@ -6140,15 +6147,6 @@
   "833b937d32334d29": "10 minutes",
   "36996e84011eec18": "Variables d’environnement",
   "a79b1aa47563e792": "Une par ligne, sous la forme NOM=valeur",
-  "0246f296a9647801": "Outils",
-  "7ba5eb27774c8c18": "La salle des outils n'a pas encore d'outils",
-  "9ccd3d1a4536274f": "Ajoutez des outils dans Paramètres > Factory sans projet sélectionné ; ce projet pourra ensuite les utiliser.",
-  "d5720da9c7a7c9d3": "Il n'est plus dans la salle des outils, donc aucun agent ne le reçoit.",
-  "82bd7d9c55d54b55": "Tous les agents de ce projet le reçoivent.",
-  "37e1fa788f5d11ba": "Aucun agent n'y a encore accès.",
-  "1feee602ebf5bf33": "Accordé à {agents}",
-  "fa2bd0ed21369184": "Agents ayant accès à {name}",
-  "86abcddce1c25e54": "Utiliser {name} dans ce projet",
   "73275f1bdebeb351": "Chaque agent la reçoit",
   "65e429c03667f4eb": "Aucun agent ne l’utilise",
   "d788a8c8d2e04727": "Utilisée par {agents}",
@@ -6305,19 +6303,20 @@
   "3b8c40c691db4888": "Peut modifier des choses",
   "4dde9c4364432a7b": "Atteint la production",
   "4b8e1921409eff5a": "Atteint {systems}",
-  "8c9a764e5c5a504e": "Retirer {name} de la salle des outils ? Les agents de la factory ne le recevront plus. Son serveur MCP reste sur ce serveur.",
-  "4e1ff7d1f4ea006c": "Retirer {name} de la salle des outils ? Les agents de la factory ne le recevront plus, et ses clés sont supprimées.",
+  "9e8c7e7d16caffff": "Impossible d’enregistrer la Salle des outils",
+  "cde8b1ad99afeb34": "Retirer {name} de la Salle des outils de ce projet ? Ses agents ne le reçoivent plus et ses clés sont supprimées.",
   "05f460c7fbaae819": "Salle des outils",
-  "a171b409bb2e0bbe": "Chaque serveur a sa propre salle des outils",
-  "03b21538ca395910": "Sélectionnez un environnement pour voir et modifier ses outils.",
   "ce62ebf657c68132": "Aucun outil pour l'instant",
-  "9c727dbd81e4147b": "Ajoutez un outil une seule fois, indiquez ce qu'il fait et s'il peut modifier quelque chose, et tous les projets qui l'activent le reçoivent.",
-  "cb2cd383eaa42d49": "Un serveur MCP de ce serveur que les agents de la factory ne trouvent pas encore.",
-  "0c5c7324570d7ab5": "Son serveur MCP a disparu des paramètres de ce serveur, donc aucun agent ne le reçoit.",
+  "a37f9228af152030": "Ajoutez les outils que les agents de ce projet peuvent utiliser et indiquez ce que fait chacun et s’il peut modifier quelque chose. Ils restent avec ce projet.",
+  "43e4c5698980c5d8": "Aucun agent ne l’obtient tant qu’il n’est pas corrigé : ouvrez Modifier pour voir ce qui ne va pas.",
+  "82bd7d9c55d54b55": "Tous les agents de ce projet le reçoivent.",
+  "37e1fa788f5d11ba": "Aucun agent n'y a encore accès.",
+  "1feee602ebf5bf33": "Accordé à {agents}",
+  "10ce0a4e2ed9e9d9": "Définissez ses clés avant que les agents puissent l’utiliser : {keys}",
+  "fa2bd0ed21369184": "Agents ayant accès à {name}",
   "a23f6a80bc8334c5": "Actions pour {name}",
-  "bc0d67457f36e4b9": "Décrire {name}",
   "e5b25e213abf1a2b": "Nouvel outil",
-  "b01398c25b945791": "Les agents de la factory des projets qui l'utilisent le trouvent grâce à cette description. Ses clés restent sur ce serveur.",
+  "969bb805275661f8": "Les agents de la fabrique de ce projet le trouvent grâce à cette description. Lui et ses clés restent avec ce projet.",
   "4074828697d8d4a6": "Comment les agents l'appellent",
   "bf1988f006bdd9b6": "ex. wiki",
   "025c1bd0abcb3f33": "Ce qu'il fait",
@@ -6339,7 +6338,6 @@
   "8ebf2bb61a36ae16": "Enregistrer l'outil",
   "d62017442fe543ae": "Ajouter un outil",
   "0030f6bc9b9ed633": "Nouvel outil",
-  "7c87d05384c650e4": "Décrire",
   "f5b66c481aa3e4df": "Modifier",
   "868452da2e05ca4d": "Retirer",
   "a2261cfdb2c36c18": "Ajouter une clé",
@@ -6402,7 +6400,6 @@
   "5c6e6acf578abe89": "Une partie de la configuration est manquante.",
   "deb2facf0af5a122": "Un fichier de skill est en dehors de son skill.",
   "2e8d13de55720052": "Aucune étape n’utilise cet agent.",
-  "820873681b4d7379": "Un outil est attribué à un agent qui n'exécute aucune étape : les assistants utilisent les outils de l'agent qui les lance, et le coordinateur n'en reçoit aucun.",
   "8973237b5e067a29": "Aucune étape n’exécute ces contrôles.",
   "c84c891af2f36074": "La factory ne lit pas cette partie.",
   "55269e17c71fd721": "Il nomme un agent que la configuration n’a pas.",
@@ -6432,7 +6429,6 @@
   "984a15d8459f6336": "Utilisez des lettres minuscules, des chiffres, des tirets et des tirets bas.",
   "0d470b278aabd8f6": "Ce nom appartient au serveur propre à T3 Code.",
   "4f2b5e91f14f3d22": "La salle des outils contient déjà un outil portant ce nom.",
-  "a9fc0ae57bef898a": "Ce serveur exécute déjà un serveur MCP portant ce nom. Décrivez-le plutôt.",
   "fc4fb1df1b4c2129": "Dites en une ligne ce qu'il fait.",
   "c9f805abbf0ec6c1": "Indiquez l'adresse de l'API.",
   "f1543b2c9df5f92a": "Indiquez la commande que les agents exécutent.",

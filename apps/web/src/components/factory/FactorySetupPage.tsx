@@ -1,5 +1,5 @@
 import { useAtomRefresh, useAtomValue } from "@effect/atom-react";
-import type { EnvironmentId, ProjectId, ServerSettings } from "@t3tools/contracts";
+import type { EnvironmentId, ProjectId } from "@t3tools/contracts";
 import { squashAtomCommandFailure } from "@t3tools/client-runtime/state/runtime";
 import { Navigate } from "@tanstack/react-router";
 import { T, useGT, useMessages, Var } from "gt-react";
@@ -21,7 +21,6 @@ import {
 } from "~/components/ui/empty";
 import { RefreshIcon } from "~/components/ui/refresh-icon";
 import { Skeleton } from "~/components/ui/skeleton";
-import { useServerConfigs } from "~/state/entities";
 import { useEnvironment } from "~/state/environments";
 import { factory } from "~/state/factory";
 import { useAtomCommand } from "~/state/use-atom-command";
@@ -37,12 +36,11 @@ import {
   FactoryChecksSection,
   FactoryProjectSection,
   FactorySkillsSection,
-  FactoryToolsSection,
   FactoryWorkflowSection,
 } from "./FactorySetupSections";
 import { FactoryToolRoomSection } from "./FactoryToolRoom";
 import { FactorySetupTextButton } from "./FactorySetupTextDialog";
-import { factoryProblemArea, factoryProblemText } from "./factorySetup.logic";
+import { factoryAgentsOf, factoryProblemArea, factoryProblemText } from "./factorySetup.logic";
 import { FactoryStarterButton } from "./FactoryStarterButton";
 import { factoryFailureToast } from "./factoryToast";
 import { FactoryWarningLine } from "./FactoryWarningLine";
@@ -79,7 +77,6 @@ export function FactorySettings() {
         <SettingsScopeNotice inline target="project" eligibleEnvironmentIds={factoryEnvironmentIds}>
           {gt("Choose a project to set up its factory.")}
         </SettingsScopeNotice>
-        <FactoryToolRoomSection />
       </SettingsPageContainer>
     );
   const members = scope.members.filter((member) =>
@@ -118,8 +115,6 @@ export function useFactorySetupSearch(
   );
   return { project: group?.projectKey ?? project.projectId, machine: project.environmentId };
 }
-
-const NO_TOOLS: ServerSettings["factoryTools"] = {};
 
 const SKELETON_SECTIONS = [
   ["defaults-1", "defaults-2", "defaults-3"],
@@ -168,7 +163,6 @@ function FactorySetup({
   const gt = useGT();
   const resolve = useMessages();
   const offline = useEnvironment(environmentId)?.connection.phase !== "connected";
-  const room = useServerConfigs().get(environmentId)?.settings.factoryTools ?? NO_TOOLS;
   const definition = useFactoryQuery(factory.definition({ environmentId, input: { projectId } }));
   const refreshHistory = useAtomRefresh(
     factory.definitionHistory({ environmentId, input: { projectId } }),
@@ -410,7 +404,12 @@ function FactorySetup({
               save={save}
             />
             <FactorySkillsSection files={data.files} />
-            <FactoryToolsSection room={room} files={data.files} readOnly={readOnly} save={save} />
+            <FactoryToolRoomSection
+              environmentId={environmentId}
+              projectId={projectId}
+              agents={factoryAgentsOf(data.files).map((agent) => agent.name)}
+              readOnly={offline}
+            />
             <FactoryOverridesPanel
               key={`${data.revision}:${data.setupHash}`}
               environmentId={environmentId}
