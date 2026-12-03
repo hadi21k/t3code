@@ -239,73 +239,92 @@ const make = Effect.gen(function* () {
 
   /** The current entry and its files, once the project's setup is stored. */
   const storedOf = Effect.fn("FactoryDefinitions.stored")(function* (projectId: ProjectId) {
-    const [entry] = yield* store.setupHistory(projectId);
-    if (entry === undefined) return Option.none();
-    const files = yield* store.setupFiles(projectId, entry.filesHash);
-    return Option.some({ entry, files: Option.getOrElse(files, () => []) });
+    const entry = yield* store.currentSetup(projectId);
+    if (Option.isNone(entry)) return Option.none();
+    const files = yield* store.setupFiles(projectId, entry.value.filesHash);
+    return Option.some({ entry: entry.value, files: Option.getOrElse(files, () => []) });
   });
 
   const saveLock = yield* Semaphore.make(1);
 
   const none = Option.none<FactoryStore.FactorySetupEntry>();
 
-  /** The first entry, from files that check; null when another writer stored one first. */
-  const importOnce = Effect.fn("FactoryDefinitions.importOnce")(function* (
-    projectId: ProjectId,
+  /** A folder that can't be read now may well import later, so nothing is kept in its place. */
+  const MOMENTARY = new Set(["checkout-unreadable", "setup-too-large"]);
+
+  const loaded = (
+    entry: FactoryStore.FactorySetupEntry,
     files: ReadonlyArray<FactoryFile>,
     check: FactoryDefinitionCheck,
-  ) {
-    const imported = yield* store.recordSetup({
-      projectId,
-      check,
-      files,
-      filesHash: factoryFolderHash(files),
-      kind: "import",
-      author: { actor: "factory", sessionId: null },
-      expectedFilesHash: null,
-    });
-    return Option.isSome(imported) ? { entry: imported, files, check } : null;
-  });
+  ) => ({ entry: Option.some(entry), files, check });
 
   /**
    * The stored setup, checked, its problems kept for the board. A project with none yet imports
    * its folder once; when the folder can't be imported, the version it last worked with, if a
    * task kept its files, becomes the first entry instead, so an upgrade never loses it.
    */
-  const load: (location: FactoryProjectLocation) => Effect.Effect<
-    {
-      readonly entry: Option.Option<FactoryStore.FactorySetupEntry>;
-      readonly files: ReadonlyArray<FactoryFile>;
-      readonly check: FactoryDefinitionCheck;
-    },
-    FactoryStore.FactoryStoreError
-  > = Effect.fn("FactoryDefinitions.load")(function* (location: FactoryProjectLocation) {
+  const load = Effect.fn("FactoryDefinitions.load")(function* (location: FactoryProjectLocation) {
+    const project = yield* store.getProject(location.projectId);
+    const known = Option.match(project, { onNone: () => [], onSome: (row) => row.problems });
+    // Kept only when they differ from what is kept, so a read of a working setup writes nothing.
+    const keep = (problems: ReadonlyArray<FactoryDefinitionProblem>, checkedEntry: number | null) =>
+      JSON.stringify(problems) === JSON.stringify(known)
+        ? Effect.void
+        : store.recordProblems({ projectId: location.projectId, problems, checkedEntry });
+
     const stored = yield* storedOf(location.projectId);
     if (Option.isSome(stored)) {
       const check = checkFactoryDefinition(stored.value.files);
-      yield* store.recordProblems({
-        projectId: location.projectId,
-        problems: check.valid ? [] : check.problems,
-      });
-      return { entry: Option.some(stored.value.entry), files: stored.value.files, check };
+      yield* keep(check.valid ? [] : check.problems, stored.value.entry.number);
+      return loaded(stored.value.entry, stored.value.files, check);
     }
+
+    const storeFirst = (
+      files: ReadonlyArray<FactoryFile>,
+      check: FactoryDefinitionCheck,
+      kind: FactoryStore.FactorySetupKind,
+    ) =>
+      store
+        .recordSetup({
+          projectId: location.projectId,
+          check,
+          files,
+          filesHash: factoryFolderHash(files),
+          kind,
+          author: { actor: "factory", sessionId: null },
+          expectedFilesHash: null,
+        })
+        .pipe(
+          // Another writer stored one meanwhile: that one stands.
+          Effect.flatMap((entry) =>
+            Option.isSome(entry)
+              ? Effect.succeed(loaded(entry.value, files, check))
+              : storedOf(location.projectId).pipe(
+                  Effect.map((winner) =>
+                    Option.isSome(winner)
+                      ? loaded(
+                          winner.value.entry,
+                          winner.value.files,
+                          checkFactoryDefinition(winner.value.files),
+                        )
+                      : { entry: none, files: [], check },
+                  ),
+                ),
+          ),
+        );
+
     const folder = yield* inspectFolder(location);
     const check = folder?.check ?? invalid([noSetup]);
-    if (folder !== null && check.valid) {
-      const imported = yield* importOnce(location.projectId, folder.files, check);
-      return imported ?? (yield* load(location));
-    }
-    const project = yield* store.getProject(location.projectId);
+    if (folder !== null && check.valid) return yield* storeFirst(folder.files, check, "import");
     const lastWorking = Option.flatMapNullishOr(project, (row) => row.currentDefinitionHash);
-    if (Option.isSome(lastWorking)) {
+    if (Option.isSome(lastWorking) && !check.problems.some((p) => MOMENTARY.has(p.code))) {
       const kept = yield* store.pinnedFiles(location.projectId, lastWorking.value);
-      const keptCheck = Option.map(kept, checkFactoryDefinition);
-      if (Option.isSome(kept) && Option.isSome(keptCheck) && keptCheck.value.valid) {
-        const adopted = yield* importOnce(location.projectId, kept.value, keptCheck.value);
-        return adopted ?? (yield* load(location));
+      if (Option.isSome(kept)) {
+        const keptCheck = checkFactoryDefinition(kept.value);
+        if (keptCheck.valid) return yield* storeFirst(kept.value, keptCheck, "kept");
       }
     }
-    yield* store.recordProblems({ projectId: location.projectId, problems: check.problems });
+    yield* keep(check.problems, null);
     return { entry: none, files: [], check };
   });
 
@@ -345,19 +364,22 @@ const make = Effect.gen(function* () {
    * Why a set of paths could not all be files at once: one is the folder of another, or two
    * differ only in case and would overwrite each other on a case-insensitive disk.
    */
-  const pathClashOf = (files: ReadonlyArray<FactoryFile>): string | null => {
-    const paths = new Set(files.map((file) => file.path));
+  const pathClashOf = (files: ReadonlyArray<FactoryFile>, before: ReadonlyArray<FactoryFile>) => {
+    // Only clashes the write brings in are refused, so a setup that already holds one still saves.
+    const old = new Set(before.map((file) => file.path));
+    const isNew = (path: string) => !old.has(path);
     const byCase = new Map<string, string>();
+    for (const file of files) byCase.set(file.path.toLowerCase(), file.path);
     for (const file of files) {
-      const lower = file.path.toLowerCase();
-      const other = byCase.get(lower);
-      if (other !== undefined)
-        return `"${other}" and "${file.path}" differ only in case, so they can't both be in the setup.`;
-      byCase.set(lower, file.path);
+      const twin = files.find(
+        (other) => other.path !== file.path && other.path.toLowerCase() === file.path.toLowerCase(),
+      );
+      if (twin !== undefined && (isNew(file.path) || isNew(twin.path)))
+        return `"${twin.path}" and "${file.path}" differ only in case, so they can't both be in the setup.`;
       const parts = file.path.split("/");
       for (let end = 1; end < parts.length; end += 1) {
-        const folder = parts.slice(0, end).join("/");
-        if (paths.has(folder))
+        const folder = byCase.get(parts.slice(0, end).join("/").toLowerCase());
+        if (folder !== undefined && (isNew(folder) || isNew(file.path)))
           return `"${folder}" is a file and also the folder of "${file.path}", so they can't both be in the setup.`;
       }
     }
@@ -390,7 +412,7 @@ const make = Effect.gen(function* () {
       );
     const current = Option.match(entry, { onNone: () => null, onSome: summaryOf });
     const nextFiles = yield* next(files);
-    const clash = pathClashOf(nextFiles);
+    const clash = pathClashOf(nextFiles, files);
     if (clash !== null) return yield* failure("invalid-input", clash);
     const bytes = nextFiles.reduce((total, file) => total + file.bytes.byteLength, 0);
     const check =
@@ -698,6 +720,12 @@ const make = Effect.gen(function* () {
               Effect.map(Option.isNone),
               Effect.orElseSucceed(() => true),
             );
+            // The project's own wake-ups too, so a starter or an imported file with no folder
+            // around still ends the watch.
+            const projectWakeUps = Stream.fromPubSub(store.wakeUps).pipe(
+              Stream.filter((wakeUp) => wakeUp.projectId === location.projectId),
+              Stream.as(undefined),
+            );
             return Stream.concat(Stream.make(undefined), appearing).pipe(
               Stream.switchMap((reason) =>
                 Stream.concat(
@@ -709,6 +737,7 @@ const make = Effect.gen(function* () {
                   ),
                 ),
               ),
+              Stream.merge(projectWakeUps),
               // Once a setup is stored the folder is never read again, so the watch ends.
               Stream.mapEffect(() => notStored),
               Stream.takeWhile((waiting) => waiting),

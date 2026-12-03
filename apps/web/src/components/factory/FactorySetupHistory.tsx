@@ -40,6 +40,7 @@ const DIFFS_AT_ONCE = 5;
 /** How a version became current; an import is the factory's own, every other kind the owner's. */
 const HOW = {
   import: msg("Imported by the factory from the project's {folder} folder"),
+  kept: msg("Kept by the factory from the version tasks last ran with"),
   starter: msg("Starter setup made by you"),
   save: msg("Saved by you"),
   restore: msg("Brought back by you from an earlier version"),

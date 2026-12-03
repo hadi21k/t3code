@@ -236,7 +236,7 @@ const step004FactoryStoredSetup = Effect.gen(function* () {
       number INTEGER NOT NULL CHECK (number >= 1),
       hash TEXT NOT NULL,
       files_hash TEXT NOT NULL,
-      kind TEXT NOT NULL CHECK (kind IN ('import', 'starter', 'save', 'restore', 'file')),
+      kind TEXT NOT NULL CHECK (kind IN ('import', 'kept', 'starter', 'save', 'restore', 'file')),
       actor TEXT NOT NULL CHECK (actor IN ('owner', 'factory')),
       actor_session TEXT,
       restored_from INTEGER,

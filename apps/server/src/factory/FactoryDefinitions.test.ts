@@ -359,7 +359,7 @@ it.live("an upgraded project whose folder no longer imports keeps the version it
         {
           current: true,
           files: working.files.map((file) => file.path),
-          history: [["import", "factory"]],
+          history: [["kept", "factory"]],
         },
       );
     }).pipe(Effect.provide(services));

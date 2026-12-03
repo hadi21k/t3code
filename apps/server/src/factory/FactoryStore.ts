@@ -64,8 +64,11 @@ export interface FactoryVersionRow {
   readonly createdAt: string;
 }
 
-/** How a version became current: imported from the folder, a starter, a save, a return, a file. */
-export type FactorySetupKind = "import" | "starter" | "save" | "restore" | "file";
+/**
+ * How a version became current: imported from the folder, kept from what tasks last ran with
+ * when the folder could not be imported, a starter, a save, a return, an imported file.
+ */
+export type FactorySetupKind = "import" | "kept" | "starter" | "save" | "restore" | "file";
 
 /** Who made a version current: the owner, or the factory itself (an import). */
 export type FactorySetupActor = "owner" | "factory";
@@ -233,6 +236,10 @@ export class FactoryStore extends Context.Service<
     readonly setupHistory: (
       projectId: ProjectId,
     ) => Effect.Effect<ReadonlyArray<FactorySetupEntry>, FactoryStoreError>;
+    /** The newest history entry: the current version. */
+    readonly currentSetup: (
+      projectId: ProjectId,
+    ) => Effect.Effect<Option.Option<FactorySetupEntry>, FactoryStoreError>;
     /** A history entry's files, by its files hash. */
     readonly setupFiles: (
       projectId: ProjectId,
@@ -266,6 +273,8 @@ export class FactoryStore extends Context.Service<
     readonly recordProblems: (input: {
       readonly projectId: ProjectId;
       readonly problems: ReadonlyArray<FactoryDefinitionProblem>;
+      /** The newest entry number the problems were found against; a later write wins. */
+      readonly checkedEntry: number | null;
     }) => Effect.Effect<void, FactoryStoreError>;
     readonly listBoardTasks: (
       projectId: ProjectId,
@@ -536,16 +545,16 @@ const make = Effect.gen(function* () {
     );
 
   /** Newest first; with `number`, only that entry. */
-  const selectSetupEntries = (projectId: ProjectId, number?: number) =>
+  const selectSetupEntries = (projectId: ProjectId, number?: number, limit?: number) =>
     sql<SetupEntryDbRow>`
       SELECT s.number, s.hash, v.ordinal, v.created_at AS version_created_at, s.files_hash, s.kind,
-        s.actor,
-        s.restored_from, s.created_at
+        s.actor, s.restored_from, s.created_at
       FROM factory_setup_versions s
       JOIN factory_definition_versions v ON v.project_id = s.project_id AND v.hash = s.hash
       WHERE s.project_id = ${projectId}
         ${number === undefined ? sql`` : sql`AND s.number = ${number}`}
       ORDER BY s.number DESC
+      ${limit === undefined ? sql`` : sql`LIMIT ${limit}`}
     `.pipe(Effect.map((rows) => rows.map(setupEntryOf)));
 
   const eventScope = (
@@ -699,6 +708,14 @@ const make = Effect.gen(function* () {
     setupHistory: Effect.fn("FactoryStore.setupHistory")(function* (projectId) {
       return yield* read("read the setup's history", selectSetupEntries(projectId));
     }),
+    currentSetup: Effect.fn("FactoryStore.currentSetup")(function* (projectId) {
+      return yield* read(
+        "read the current setup",
+        selectSetupEntries(projectId, undefined, 1).pipe(
+          Effect.map((rows) => Option.fromNullishOr(rows[0])),
+        ),
+      );
+    }),
     setupFiles: Effect.fn("FactoryStore.setupFiles")(function* (projectId, filesHash) {
       return yield* read(
         "read a setup version's files",
@@ -779,7 +796,7 @@ const make = Effect.gen(function* () {
         Effect.gen(function* () {
           const at = yield* nowIso;
           const problemsJson = input.problems.length === 0 ? null : jsonText(input.problems);
-          // Written only when they differ, so reading a setup that still works writes nothing.
+          // Written only when they differ, and only while no newer entry has been stored since.
           const changed = yield* sql<{ readonly project_id: string }>`
             UPDATE factory_projects SET
               definition_problem_json = ${problemsJson},
@@ -788,6 +805,8 @@ const make = Effect.gen(function* () {
               updated_at = ${at}
             WHERE project_id = ${input.projectId}
               AND definition_problem_json IS NOT ${problemsJson}
+              AND (SELECT max(number) FROM factory_setup_versions
+                   WHERE project_id = ${input.projectId}) IS ${input.checkedEntry}
             RETURNING project_id
           `;
           return changed.length > 0;

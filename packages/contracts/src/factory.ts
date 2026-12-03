@@ -222,12 +222,13 @@ export type FactoryDefinitionVersion = typeof FactoryDefinitionVersion.Type;
 
 /**
  * One time a version became current, in the setup's history: imported once from the project's
- * `.factory/` folder, a starter, a save, a return to an earlier version, or an imported file.
+ * `.factory/` folder (or, when it could not be, kept from the version its tasks last ran with), a
+ * starter, a save, a return to an earlier version, or an imported file.
  */
 export const FactorySetupHistoryEntry = Schema.Struct({
   number: PositiveInt,
   version: FactoryDefinitionVersion,
-  kind: Schema.Literals(["import", "starter", "save", "restore", "file"]),
+  kind: Schema.Literals(["import", "kept", "starter", "save", "restore", "file"]),
   actor: Schema.Literals(["owner", "factory"]),
   /** The entry whose version a return brought back. */
   restoredFrom: Schema.NullOr(PositiveInt),
@@ -245,6 +246,7 @@ export const FactoryProjectState = Schema.Struct({
     current: Schema.NullOr(FactoryDefinitionVersion),
     /** Why there is no current version yet: no setup, or a `.factory/` folder that can't import. */
     problems: Schema.Array(FactoryDefinitionProblem),
+    /** When the problems last changed, or a version last became current. */
     checkedAt: Schema.NullOr(IsoDateTime),
   }),
   runs: Schema.Struct({
