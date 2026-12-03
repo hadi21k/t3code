@@ -18,6 +18,7 @@ import { DEFAULT_SETUP, bareGit, encoder } from "../run/FactoryRun.testkit.ts";
 import * as FactoryRunStore from "../run/FactoryRunStore.ts";
 import { freezeDefinition, storeFiles } from "../run/frozen.ts";
 import * as FactoryFileStore from "./FactoryFileStore.ts";
+import { queryReadOnly, readOnlyDatabase } from "./FactoryQuery.ts";
 import { FactoryRunRecord, findingOf, layer, stepNameOf } from "./FactoryRunRecord.ts";
 
 const SESSION = "5a128faa-8253-489e-b935-6c08e8e670c0";
@@ -388,6 +389,41 @@ describe("FactoryRunRecord", () => {
           yield* sql`SELECT source, file, line, actor, author FROM factory_findings`,
           [{ source: "pull-request", file: "src/a.ts", line: 4, actor: "owner", author: "owner" }],
         );
+      }),
+    ),
+  );
+});
+
+describe("the Analyst's query tool", () => {
+  it.effect("reads the record's views and refuses a write", () =>
+    withRecord(({ repo }) =>
+      Effect.gen(function* () {
+        repository(repo);
+        yield* seed(repo);
+        yield* (yield* FactoryRunRecord).sweep("task-1", RUN);
+        const path = yield* Path.Path;
+        const database = readOnlyDatabase(path.join(path.dirname(repo), "state.sqlite"));
+
+        const read = yield* queryReadOnly(
+          "SELECT step_name, duration_ms FROM factory_view_steps ORDER BY started_at",
+        ).pipe(Effect.provide(database));
+        assert.deepStrictEqual(read, {
+          rows: [
+            { step_name: "stage:build:1", duration_ms: 5000 },
+            { step_name: "checks:checks:1", duration_ms: 4000 },
+          ],
+          truncated: false,
+        });
+
+        const write = yield* queryReadOnly("DELETE FROM factory_stage_runs").pipe(
+          Effect.provide(database),
+          Effect.flip,
+        );
+        assert.match(write.message, /readonly/);
+        const kept = yield* SqlClient.SqlClient.pipe(
+          Effect.flatMap((sql) => sql`SELECT count(*) AS n FROM factory_stage_runs`),
+        );
+        assert.deepStrictEqual(kept, [{ n: 2 }]);
       }),
     ),
   );

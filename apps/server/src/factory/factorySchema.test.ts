@@ -28,6 +28,7 @@ it.effect(
           "002_FactoryRuns",
           "003_FactoryTaskAttachments",
           "004_FactoryStoredSetup",
+          "005_FactoryRunRecord",
         ]);
         assert.deepStrictEqual(yield* ensureFactorySchema(), []);
         const columns = yield* sql<{ readonly name: string }>`
@@ -42,15 +43,20 @@ it.effect(
           tables.map((table) => table.name),
           [
             "factory_approvals",
+            "factory_check_runs",
             "factory_command_receipts",
             "factory_definition_files",
             "factory_definition_versions",
+            "factory_findings",
             "factory_projects",
             "factory_schema_migrations",
             "factory_setup_versions",
             "factory_stage_results",
+            "factory_stage_runs",
             "factory_task_events",
             "factory_tasks",
+            "factory_tool_calls",
+            "factory_waits",
           ],
         );
         const after = yield* sql<{ readonly id: number }>`
