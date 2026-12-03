@@ -288,21 +288,19 @@ function FactoryToolDialog({
             <Field label={gt("Name")} hint={gt("How agents call it")} htmlFor="factory-tool-name">
               <Input
                 id="factory-tool-name"
-                size="sm"
                 value={draft.name}
                 disabled={fixed}
                 autoCapitalize="none"
                 spellCheck={false}
-                placeholder="wiki"
+                placeholder={gt("e.g. wiki")}
                 onChange={(event) => edit({ name: event.target.value })}
               />
             </Field>
             <Field label={gt("What it does")} htmlFor="factory-tool-description">
               <Input
                 id="factory-tool-description"
-                size="sm"
                 value={draft.description}
-                placeholder={gt("Searches the project wiki")}
+                placeholder={gt("e.g. Searches the project wiki")}
                 onChange={(event) => edit({ description: event.target.value })}
               />
             </Field>
@@ -319,7 +317,6 @@ function FactoryToolDialog({
               >
                 <Input
                   id="factory-tool-target"
-                  size="sm"
                   value={draft.target}
                   autoCapitalize="none"
                   spellCheck={false}
@@ -335,9 +332,8 @@ function FactoryToolDialog({
             >
               <Input
                 id="factory-tool-systems"
-                size="sm"
                 value={draft.systems}
-                placeholder={gt("GitHub, Grafana")}
+                placeholder={gt("e.g. GitHub, Grafana")}
                 onChange={(event) => edit({ systems: event.target.value })}
               />
             </Field>
@@ -377,7 +373,6 @@ function FactoryToolDialog({
                   {draft.keys.map((key, index) => (
                     <div key={key.id} className="flex items-center gap-2">
                       <Input
-                        size="sm"
                         className="w-52 shrink-0"
                         aria-label={gt("Key name")}
                         value={key.name}
@@ -394,7 +389,6 @@ function FactoryToolDialog({
                         }
                       />
                       <SecretInput
-                        size="sm"
                         aria-label={gt("Key value")}
                         configured={key.storedAs !== null}
                         value={key.value}
