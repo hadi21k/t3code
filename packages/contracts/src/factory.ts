@@ -873,7 +873,13 @@ export const FactoryDefinitionReadResult = Schema.Struct({
       /** While `approval`: the exact commands it will run once on the base branch. */
       commands: Schema.optionalKey(
         Schema.Array(
-          Schema.Struct({ name: Schema.String, run: Schema.String, source: Schema.String }),
+          Schema.Struct({
+            name: Schema.String,
+            run: Schema.String,
+            /** Runs instead when `run` fails: the same command in its tool's image. */
+            fallback: Schema.optionalKey(Schema.String),
+            source: Schema.String,
+          }),
         ),
       ),
     }),

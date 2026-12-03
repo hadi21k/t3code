@@ -190,11 +190,13 @@ export const layer = Layer.effect(
           if (Option.isSome(text)) texts.push([file, text.value]);
         }
         const textOf = new Map(texts);
+        const CUT = "\n[... the rest of this file is left out ...]";
         // The drafting agent reads at most this much; the run's journal keeps no more.
         let budget = JOURNAL_TEXT_LIMIT;
         const kept = texts.map(([file, text]): readonly [string, string] => {
-          const clipped = text.slice(0, Math.max(0, Math.min(FILE_TEXT_LIMIT, budget)));
-          budget -= clipped.length;
+          const room = Math.max(0, Math.min(FILE_TEXT_LIMIT, budget));
+          const clipped = text.length <= room ? text : `${text.slice(0, room)}${CUT}`;
+          budget -= Math.min(text.length, room);
           return [file, clipped];
         });
         const sealed = (yield* settings.getSettings.pipe(
@@ -239,7 +241,7 @@ export const layer = Layer.effect(
             Effect.orElseSucceed(() => false),
           ));
         yield* store
-          .setStarter(ProjectId.make(p.projectId), { kind: "run", runId })
+          .setStarter(ProjectId.make(p.projectId), runId, { kind: "run" })
           .pipe(Effect.mapError(failed("record the draft")));
         return {
           folder,
@@ -292,8 +294,14 @@ export const layer = Layer.effect(
               env: { ...environment, ...check.env },
               timeoutSeconds: secondsOf(check.timeout),
             });
-          const run = runnable.run;
-          const output = yield* attempt(run);
+          let run = runnable.run;
+          let output = yield* attempt(run);
+          // The image the project's CI pins, when the instance's own tool did not do: the owner
+          // saw both texts before either ran.
+          if ((output.timedOut || Number(output.code ?? 1) !== 0) && runnable.fallback !== null) {
+            run = runnable.fallback;
+            output = yield* attempt(run);
+          }
           const code = output.timedOut ? null : Number(output.code ?? 1);
           results.push({
             name: check.name,
@@ -310,10 +318,11 @@ export const layer = Layer.effect(
         }
         return results;
       }),
-      awaiting: Effect.fn("FactoryStarterPort.awaiting")(function* (p, change) {
+      awaiting: Effect.fn("FactoryStarterPort.awaiting")(function* (p, runId, change) {
         yield* store
           .setStarter(
             ProjectId.make(p.projectId),
+            runId,
             change === "resumed"
               ? { kind: "resumed" }
               : "failed" in change
@@ -322,7 +331,7 @@ export const layer = Layer.effect(
           )
           .pipe(Effect.mapError(failed("record the draft")));
       }),
-      write: Effect.fn("FactoryStarterPort.write")(function* (p, input) {
+      write: Effect.fn("FactoryStarterPort.write")(function* (p, runId, input) {
         const root = yield* rootOf(p.projectId);
         const row = yield* store
           .getProject(ProjectId.make(p.projectId))
@@ -353,7 +362,7 @@ export const layer = Layer.effect(
               "the drafted setup did not pass the setup's own checks",
           });
         yield* store
-          .setStarter(ProjectId.make(p.projectId), {
+          .setStarter(ProjectId.make(p.projectId), runId, {
             kind: "tried",
             failed: input.checks.failed.map((check) => ({
               name: check.name,
@@ -371,7 +380,7 @@ export const layer = Layer.effect(
         yield* fileSystem.remove(folder, { recursive: true }).pipe(Effect.ignore);
         if (Option.isSome(root)) yield* git(root.value, ["worktree", "prune"]).pipe(Effect.ignore);
         yield* store
-          .setStarter(projectId, {
+          .setStarter(projectId, end.id, {
             kind: "ended",
             state: end.outcome === "completed" ? "done" : "failed",
             reason: end.outcome === "completed" ? null : (end.reason ?? end.outcome),

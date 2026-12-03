@@ -694,9 +694,13 @@ export function FactoryChecksSection(
                 : gt(
                     "This setup runs no checks, so tasks build, review and open a pull request without running any. Add a check stage and its commands with Edit the setup as text.",
                   )
-              : gt(
-                  "The project names the checks below, but each one failed on its base branch when the starter tried it, so none is offered. Fix them in the project, then add a check stage and its commands with Edit the setup as text.",
-                )
+              : failedOnBase.every((check) => check.ran === false)
+                ? gt(
+                    "The project names the checks below, but this server could not run them: it lacks their tools and has no Docker image for them. Install the tools or Docker here, or add a check stage and its commands with Edit the setup as text.",
+                  )
+                : gt(
+                    "The project names the checks below, but each one failed on its base branch when the starter tried it, so none is offered. Fix them in the project, then add a check stage and its commands with Edit the setup as text.",
+                  )
           }
         />
         {failedOnBase.map((check) => (

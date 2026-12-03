@@ -229,8 +229,11 @@ const chainOf = (steps: ReadonlyArray<unknown>, matrix: Record<string, unknown>)
 const join = (commands: ReadonlyArray<string>) =>
   commands
     .map((command) => command.trim())
-    // A multi-line step stops at its first failing line, as CI runs it.
-    .map((command) => (command.includes("\n") ? `(set -e\n${command})` : command))
+    // A multi-line step stops at its first failing line, as CI runs it, in a shell of its own:
+    // errexit does not hold inside a compound command that `&&` continues.
+    .map((command) =>
+      command.includes("\n") ? `sh -ec '${command.replaceAll("'", `'\\''`)}'` : command,
+    )
     .join(" && ");
 
 /** One check per CI job: its install, build, lint and test steps, in order. */
@@ -449,19 +452,21 @@ export function draftChecks(facts: ProjectFacts): ReadonlyArray<DraftCheck> {
 }
 
 /**
- * A draft as the instance will run it: in its image when it names one and the instance has
- * Docker, at the version the project's CI asks for whatever the instance has installed; else as
- * written when the instance has its tool.
+ * How the instance may run a draft: as written when it has the tool, with the image as a second
+ * try when that fails (the instance's tool may lack what CI installs or pins); in the image when
+ * the tool is missing. Null when neither is possible.
  */
 export const runnableOn = (
   check: DraftCheck,
   instance: { readonly tools: ReadonlySet<string>; readonly docker: boolean },
-): { readonly run: string; readonly inDocker: boolean } | null => {
-  if (check.image !== null && instance.docker)
-    return { run: inDocker(check.image, check.run), inDocker: true };
+): { readonly run: string; readonly fallback: string | null } | null => {
+  const docker = check.image !== null && instance.docker ? inDocker(check.image, check.run) : null;
   if (check.tool === null || instance.tools.has(check.tool))
-    return { run: check.run, inDocker: false };
-  return null;
+    return { run: check.run, fallback: docker };
+  return docker === null ? null : { run: docker, fallback: null };
 };
+
+/** The longest command a setup's check holds. */
+export const MAX_CHECK_RUN = 2000;
 
 export { inDocker };

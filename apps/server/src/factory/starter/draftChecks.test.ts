@@ -128,10 +128,12 @@ describe("checks drafted from a project's own files", () => {
     const checks = draftChecks(
       facts({
         ".github/workflows/ci.yml":
-          "on: push\njobs:\n  test:\n    steps:\n      - run: |\n          go vet ./...\n          go test ./...\n",
+          "on: push\njobs:\n  test:\n    steps:\n      - run: |\n          go vet ./...\n          go test ./...\n      - run: make lint\n",
       }),
     );
-    expect(checks.map((check) => check.run)).toEqual(["(set -e\ngo vet ./...\ngo test ./...)"]);
+    expect(checks.map((check) => check.run)).toEqual([
+      "sh -ec 'go vet ./...\ngo test ./...' && make lint",
+    ]);
   });
 
   it("skips workflows that only release, and jobs that deploy", () => {
@@ -231,26 +233,20 @@ describe("running a check where its tool is missing", () => {
     image: "golang:1.22",
   };
 
-  it("runs it as written when the instance has the tool and no Docker, or it names no image", () => {
+  it("runs it as written when the instance has the tool, with the image as the second try", () => {
+    expect(runnableOn(check, { tools: new Set(["go"]), docker: true })).toEqual({
+      run: "go test ./...",
+      fallback: inDocker("golang:1.22", "go test ./..."),
+    });
     expect(runnableOn(check, { tools: new Set(["go"]), docker: false })).toEqual({
       run: "go test ./...",
-      inDocker: false,
+      fallback: null,
     });
-    expect(runnableOn({ ...check, image: null }, { tools: new Set(["go"]), docker: true })).toEqual(
-      {
-        run: "go test ./...",
-        inDocker: false,
-      },
-    );
-  });
-
-  it("prefers the image the project's CI pins over the instance's own tool", () => {
-    expect(runnableOn(check, { tools: new Set(["go"]), docker: true })?.inDocker).toBe(true);
   });
 
   it("runs it in the tool's image, giving the files back to the instance's user", () => {
     const runnable = runnableOn(check, { tools: new Set(), docker: true });
-    expect(runnable).toEqual({ run: inDocker("golang:1.22", "go test ./..."), inDocker: true });
+    expect(runnable).toEqual({ run: inDocker("golang:1.22", "go test ./..."), fallback: null });
     expect(runnable?.run).toContain(`-v "$PWD:$PWD" -w "$PWD" 'golang:1.22' sh -c`);
     expect(runnable?.run).toContain('chown -R "$FACTORY_OWNER" "$PWD"');
   });

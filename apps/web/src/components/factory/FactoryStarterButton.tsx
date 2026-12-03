@@ -126,6 +126,7 @@ export function FactoryStarterApproval({
   readonly commands: ReadonlyArray<{
     readonly name: string;
     readonly run: string;
+    readonly fallback?: string;
     readonly source: string;
   }>;
   readonly onAnswered: () => void;
@@ -179,6 +180,7 @@ export function FactoryStarterApproval({
       />
       {commands.map((command) => {
         const docker = factoryDockerRunOf(command.run);
+        const second = command.fallback === undefined ? null : factoryDockerRunOf(command.fallback);
         return (
           <SettingsRow
             key={command.name}
@@ -186,11 +188,18 @@ export function FactoryStarterApproval({
             description={
               <>
                 <span className="break-all font-mono">{command.run}</span>
+                {command.fallback === undefined ? null : (
+                  <span className="mt-0.5 block break-all font-mono">{command.fallback}</span>
+                )}
                 <span className="mt-0.5 block">{command.source}</span>
               </>
             }
             status={
-              docker === null ? undefined : gt("Runs in Docker: {image}", { image: docker.image })
+              docker !== null
+                ? gt("Runs in Docker: {image}", { image: docker.image })
+                : second !== null
+                  ? gt("If it fails here, runs again in Docker: {image}", { image: second.image })
+                  : undefined
             }
           />
         );

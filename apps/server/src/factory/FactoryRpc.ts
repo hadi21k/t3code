@@ -433,7 +433,12 @@ const make = Effect.gen(function* () {
       const location = yield* readableSetup(input.projectId);
       const read = yield* orDieOnStore(definitions.read(location));
       const knowledge = yield* orDieOnStore(store.knowledge(input.projectId));
-      const starter = yield* orDieOnStore(store.starter(input.projectId));
+      // What the starter found holds only while the current version is the one it stored.
+      const entry = yield* orDieOnStore(store.currentSetup(input.projectId));
+      const starter =
+        Option.isSome(entry) && entry.value.kind !== "starter"
+          ? Option.none()
+          : yield* orDieOnStore(store.starter(input.projectId));
       return {
         ...read,
         knowledge,
@@ -448,7 +453,16 @@ const make = Effect.gen(function* () {
                   source: check.source,
                   ...(check.ran === false ? { ran: false } : {}),
                 })),
-                ...(starter.value.state === "approval" ? { commands: starter.value.commands } : {}),
+                ...(starter.value.state === "approval"
+                  ? {
+                      commands: starter.value.commands.map((command) => ({
+                        name: command.name,
+                        run: command.run,
+                        source: command.source,
+                        ...(command.fallback === undefined ? {} : { fallback: command.fallback }),
+                      })),
+                    }
+                  : {}),
               },
             }),
       };
@@ -481,8 +495,6 @@ const make = Effect.gen(function* () {
             reason: "stale",
             message: "This draft is no longer waiting for an answer. Reload to see where it is.",
           });
-        // The page shows the draft going on at once; the run records the same when it resumes.
-        yield* orDieOnStore(store.setStarter(input.projectId, { kind: "resumed" }));
         yield* workflows
           .answer(
             waiting.value.runId,
@@ -521,7 +533,7 @@ const make = Effect.gen(function* () {
             { idempotencyKey: `${FACTORY_STARTER_WORKFLOW}:${input.projectId}:${input.requestId}` },
           )
           .pipe(Effect.orDie);
-        yield* orDieOnStore(store.setStarter(input.projectId, { kind: "run", runId }));
+        yield* orDieOnStore(store.setStarter(input.projectId, runId, { kind: "run" }));
       }
       return {
         sequence: 0,

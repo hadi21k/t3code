@@ -256,10 +256,16 @@ export class FactoryStore extends Context.Service<
      * draft names its run once the engine gave it one.
      */
     readonly startStarter: (projectId: ProjectId) => Effect.Effect<boolean, FactoryStoreError>;
+    /**
+     * Records where run `runId`'s draft stands. Only the draft that run is drafting changes: a
+     * run that ended after the owner started another leaves the new one alone. `run` names the
+     * run of a draft that has none yet.
+     */
     readonly setStarter: (
       projectId: ProjectId,
+      runId: string,
       change:
-        | { readonly kind: "run"; readonly runId: string }
+        | { readonly kind: "run" }
         | { readonly kind: "approval"; readonly commands: ReadonlyArray<StarterCommand> }
         | { readonly kind: "resumed" }
         | {
@@ -541,11 +547,20 @@ const decodeFailed = (text: string) => Option.getOrElse(decodeFailedList(text), 
 export interface StarterCommand {
   readonly name: string;
   readonly run: string;
+  /** What runs instead when `run` fails: the same command in the image CI pins. */
+  readonly fallback?: string | undefined;
   readonly source: string;
 }
 const decodeCommandList = Schema.decodeUnknownOption(
   Schema.fromJsonString(
-    Schema.Array(Schema.Struct({ name: Schema.String, run: Schema.String, source: Schema.String })),
+    Schema.Array(
+      Schema.Struct({
+        name: Schema.String,
+        run: Schema.String,
+        fallback: Schema.optional(Schema.String),
+        source: Schema.String,
+      }),
+    ),
   ),
 );
 const decodeCommands = (text: string) => Option.getOrElse(decodeCommandList(text), () => []);
@@ -874,26 +889,38 @@ const make = Effect.gen(function* () {
         }),
       );
     }),
-    setStarter: Effect.fn("FactoryStore.setStarter")(function* (projectId, change) {
+    setStarter: Effect.fn("FactoryStore.setStarter")(function* (projectId, runId, change) {
       yield* commit(
         "record the starter's draft",
         () => ({ projectId, taskId: null }),
         Effect.gen(function* () {
           const at = yield* nowIso;
           if (change.kind === "run")
-            yield* sql`UPDATE factory_starters SET run_id = ${change.runId} WHERE project_id = ${projectId}`;
+            yield* sql`
+              UPDATE factory_starters SET run_id = ${runId}
+              WHERE project_id = ${projectId} AND (run_id IS NULL OR run_id = ${runId})
+            `;
           else if (change.kind === "approval")
-            yield* sql`UPDATE factory_starters SET state = 'approval', commands_json = ${jsonText(change.commands)} WHERE project_id = ${projectId}`;
+            yield* sql`
+              UPDATE factory_starters SET state = 'approval', commands_json = ${jsonText(change.commands)}
+              WHERE project_id = ${projectId} AND run_id = ${runId}
+            `;
           else if (change.kind === "resumed")
-            yield* sql`UPDATE factory_starters SET state = 'drafting', commands_json = '[]' WHERE project_id = ${projectId}`;
+            yield* sql`
+              UPDATE factory_starters SET state = 'drafting', commands_json = '[]'
+              WHERE project_id = ${projectId} AND run_id = ${runId} AND state = 'approval'
+            `;
           else if (change.kind === "tried")
-            yield* sql`UPDATE factory_starters SET failed_json = ${jsonText(change.failed)} WHERE project_id = ${projectId}`;
+            yield* sql`
+              UPDATE factory_starters SET failed_json = ${jsonText(change.failed)}
+              WHERE project_id = ${projectId} AND run_id = ${runId}
+            `;
           else
             yield* sql`
               UPDATE factory_starters
               SET state = CASE WHEN state = 'failed' THEN state ELSE ${change.state} END,
                 reason = coalesce(reason, ${change.reason}), ended_at = ${at}
-              WHERE project_id = ${projectId}
+              WHERE project_id = ${projectId} AND run_id = ${runId}
             `;
         }),
       );
@@ -927,7 +954,7 @@ const make = Effect.gen(function* () {
               (yield* sql<{ readonly n: number }>`
                 SELECT count(*) AS n FROM factory_knowledge
                 WHERE project_id = ${input.projectId} AND entry_id = ${entry.id}
-              `)[0]?.n === 1;
+              `).map((row) => Number(row.n))[0] === 1;
             // An entry removed meanwhile is saved again as a new one, never lost with the other.
             if (exists && entry.id !== undefined && entry.id !== null) {
               yield* sql`

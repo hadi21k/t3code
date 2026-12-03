@@ -354,7 +354,8 @@ const checksFile = (project: FactoryStarterProject): string | null => {
       ? []
       : [
           "#",
-          "# Named by the project but failing on its base branch, so not offered:",
+          "# Named by the project but not passing here (failed on its base branch, or could not",
+          "# run on this server), so not offered:",
           ...checks.failed.map(
             (check) => `# - ${check.name} (${check.source}): ${check.why.replaceAll("\n", " ")}`,
           ),

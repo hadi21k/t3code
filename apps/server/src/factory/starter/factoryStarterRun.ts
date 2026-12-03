@@ -16,7 +16,7 @@ import { step, workflow } from "../../workflows/workflow.ts";
 import type { AgentModel } from "../../workflows/WorkflowAgents.ts";
 import { agent, ask } from "../../workflows/workflowAgent.ts";
 import type { StarterChecks } from "../factoryStarter.ts";
-import { runnableOn } from "./draftChecks.ts";
+import { MAX_CHECK_RUN, runnableOn } from "./draftChecks.ts";
 import type { FactoryStepError } from "../run/FactoryStepPort.ts";
 import { factoryDeniedToolNames } from "../run/t3ToolPolicy.ts";
 
@@ -119,11 +119,13 @@ export class FactoryStarterPort extends Context.Service<
      */
     readonly awaiting: (
       p: StarterPayload,
+      runId: string,
       change:
         | {
             readonly commands: ReadonlyArray<{
               readonly name: string;
               readonly run: string;
+              readonly fallback?: string;
               readonly source: string;
             }>;
           }
@@ -133,6 +135,7 @@ export class FactoryStarterPort extends Context.Service<
     /** Stores the starter setup with the checks that passed. */
     readonly write: (
       p: StarterPayload,
+      runId: string,
       input: { readonly checks: StarterChecks; readonly context: ReadonlyArray<string> },
     ) => Effect.Effect<void, FactoryStepError>;
     /** Removes the checkout and records how the draft ended. */
@@ -175,7 +178,7 @@ export function starterBrief(prepared: StarterPrepared): string {
     "- Take every command from what the project itself says: its CI workflows first, then its build and test files, its Makefile, its README and agent guides. Never invent a command the project does not name, and never one that deploys, publishes, pushes, signs in or needs a secret.",
     "- One check per CI job is a good shape: its install, build, lint and test steps joined with `&&`, so they run in one place. Leave out steps that only exist for CI itself (caching, uploading results, setting up a language).",
     '- `name`: lowercase letters, digits and dashes, starting with a letter. `source`: where it came from, in words people read, such as `From the CI workflow "CI", job "test"` or `From the README\'s Testing section`. `tool`: the program it needs (go, cargo, dotnet, mvn, gradle, python3, ruby, composer, node, make) or null. `image`: an official Docker image that has that program at the version the project asks for, or null.',
-    `- This instance has: ${prepared.tools.length === 0 ? "no language toolchains" : prepared.tools.join(", ")}. ${prepared.docker ? "A check whose tool it lacks runs in your image through Docker, so name the image." : "It has no Docker, so a check whose tool it lacks cannot run."}`,
+    `- This instance has: ${prepared.tools.length === 0 ? "no language toolchains" : prepared.tools.join(", ")}. ${prepared.docker ? "A check runs with the instance's own tool, and in your image through Docker when the tool is missing or that run fails, so name the image." : "It has no Docker, so a check whose tool it lacks cannot run."}`,
     "- Every check is tried once on the base branch after you answer; only the ones that pass are offered. Return no checks when the project names none.",
     "- `context`: which of these root files every agent should read first: " +
       (prepared.guides.length === 0 ? "(none here)" : prepared.guides.join(", ")) +
@@ -228,8 +231,11 @@ export const candidatesOf = (draft: StarterDraft): ReadonlyArray<StarterCandidat
   return kept.slice(0, MAX_CHECKS);
 };
 
-/** What the drafting agent may use: reading the repository, nothing that runs or writes. */
-const DRAFTER_TOOLS = ["Read", "Glob", "Grep"] as const;
+/**
+ * What the drafting agent may use: reading the repository, nothing that runs or writes. ToolSearch
+ * loads deferred tools, its result tool among them; it reads nothing itself.
+ */
+const DRAFTER_TOOLS = ["Read", "Glob", "Grep", "ToolSearch"] as const;
 
 const DRAFTER_INSTRUCTIONS =
   "You draft the checks of a software factory's starter setup from a repository's own files. You only read; you never change a file, run a build or ask anyone a question.";
@@ -241,15 +247,17 @@ export const factoryStarter = (port: FactoryStarterPort["Service"]) =>
     {
       version: 1,
       payload: StarterPayload,
-      // Each draft runs builds and tests of its own; one at a time keeps them off the tasks' share.
-      concurrency: 1,
       onEnd: (payload, end) => port.finish(payload, end),
     },
     (payload, run) =>
       Effect.gen(function* () {
         // A step that fails ends the draft for the owner to start again, never a paused run.
         const end = (reason: string) =>
-          step("failed", { returns: Schema.Void }, port.awaiting(payload, { failed: reason }));
+          step(
+            "failed",
+            { returns: Schema.Void },
+            port.awaiting(payload, run.id, { failed: reason }),
+          );
         const prepared = yield* step.try(
           "prepare",
           { returns: json<StarterPrepared>() },
@@ -299,18 +307,36 @@ export const factoryStarter = (port: FactoryStarterPort["Service"]) =>
           }
         }
         const tools = new Set(facts.tools);
-        const runs = candidates.map((check) => ({
+        // A command past what a setup's check holds is left out rather than failing the setup.
+        const tooLong = candidates.filter((check) => {
+          const runnable = runnableOn(check, { tools, docker: facts.docker });
+          return [runnable?.run ?? check.run, runnable?.fallback ?? ""].some(
+            (text) => text.length > MAX_CHECK_RUN,
+          );
+        });
+        const leftOut = tooLong.map((check) => ({
           name: check.name,
-          run: runnableOn(check, { tools, docker: facts.docker })?.run ?? check.run,
           source: check.source,
+          why: `Its command is longer than the ${MAX_CHECK_RUN} characters a check holds.`,
+          ran: false,
         }));
+        candidates = candidates.filter((check) => !tooLong.includes(check));
+        const runs = candidates.map((check) => {
+          const runnable = runnableOn(check, { tools, docker: facts.docker });
+          return {
+            name: check.name,
+            run: runnable?.run ?? check.run,
+            ...(runnable?.fallback == null ? {} : { fallback: runnable.fallback }),
+            source: check.source,
+          };
+        });
         // On an instance that is not sealed, nothing runs before the owner approves its text.
         let approved = facts.sealed || candidates.length === 0;
         if (!approved) {
           yield* step(
             "awaiting",
             { returns: Schema.Void },
-            port.awaiting(payload, { commands: runs }),
+            port.awaiting(payload, run.id, { commands: runs }),
           );
           const answer = yield* ask(STARTER_QUESTION, {
             title: `Try these ${runs.length} check commands once on ${facts.base}?`,
@@ -319,7 +345,11 @@ export const factoryStarter = (port: FactoryStarterPort["Service"]) =>
             data: { commands: runs },
           });
           approved = Option.isSome(answer) && answer.value.choice === "approve";
-          yield* step("resumed", { returns: Schema.Void }, port.awaiting(payload, "resumed"));
+          yield* step(
+            "resumed",
+            { returns: Schema.Void },
+            port.awaiting(payload, run.id, "resumed"),
+          );
         }
         const offer = (
           checks: ReadonlyArray<StarterCandidate>,
@@ -337,7 +367,7 @@ export const factoryStarter = (port: FactoryStarterPort["Service"]) =>
         if (!approved) {
           checks = {
             offered: offer(candidates, (_, index) => runs[index]!.run),
-            failed: [],
+            failed: leftOut,
             base: facts.base,
             tried: false,
           };
@@ -353,19 +383,22 @@ export const factoryStarter = (port: FactoryStarterPort["Service"]) =>
           const passed = candidates.filter((check) => resultOf(check)?.passed === true);
           checks = {
             offered: offer(passed, (check) => resultOf(check)!.run),
-            failed: candidates.flatMap((check) => {
-              const result = resultOf(check);
-              return result === undefined || result.passed
-                ? []
-                : [
-                    {
-                      name: check.name,
-                      source: check.source,
-                      why: result.why,
-                      ran: result.ran,
-                    },
-                  ];
-            }),
+            failed: [
+              ...leftOut,
+              ...candidates.flatMap((check) => {
+                const result = resultOf(check);
+                return result === undefined || result.passed
+                  ? []
+                  : [
+                      {
+                        name: check.name,
+                        source: check.source,
+                        why: result.why,
+                        ran: result.ran,
+                      },
+                    ];
+              }),
+            ],
             base: facts.base,
             tried: true,
           };
@@ -373,7 +406,7 @@ export const factoryStarter = (port: FactoryStarterPort["Service"]) =>
         const written = yield* step.try(
           "write",
           { returns: Schema.Void },
-          port.write(payload, { checks, context }),
+          port.write(payload, run.id, { checks, context }),
         );
         if (written.outcome === "failed") return yield* end(written.reason);
       }),

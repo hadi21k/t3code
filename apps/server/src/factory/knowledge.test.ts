@@ -156,28 +156,31 @@ describe("knowledge store", () => {
     ),
   );
 
-  it.effect("past the limit the least used entries go, and their topics are returned", () =>
-    withStore(
-      Effect.gen(function* () {
-        const store = yield* FactoryStore.FactoryStore;
-        const entries = Array.from({ length: MAX_FACTORY_KNOWLEDGE }, (_, index) => ({
-          topic: `Topic ${index}`,
-          text: "text",
-        }));
-        assert.deepStrictEqual(
-          (yield* store.saveKnowledge({ projectId: a, entries, source: agent })).removed,
-          [],
-        );
-        yield* store.receiveKnowledge(a);
-        const { removed } = yield* store.saveKnowledge({
-          projectId: a,
-          entries: [{ topic: "One more", text: "text" }],
-          source: agent,
-        });
-        assert.strictEqual(removed.length, 1);
-        assert.notInclude(removed, "One more");
-        assert.strictEqual((yield* store.knowledge(a)).length, MAX_FACTORY_KNOWLEDGE);
-      }),
-    ),
+  it.effect(
+    "past the limit the entries confirmed longest ago go, and their topics are returned",
+    () =>
+      withStore(
+        Effect.gen(function* () {
+          const store = yield* FactoryStore.FactoryStore;
+          const entries = Array.from({ length: MAX_FACTORY_KNOWLEDGE }, (_, index) => ({
+            topic: `Topic ${index}`,
+            text: "text",
+          }));
+          assert.deepStrictEqual(
+            (yield* store.saveKnowledge({ projectId: a, entries, source: agent })).removed,
+            [],
+          );
+          const sql = yield* SqlClient.SqlClient;
+          // The most used entry, confirmed before the others (the test clock starts in 1970): age decides.
+          yield* sql`UPDATE factory_knowledge SET updated_at = '1969-01-01T00:00:00.000Z', uses = 50 WHERE topic = 'Topic 0'`;
+          const { removed } = yield* store.saveKnowledge({
+            projectId: a,
+            entries: [{ topic: "One more", text: "text" }],
+            source: agent,
+          });
+          assert.deepStrictEqual(removed, ["Topic 0"]);
+          assert.strictEqual((yield* store.knowledge(a)).length, MAX_FACTORY_KNOWLEDGE);
+        }),
+      ),
   );
 });
