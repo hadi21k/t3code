@@ -52,6 +52,7 @@ import { useClientSettings } from "~/hooks/useSettings";
 import { m } from "~/i18n/messages";
 import { shortcutLabelForCommand } from "~/keybindings";
 import { cn } from "~/lib/utils";
+import { useEnvironments } from "~/state/environments";
 import { factory } from "~/state/factory";
 import {
   factoryTaskPanelRef,
@@ -67,7 +68,7 @@ import { FACTORY_COLUMNS, FACTORY_PRIORITIES, newFactoryRequestId } from "./fact
 import { useFactoryQuery } from "./factoryFailure";
 import { runtimeModeConfig } from "~/components/chat/runtimeModeConfig";
 
-import { factoryPermissionThread } from "./factoryTask.logic";
+import { factoryPermissionThread, factoryTaskEnvironmentName } from "./factoryTask.logic";
 import {
   FactoryNeedsYou,
   FactoryRunStopped,
@@ -213,6 +214,7 @@ function FactoryTask({
   readonly number: number;
 }) {
   const gt = useGT();
+  const { environments } = useEnvironments();
   const resolve = useMessages();
   const navigate = useNavigate();
   const search = useSearch({ strict: false }) as {
@@ -491,6 +493,7 @@ function FactoryTask({
   };
   const modeLabel = (mode: FactoryStageResult["runtimeMode"]) =>
     mode === null ? null : resolve(runtimeModeConfig[mode].label);
+  const environmentName = factoryTaskEnvironmentName(environmentId, environments);
   const details: ReadonlyArray<readonly [string, string]> = [
     [gt("Priority"), resolve(priority.label)],
     [
@@ -510,7 +513,14 @@ function FactoryTask({
               number: setupVersionNumber(setupHistory.data?.entries ?? [], task.definition),
             }),
     ],
-    [gt("Instance", { $context: "the server that runs the factory" }), task.instanceLabel],
+    ...(environmentName === null
+      ? []
+      : [
+          [
+            gt("Environment", { $context: "the T3 Code environment a task runs on" }),
+            environmentName,
+          ] as const,
+        ]),
   ];
 
   const worktreePath = changes.data?.worktreePath ?? null;

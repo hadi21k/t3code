@@ -342,7 +342,6 @@ it.effect("a cancelled attempt's late end does not hide the current attempt's st
           task,
           prefix: "SF",
           definition: Option.getOrNull(version),
-          instanceLabel: "here",
         });
         const view = yield* FactoryRunView.FactoryRunView;
         const detail = yield* view.detail(base, task, "SF");
@@ -524,7 +523,6 @@ it.effect("the pipeline shows only this attempt's stage results", () =>
           task,
           prefix: "SF",
           definition: Option.getOrNull(version),
-          instanceLabel: "here",
         });
         const view = yield* FactoryRunView.FactoryRunView;
         const detail = yield* view.detail(base, task, "SF");

@@ -43,7 +43,6 @@ import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Stream from "effect/Stream";
 
-import * as ServerEnvironment from "../environment/ServerEnvironment.ts";
 import * as ProjectStore from "../orchestration-v2/ProjectStore.ts";
 import * as ServerSettings from "../serverSettings.ts";
 import * as VcsProcess from "../vcs/VcsProcess.ts";
@@ -169,7 +168,6 @@ const disabled = () =>
 const make = Effect.gen(function* () {
   const settings = yield* ServerSettings.ServerSettingsService;
   const projects = yield* ProjectStore.ProjectStoreV2;
-  const environment = yield* ServerEnvironment.ServerEnvironment;
   const store = yield* FactoryStore.FactoryStore;
   const definitions = yield* FactoryDefinitions.FactoryDefinitions;
   const workflows = yield* Workflows.Workflows;
@@ -192,9 +190,7 @@ const make = Effect.gen(function* () {
     function* () {
       const current = yield* settings.getSettings.pipe(Effect.orDie);
       if (!current.factoryEnabled) return yield* disabled();
-      const descriptor = yield* environment.getDescriptor;
       return {
-        label: descriptor.label,
         sealed: current.factorySealedInstance,
         maxConcurrentRuns: current.factoryMaxConcurrentRuns,
       };

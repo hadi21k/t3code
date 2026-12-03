@@ -339,7 +339,6 @@ export const FactoryProjectState = Schema.Struct({
   /** The highest mode the definition asks for; may exceed the cap. */
   permissionRequested: RuntimeMode,
   instance: Schema.Struct({
-    label: Schema.String,
     sealed: Schema.Boolean,
     maxConcurrentRuns: PositiveInt,
     running: NonNegativeInt,
@@ -521,7 +520,6 @@ export const FactoryTaskDetail = Schema.Struct({
   definition: Schema.NullOr(FactoryDefinitionVersion),
   attempt: NonNegativeInt,
   runId: Schema.NullOr(Schema.String),
-  instanceLabel: Schema.String,
   createdAt: IsoDateTime,
   startedAt: Schema.NullOr(IsoDateTime),
   finishedAt: Schema.NullOr(IsoDateTime),
