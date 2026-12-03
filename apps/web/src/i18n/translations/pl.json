@@ -5980,6 +5980,8 @@
   "cc18b3637beea406": "Odrzucone przez Ciebie",
   "7a0af96bc6bc42fd": "Pull request został zamknięty",
   "c9005e236c7a5e8f": "Anulowane przez Ciebie",
+  "4503623970c96722": "Przepływ pracy nie miał dokąd przejść dalej",
+  "704d15b671449e4e": "Koordynator",
   "fcc0100d87943913": "Wolne miejsce",
   "4522688eb3d6a42e": "{free} z {total}",
   "a221c569013ff49a": "Raporty wypełnią się, gdy zadania zaczną działać. W tym projekcie nic nie zakończyło się w ciągu ostatnich {days} dni.",

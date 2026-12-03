@@ -145,12 +145,13 @@ export const layer = Layer.effect(
               createdAt: comment.createdAt,
             })),
           );
+        // The first review, resolved threads included: resolving one does not undo the wait.
         const reviewTimes = [
           ...activity.comments
             .filter((comment) => comment.kind !== "issue-comment")
             .map((comment) => comment.createdAt),
-          ...threads.flatMap((comment) =>
-            comment.createdAt === undefined ? [] : [comment.createdAt],
+          ...pullRequestConversationThreads(activity).flatMap((thread) =>
+            thread.comments.map((comment) => comment.createdAt),
           ),
         ].toSorted();
         return {

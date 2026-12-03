@@ -5982,6 +5982,8 @@
   "cc18b3637beea406": "You rejected it",
   "7a0af96bc6bc42fd": "The pull request was closed",
   "c9005e236c7a5e8f": "You cancelled it",
+  "4503623970c96722": "The workflow had nowhere to go next",
+  "704d15b671449e4e": "Coordinator",
   "fcc0100d87943913": "Free space",
   "4522688eb3d6a42e": "{free} of {total}",
   "a221c569013ff49a": "Reports fill in as tasks run. Nothing ended in this project in the last {days} days.",

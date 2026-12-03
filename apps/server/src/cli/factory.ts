@@ -23,7 +23,11 @@ const factoryQueryCommand = Command.make("query", {
   Command.withHandler((flags) =>
     Effect.gen(function* () {
       const logLevel = yield* GlobalFlag.LogLevel;
-      const config = yield* resolveCliAuthConfig(flags, logLevel, { quietLogs: true });
+      const config = yield* resolveCliAuthConfig(flags, logLevel, {
+        quietLogs: true,
+        // A read creates nothing, not even the state folders of a home that has none.
+        prepareDirectories: false,
+      });
       const result = yield* queryReadOnly(flags.statement).pipe(
         Effect.provide(readOnlyDatabase(config.dbPath)),
         Effect.mapError(

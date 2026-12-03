@@ -253,13 +253,20 @@ export function sessionUsageOf(
   // Helper agents' messages join the segment their time falls in.
   const helpers = files.filter((file) => file.agent !== "main");
   const helperRows = helpers.map((file) => ({ agent: file.agent, rows: parseLines(file.text) }));
-  const starts = segments.map((segment) => segment.messages[0]?.atMs ?? Number.POSITIVE_INFINITY);
+  // Where each process's time ends: the next process that wrote a message. A process with none
+  // (one that only failed) sets no boundary of its own.
+  const ends: Array<number> = [];
+  let after = Number.POSITIVE_INFINITY;
+  for (let i = segments.length - 1; i >= 0; i--) {
+    ends[i] = after;
+    after = Math.min(after, segments[i]?.messages[0]?.atMs ?? Number.POSITIVE_INFINITY);
+  }
   for (const helper of helperRows) {
     for (const message of messagesOf(helper.rows).byId.values()) {
       let index = segments.length - 1;
       for (let i = 0; i < segments.length; i++) {
-        const next = starts[i + 1] ?? Number.POSITIVE_INFINITY;
-        if (message.atMs < next) {
+        if ((segments[i]?.messages.length ?? 0) === 0) continue;
+        if (message.atMs < (ends[i] ?? Number.POSITIVE_INFINITY)) {
           index = i;
           break;
         }

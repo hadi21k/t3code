@@ -328,6 +328,8 @@ const step005FactoryRunRecord = Effect.gen(function* () {
     ) WITHOUT ROWID
   `;
   yield* sql`CREATE INDEX factory_waits_task ON factory_waits (task_id, started_at)`;
+  // The views find a run's stops and outcome by run; events are kept forever.
+  yield* sql`CREATE INDEX factory_task_events_run ON factory_task_events (run_id, kind)`;
 
   // What a stage or a pull request review found. Severity and category are null where the source
   // gave none; file and line where it named them.
@@ -430,7 +432,8 @@ const step005FactoryRunRecord = Effect.gen(function* () {
         FROM factory_stage_runs s WHERE s.run_id = o.run_id) AS tokens,
       (SELECT count(*) FROM factory_stage_runs s WHERE s.run_id = o.run_id AND s.usage = 'pending')
         AS pending_usage,
-      NOT EXISTS (SELECT 1 FROM factory_stage_runs s
+      o.outcome = 'completed'
+      AND NOT EXISTS (SELECT 1 FROM factory_stage_runs s
         WHERE s.run_id = o.run_id AND s.kind IN ('agent', 'check') AND s.iteration > 1)
       AND NOT EXISTS (SELECT 1 FROM factory_view_stops p WHERE p.run_id = o.run_id)
         AS first_pass

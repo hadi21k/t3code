@@ -99,6 +99,9 @@ const seed = Effect.fn("seed")(function* (repo: string) {
   yield* step("stage:build:1", "agent", "10:00:00", "10:00:05", "workflow:t1");
   yield* step("machine-wait:build:1:1", "sleep", "10:00:06", "10:00:36");
   yield* step("checks:checks:1", "step", "10:00:40", "10:00:44");
+  // After the owner retried, the retry count started again while the run's loop kept counting.
+  yield* step("machine-wait:build:1:5", "sleep", "10:02:00", "10:02:30");
+  yield* step("fixer:build:1", "agent", "10:03:00", "10:03:10");
 
   yield* runs.recordStage(
     FactoryTaskId.make("task-1"),
@@ -134,6 +137,19 @@ const seed = Effect.fn("seed")(function* (repo: string) {
     cause: "The provider process exited",
     causeKind: "not-started",
     wait: "30 seconds",
+  });
+  yield* event("stage.retried", "10:02:00", {
+    stage: "build",
+    iteration: 1,
+    retry: 1,
+    cause: "The provider process exited",
+    causeKind: "died",
+    wait: "30 seconds",
+  });
+  yield* event("run.ended", "10:04:00", {
+    runId: RUN,
+    outcome: "stopped",
+    reason: "no-next-stage",
   });
   yield* event("gate.asked", "10:01:00", {
     question: "gate:approve:1",
@@ -236,7 +252,7 @@ describe("FactoryRunRecord", () => {
             end_commit, started_at, ended_at, queue_wait_ms, input_tokens, cache_write_tokens,
             cache_read_tokens, output_tokens, cost_usd, usage, claude_session_id, model, outcome,
             actor, duration_ms
-          FROM factory_view_steps ORDER BY started_at
+          FROM factory_view_steps WHERE kind <> 'fixer' ORDER BY started_at
         `;
         assert.deepStrictEqual(steps, [
           {
@@ -302,6 +318,7 @@ describe("FactoryRunRecord", () => {
           SELECT kind, cause, duration_ms FROM factory_view_waits ORDER BY kind, cause
         `;
         assert.deepStrictEqual(waits, [
+          { kind: "machine", cause: "died", duration_ms: 30000 },
           { kind: "machine", cause: "not-started", duration_ms: 30000 },
           { kind: "owner", cause: "gate", duration_ms: 40000 },
           { kind: "queue", cause: "ready", duration_ms: 8000 },
@@ -317,6 +334,26 @@ describe("FactoryRunRecord", () => {
         ]);
 
         assert.strictEqual(yield* record.stageStart(RUN, "build", 1), at("10:00:00"));
+
+        // A fixer turn's outcome is its own, not the stage result of the same number.
+        assert.deepStrictEqual(
+          yield* sql`SELECT kind, stage, outcome FROM factory_stage_runs WHERE step_name = 'fixer:build:1'`,
+          [{ kind: "fixer", stage: "build", outcome: "completed" }],
+        );
+
+        // A run that stopped with nowhere to go is a failure of its own kind, never a first pass.
+        const reports = yield* record.reports("project-1", 3650);
+        assert.deepStrictEqual(
+          { runs: reports.runs, firstPass: reports.firstPass, failures: reports.failures },
+          {
+            runs: 1,
+            firstPass: 0,
+            failures: [
+              { reason: "gate", count: 1 },
+              { reason: "other", count: 1 },
+            ],
+          },
+        );
       }),
     ),
   );
@@ -358,7 +395,7 @@ describe("FactoryRunRecord", () => {
           step: "pr",
           number: 7,
           look: {
-            state: "merged",
+            state: "open",
             comments: [
               {
                 id: "c1",
@@ -373,7 +410,23 @@ describe("FactoryRunRecord", () => {
             times: {
               createdAt: at("10:30:00"),
               firstReviewAt: at("11:00:00"),
-              mergedAt: at("12:30:00"),
+              mergedAt: null,
+              closedAt: null,
+            },
+          },
+        });
+        // Later the owner closed it; a forge that drops resolved threads reports a later review.
+        yield* record.recordPullRequest({
+          taskId: "task-1",
+          step: "pr",
+          number: 7,
+          look: {
+            state: "closed",
+            comments: [],
+            times: {
+              createdAt: at("10:30:00"),
+              firstReviewAt: at("12:00:00"),
+              mergedAt: null,
               closedAt: at("12:30:00"),
             },
           },
@@ -381,7 +434,7 @@ describe("FactoryRunRecord", () => {
         assert.deepStrictEqual(
           yield* sql`SELECT cause, duration_ms FROM factory_view_waits WHERE kind = 'pull-request' ORDER BY cause`,
           [
-            { cause: "merge", duration_ms: 7_200_000 },
+            { cause: "close", duration_ms: 7_200_000 },
             { cause: "review", duration_ms: 1_800_000 },
           ],
         );
@@ -405,7 +458,7 @@ describe("the Analyst's query tool", () => {
         const database = readOnlyDatabase(path.join(path.dirname(repo), "state.sqlite"));
 
         const read = yield* queryReadOnly(
-          "SELECT step_name, duration_ms FROM factory_view_steps ORDER BY started_at",
+          "SELECT step_name, duration_ms FROM factory_view_steps WHERE kind <> 'fixer' ORDER BY started_at",
         ).pipe(Effect.provide(database));
         assert.deepStrictEqual(read, {
           rows: [
@@ -430,7 +483,7 @@ describe("the Analyst's query tool", () => {
         const kept = yield* SqlClient.SqlClient.pipe(
           Effect.flatMap((sql) => sql`SELECT count(*) AS n FROM factory_stage_runs`),
         );
-        assert.deepStrictEqual(kept, [{ n: 2 }]);
+        assert.deepStrictEqual(kept, [{ n: 3 }]);
       }),
     ),
   );
@@ -451,7 +504,7 @@ describe("stepNameOf and findingOf", () => {
       [
         { kind: "agent", stage: "build", iteration: 2, retry: 0 },
         { kind: "agent", stage: "build", iteration: 1, retry: 2 },
-        { kind: "coordinator", stage: "coordinator", iteration: 4, retry: 0 },
+        { kind: "coordinator", stage: "@coordinator", iteration: 4, retry: 0 },
         { kind: "fixer", stage: "checks", iteration: 1, retry: 0 },
         { kind: "check", stage: "checks", iteration: 3, retry: 0 },
         null,

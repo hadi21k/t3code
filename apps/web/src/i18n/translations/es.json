@@ -5978,6 +5978,8 @@
   "cc18b3637beea406": "Lo rechazaste",
   "7a0af96bc6bc42fd": "Se cerró la pull request",
   "c9005e236c7a5e8f": "Lo cancelaste",
+  "4503623970c96722": "El flujo de trabajo no tenía adónde seguir",
+  "704d15b671449e4e": "Coordinador",
   "fcc0100d87943913": "Espacio libre",
   "4522688eb3d6a42e": "{free} de {total}",
   "a221c569013ff49a": "Los informes se llenan a medida que se ejecutan las tareas. No ha terminado nada en este proyecto en los últimos {days} días.",

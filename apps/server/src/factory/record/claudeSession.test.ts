@@ -192,6 +192,48 @@ describe("sessionUsageOf", () => {
     expect(first.costUsd).toBeCloseTo(0.001, 10);
   });
 
+  it("keeps a later turn's helper messages out of an earlier process past one that only failed", () => {
+    const failedOnly = [
+      ...assistant(
+        "2026-12-03T10:00:01.000Z",
+        "msg_a",
+        { input: 100, write: 0, read: 0, output: 0 },
+        [{ type: "text", text: "a" }],
+      ),
+      costState(0.001, { input: 100, write: 0, read: 0, output: 0, thinking: 0 }),
+      // A process that only hit an API error writes a synthetic message, which is no usage.
+      ...assistant(
+        "2026-12-03T10:02:00.000Z",
+        "msg_err",
+        { input: 0, write: 0, read: 0, output: 0 },
+        [{ type: "text", text: "API Error" }],
+        "<synthetic>",
+      ),
+      costState(0.001, { input: 100, write: 0, read: 0, output: 0, thinking: 0 }),
+      ...assistant(
+        "2026-12-03T10:05:00.000Z",
+        "msg_b",
+        { input: 50, write: 0, read: 0, output: 0 },
+        [{ type: "text", text: "b" }],
+      ),
+    ].join("\n");
+    const helper = assistant(
+      "2026-12-03T10:05:02.000Z",
+      "msg_h",
+      { input: 30, write: 0, read: 0, output: 0 },
+      [{ type: "text", text: "h" }],
+    ).join("\n");
+    const first = sessionUsageOf(
+      [
+        { agent: "main", text: failedOnly },
+        { agent: "h1", text: helper },
+      ],
+      window("2026-12-03T10:00:00.000Z", "2026-12-03T10:01:00.000Z"),
+    );
+    expect(first.costUsd).toBeCloseTo(0.001, 10);
+    expect(first.tokens.input).toBe(100);
+  });
+
   it("counts a helper agent's messages and tool calls in the turn they ran in", () => {
     const helper = [
       ...assistant(

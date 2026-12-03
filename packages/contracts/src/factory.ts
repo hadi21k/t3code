@@ -158,9 +158,14 @@ export const FACTORY_FAILURE_REASONS = [
   "rejected",
   "pr-closed",
   "cancelled",
+  /** The run stopped itself for a reason of the workflow, such as no stage to go to next. */
+  "other",
 ] as const;
 export const FactoryFailureReason = Schema.Literals(FACTORY_FAILURE_REASONS);
 export type FactoryFailureReason = typeof FactoryFailureReason.Type;
+
+/** The run record's stage key for coordinator turns; no stage name can take it. */
+export const FACTORY_COORDINATOR_STAGE = "@coordinator";
 
 export const FactoryReportsInput = Schema.Struct({ projectId: ProjectId });
 export type FactoryReportsInput = typeof FactoryReportsInput.Type;

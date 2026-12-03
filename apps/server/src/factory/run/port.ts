@@ -556,7 +556,7 @@ export const layer = Layer.effect(
             record.recordChecks({
               taskId: p.taskId,
               runId,
-              step: `baseline:${check}`,
+              step: `baseline:${check}:${commit.slice(0, 12)}`,
               commit,
               onBase: true,
               commands,

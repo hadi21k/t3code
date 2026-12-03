@@ -1,4 +1,5 @@
 import {
+  FACTORY_COORDINATOR_STAGE,
   FACTORY_FAILURE_REASONS,
   FACTORY_RETRY_CAUSES,
   FACTORY_STOP_REASONS,
@@ -7,7 +8,9 @@ import {
   type FactoryReports,
   type FactoryRetryCause,
   type FactoryWaitKind,
+  ProviderInstanceId,
 } from "@t3tools/contracts";
+import { mergeProviderInstanceEnvironment } from "@t3tools/provider-core/server/instanceEnvironment";
 import * as Context from "effect/Context";
 import * as DateTime from "effect/DateTime";
 import * as Duration from "effect/Duration";
@@ -65,7 +68,7 @@ export const stepNameOf = (name: string): StepName | null => {
   if (coordinator !== null) {
     return {
       kind: "coordinator",
-      stage: "coordinator",
+      stage: FACTORY_COORDINATOR_STAGE,
       iteration: Number(coordinator[1]),
       retry: 0,
     };
@@ -128,9 +131,9 @@ const msBetween = (start: string, end: string) => Math.max(0, Date.parse(end) - 
 
 const failureOf = (outcome: string | null, reason: string | null): FactoryFailureReason | null => {
   if (outcome === "cancelled") return "cancelled";
-  if (outcome !== "stopped" || reason === null) return null;
-  if (reason.startsWith("rejected")) return "rejected";
-  return FACTORY_FAILURE_REASONS.find((known) => known === reason) ?? null;
+  if (outcome !== "stopped") return null;
+  if (reason?.startsWith("rejected") === true) return "rejected";
+  return FACTORY_FAILURE_REASONS.find((known) => known === reason) ?? "other";
 };
 
 interface TaskFacts {
@@ -290,20 +293,21 @@ export const layer = Layer.effect(
 
     const claudeHome = Effect.fn("FactoryRunRecord.claudeHome")(function* (instanceId: string) {
       const current = yield* settings.getSettings.pipe(Effect.orElseSucceed(() => null));
-      const instance = (current?.providerInstances as Record<string, unknown> | undefined)?.[
-        instanceId
-      ];
-      const config =
-        typeof instance === "object" && instance !== null
-          ? (instance as { readonly config?: unknown }).config
-          : undefined;
+      const instance = current?.providerInstances[ProviderInstanceId.make(instanceId)];
+      const config: unknown = instance?.config;
       const homePath =
         typeof config === "object" &&
         config !== null &&
-        typeof (config as { readonly homePath?: unknown }).homePath === "string"
-          ? (config as { readonly homePath: string }).homePath
+        "homePath" in config &&
+        typeof config.homePath === "string"
+          ? config.homePath
           : "";
-      return yield* resolveClaudeHomePath({ homePath }, process.env).pipe(
+      // Where the driver runs Claude: the instance's own environment can name CLAUDE_CONFIG_DIR.
+      const environment = yield* mergeProviderInstanceEnvironment(
+        instance?.environment,
+        process.env,
+      );
+      return yield* resolveClaudeHomePath({ homePath }, environment).pipe(
         Effect.provideService(Path.Path, path),
       );
     });
@@ -412,9 +416,10 @@ export const layer = Layer.effect(
           file.agent === "main"
             ? `${file.sessionId}.jsonl`
             : `${file.sessionId}/subagents/${path.basename(file.path)}`;
-        archive = yield* files
+        const kept = yield* files
           .put(`tasks/${taskId}/sessions/${relative}`, new TextEncoder().encode(file.text))
           .pipe(Effect.mapError(failed("archive the session")));
+        if (file.agent === "main") archive = path.dirname(kept);
       }
       const sum = (pick: (usage: (typeof usages)[number]) => number) =>
         used.reduce((total, usage) => total + pick(usage), 0);
@@ -422,7 +427,7 @@ export const layer = Layer.effect(
       return {
         status: costs.some((cost) => cost === null) ? ("pending" as const) : ("loaded" as const),
         sessionId: sessions.at(-1)?.sessionId ?? null,
-        archive: archive === null ? null : path.dirname(archive),
+        archive,
         model: primary.model,
         tokens: {
           input: sum((usage) => usage.tokens.input),
@@ -484,6 +489,8 @@ export const layer = Layer.effect(
       readonly startedAt: string;
       readonly endedAt: string | null;
       readonly actor: Actor;
+      /** The first end seen stands, as for a first review a later look may no longer list. */
+      readonly firstEnd?: boolean;
     }) => sql`
       INSERT INTO factory_waits (wait_key, task_id, run_id, kind, cause, step_name, detail,
         started_at, ended_at, actor)
@@ -491,7 +498,11 @@ export const layer = Layer.effect(
         ${wait.detail}, ${wait.startedAt},
         ${wait.endedAt !== null && wait.endedAt < wait.startedAt ? wait.startedAt : wait.endedAt},
         ${wait.actor})
-      ON CONFLICT (wait_key) DO UPDATE SET ended_at = excluded.ended_at, detail = excluded.detail
+      ON CONFLICT (wait_key) DO UPDATE SET cause = excluded.cause, detail = excluded.detail,
+        ended_at = CASE WHEN ${wait.firstEnd === true ? 1 : 0} = 1
+          THEN coalesce(min(factory_waits.ended_at, excluded.ended_at), factory_waits.ended_at,
+            excluded.ended_at)
+          ELSE excluded.ended_at END
     `;
 
     /** Owner, queue and machine waits of the run, rebuilt from what the run kept. */
@@ -586,13 +597,15 @@ export const layer = Layer.effect(
           readonly causeKind?: string;
           readonly wait?: string | null;
         };
-        const sleep = steps.find(
-          (step) =>
-            step.name === `machine-wait:${data.stage}:${data.iteration}:${data.retry ?? 0}` ||
-            (data.retry !== undefined &&
+        // The sleep that followed this retry: its step is numbered by the run's own loop, which
+        // keeps counting where the retry count starts again, so it is found by time.
+        const sleep = steps
+          .filter(
+            (step) =>
               step.name.startsWith(`machine-wait:${data.stage}:${data.iteration}:`) &&
-              step.started_at >= event.at),
-        );
+              step.started_at >= event.at,
+          )
+          .toSorted((a, b) => a.started_at.localeCompare(b.started_at))[0];
         yield* upsertWait({
           key: `${runId}:machine:${event.seq}`,
           taskId,
@@ -660,7 +673,8 @@ export const layer = Layer.effect(
           other.started_at > step.started_at,
       );
       const outcome =
-        parsed.kind !== "coordinator" && !later && result[0] !== undefined
+        // A stage result belongs to the stage's own turns; a fixer's round number is not its iteration.
+        (parsed.kind === "agent" || parsed.kind === "check") && !later && result[0] !== undefined
           ? result[0].outcome
           : step.status;
       // The run slot this turn waited for: a place in the pool taken just before it started.
@@ -763,11 +777,15 @@ export const layer = Layer.effect(
         WHERE usage = 'pending' AND thread_id IS NOT NULL AND ended_at >= ${since}
       `;
       for (const row of pending) {
-        yield* writeUsage(
-          row.task_id,
-          row.run_id,
-          row.step_name,
-          yield* usageOf(row.task_id, row.thread_id, row.started_at, row.ended_at),
+        // One turn whose files cannot be read must not keep the others from their cost.
+        yield* usageOf(row.task_id, row.thread_id, row.started_at, row.ended_at).pipe(
+          Effect.flatMap((usage) => writeUsage(row.task_id, row.run_id, row.step_name, usage)),
+          Effect.catchCause((cause) =>
+            Effect.logWarning("The factory could not load a turn's cost", {
+              step: row.step_name,
+              cause,
+            }),
+          ),
         );
       }
       return pending.length;
@@ -827,6 +845,7 @@ export const layer = Layer.effect(
                 startedAt: times.createdAt,
                 endedAt: firstReview,
                 actor: "owner",
+                firstEnd: true,
               });
             }
             yield* upsertWait({
@@ -915,7 +934,7 @@ export const layer = Layer.effect(
             if (reason !== null) failures.set(reason, (failures.get(reason) ?? 0) + 1);
           }
           // Each stage by the title its owner gave it, the newest version's where they differ.
-          const titles = new Map<string, string>([["coordinator", "Coordinator"]]);
+          const titles = new Map<string, string>();
           const versions = yield* sql<{ readonly content_json: string }>`
           SELECT content_json FROM factory_definition_versions
           WHERE project_id = ${projectId} ORDER BY ordinal

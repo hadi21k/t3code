@@ -5978,6 +5978,8 @@
   "cc18b3637beea406": "Você rejeitou",
   "7a0af96bc6bc42fd": "O pull request foi fechado",
   "c9005e236c7a5e8f": "Você cancelou",
+  "4503623970c96722": "O fluxo de trabalho não tinha para onde seguir",
+  "704d15b671449e4e": "Coordenador",
   "fcc0100d87943913": "Espaço livre",
   "4522688eb3d6a42e": "{free} de {total}",
   "a221c569013ff49a": "Os relatórios se preenchem conforme as tarefas rodam. Nada terminou neste projeto nos últimos {days} dias.",

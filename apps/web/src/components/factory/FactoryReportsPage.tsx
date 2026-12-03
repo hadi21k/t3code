@@ -1,9 +1,10 @@
-import type {
-  EnvironmentId,
-  FactoryFailureReason,
-  FactoryReports,
-  FactoryWaitKind,
-  ProjectId,
+import {
+  type EnvironmentId,
+  FACTORY_COORDINATOR_STAGE,
+  type FactoryFailureReason,
+  type FactoryReports,
+  type FactoryWaitKind,
+  type ProjectId,
 } from "@t3tools/contracts";
 import { formatDuration } from "@t3tools/shared/orchestrationTimingCopy";
 import { formatPercent, formatTokens, formatUsd } from "@t3tools/shared/usageFormat";
@@ -50,6 +51,7 @@ const FAILURE_WORDS: Record<FactoryFailureReason, string> = {
   rejected: msg("You rejected it"),
   "pr-closed": msg("The pull request was closed"),
   cancelled: msg("You cancelled it"),
+  other: msg("The workflow had nowhere to go next"),
 };
 
 /** The factory's reports page, a sibling of T3 Code's Usage page (D40). */
@@ -148,6 +150,11 @@ function FactoryReportsView({
   const m = useMessages();
   const locale = useLocale();
   const duration = (ms: number) => formatDuration(ms, m);
+  // Coordinator turns are the factory's own, not a stage of the setup with a title.
+  const titleOf = (stage: { readonly stage: string; readonly title: string }) =>
+    stage.stage === FACTORY_COORDINATOR_STAGE
+      ? gt("Coordinator", { $context: "the factory agent that picks each next stage" })
+      : stage.title;
   const usd = (value: number) => formatUsd(value, locale);
   const disk =
     reports.disk === null ? null : (
@@ -186,7 +193,7 @@ function FactoryReportsView({
   }
 
   const stageSegments: ReadonlyArray<ShareSegment> = reports.time.stages.map((stage, index) => ({
-    label: stage.title,
+    label: titleOf(stage),
     value: stage.ms,
     color: shade(index),
   }));
@@ -289,7 +296,7 @@ function FactoryReportsView({
               >
                 <td className="py-2.5 pr-3 pl-2 text-left text-xs">{index + 1}</td>
                 <td className="py-2.5 text-left whitespace-normal text-foreground">
-                  {stage.title}
+                  {titleOf(stage)}
                   {stage.usd > 0 && peak > 0 ? (
                     <div aria-hidden className="mt-1.5 h-0.5 max-w-48">
                       <div

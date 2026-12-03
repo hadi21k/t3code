@@ -5979,6 +5979,8 @@
   "cc18b3637beea406": "Du hast es abgelehnt",
   "7a0af96bc6bc42fd": "Der Pull Request wurde geschlossen",
   "c9005e236c7a5e8f": "Du hast es abgebrochen",
+  "4503623970c96722": "Der Workflow hatte keinen nächsten Schritt",
+  "704d15b671449e4e": "Koordinator",
   "fcc0100d87943913": "Freier Speicherplatz",
   "4522688eb3d6a42e": "{free} von {total}",
   "a221c569013ff49a": "Berichte füllen sich, sobald Aufgaben laufen. In diesem Projekt wurde in den letzten {days} Tagen nichts beendet.",
