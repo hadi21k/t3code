@@ -177,11 +177,29 @@ export function createFactoryAtoms<R, E>(
       tag: FACTORY_WS_METHODS.taskChanges,
       staleTimeMs: 0,
     }),
-    /** The `.factory/` folder as files, read from disk each time the setup page opens. */
+    /** The project's stored setup as files, read each time the setup page opens. */
     definition: createEnvironmentRpcQueryAtomFamily(runtime, {
       label: "environment-data:factory:definition",
       tag: FACTORY_WS_METHODS.definitionRead,
       staleTimeMs: 0,
+    }),
+    // Read when the History section opens, never polled.
+    definitionHistory: createEnvironmentRpcQueryAtomFamily(runtime, {
+      label: "environment-data:factory:definition-history",
+      tag: FACTORY_WS_METHODS.definitionHistory,
+      staleTimeMs: 0,
+    }),
+    definitionVersion: createEnvironmentRpcQueryAtomFamily(runtime, {
+      label: "environment-data:factory:definition-version",
+      tag: FACTORY_WS_METHODS.definitionVersion,
+    }),
+    restoreDefinition: createEnvironmentRpcCommand(runtime, {
+      label: "environment-data:factory:restore-definition",
+      tag: FACTORY_WS_METHODS.definitionRestore,
+    }),
+    importDefinition: createEnvironmentRpcCommand(runtime, {
+      label: "environment-data:factory:import-definition",
+      tag: FACTORY_WS_METHODS.definitionImport,
     }),
     saveDefinition: createEnvironmentRpcCommand(runtime, {
       label: "environment-data:factory:save-definition",

@@ -41,6 +41,7 @@ import { FactoryAgentsPanel } from "./FactoryAgentsPanel";
 import { FactoryOverridesPanel } from "./FactoryOverridesPanel";
 import { FactoryPage, useFactoryPageTarget } from "./FactoryPage";
 import { type FactorySave, FactoryProblemList } from "./FactoryProblemList";
+import { FactorySetupHistory, FactorySetupImportButton } from "./FactorySetupHistory";
 import { FactoryStarterButton } from "./FactoryStarterButton";
 import { factoryTextFilesOf } from "./factorySetup.logic";
 import { factoryFailureToast } from "./factoryToast";
@@ -48,7 +49,7 @@ import { useUnsavedChangesGuard } from "./useUnsavedChangesGuard";
 
 const FactoryFileEditor = lazy(() => import("./FactoryFileEditor"));
 
-type SetupTab = "agents" | "files" | "instance";
+type SetupTab = "agents" | "files" | "instance" | "history";
 
 export function FactorySetupPage() {
   const target = useFactoryPageTarget();
@@ -117,6 +118,8 @@ function FactorySetup({
   const [chosenFile, setChosenFile] = useState<string | null>(null);
   // When a written save's answer came: until a newer read lands (or a read fails), the panels wait.
   const [savedAt, setSavedAt] = useState<number | null>(null);
+  // A starter's check commands are fitted guesses: the owner is asked to look at them once.
+  const [starterChecks, setStarterChecks] = useState(false);
 
   const target = {
     kind: "ready" as const,
@@ -178,7 +181,11 @@ function FactorySetup({
   }
 
   const readOnly = offline || !canSave;
-  const folderMissing = data.problems.some((problem) => problem.code === "no-folder");
+  const setupMissing = data.problems.some((problem) => problem.code === "no-setup");
+  const reload = () => {
+    setSavedAt(Date.now());
+    definition.refresh();
+  };
   const save: FactorySave = async (changes) => {
     if (offline) {
       toastManager.add({
@@ -192,7 +199,7 @@ function FactorySetup({
       input: {
         requestId: newFactoryRequestId(),
         projectId,
-        baseDiskHash: data.diskHash,
+        baseSetupHash: data.setupHash,
         changes: changes.map((change) => ({ path: change.path, content: change.content })),
       },
     });
@@ -205,15 +212,14 @@ function FactorySetup({
     if (!result.value.written) return { kind: "invalid", problems: result.value.problems };
     toastManager.add({
       type: "success",
-      title: gt("Saved to {folder}/. Not committed.", { folder: data.folder }),
+      title: gt("Setup saved"),
       description: result.value.current
         ? gt("Version {ordinal} is now in use for new tasks.", {
             ordinal: result.value.current.ordinal,
           })
         : undefined,
     });
-    setSavedAt(Date.now());
-    definition.refresh();
+    reload();
     return { kind: "written" };
   };
   const refreshing =
@@ -226,7 +232,9 @@ function FactorySetup({
           data={data}
           tab={tab}
           onTab={setTab}
+          reviewChecks={starterChecks}
           onReviewChecks={(path) => {
+            setStarterChecks(false);
             setTab("files");
             setChosenFile(path);
           }}
@@ -250,12 +258,12 @@ function FactorySetup({
           <Alert variant="warning">
             <TriangleAlertIcon />
             <AlertTitle>
-              <T>Files changed on disk</T>
+              <T>The setup changed</T>
             </AlertTitle>
             <AlertDescription>
               <T>
-                Someone changed <Var>{data.folder}/</Var> since this page loaded it, so nothing was
-                saved. Reload to see their changes, then make yours again.
+                Someone changed this setup since this page loaded it, so nothing was saved. Reload
+                to see their changes, then make yours again.
               </T>
             </AlertDescription>
             <AlertAction>
@@ -284,26 +292,24 @@ function FactorySetup({
             </AlertDescription>
           </Alert>
         ) : null}
-        {!data.exists && !folderMissing ? null : !data.exists ? (
+        {data.current === null && !setupMissing ? null : data.current === null ? (
           <Empty>
             <EmptyMedia variant="icon">
               <FactoryIcon />
             </EmptyMedia>
             <EmptyHeader>
               <EmptyTitle>
-                <T>
-                  This project has no <Var>{`${data.folder}/`}</Var> folder yet
-                </T>
+                <T>This project has no factory setup yet</T>
               </EmptyTitle>
               <EmptyDescription>
                 <T>
                   Start from a starter setup: the default workflow, its agents, and checks for this
-                  project. It is saved to the folder and not committed, and you can change any of it
-                  here.
+                  project. Or import a setup exported from another project. T3 Code keeps it, not
+                  the repository, and you can change any of it here.
                 </T>
               </EmptyDescription>
             </EmptyHeader>
-            <EmptyContent>
+            <EmptyContent className="flex-row flex-wrap justify-center">
               <FactoryStarterButton
                 environmentId={environmentId}
                 projectId={projectId}
@@ -311,19 +317,35 @@ function FactorySetup({
                 onCreated={() => {
                   setTab("files");
                   setChosenFile("checks/project.yaml");
-                  setSavedAt(Date.now());
-                  definition.refresh();
+                  setStarterChecks(true);
+                  reload();
                 }}
+              />
+              <FactorySetupImportButton
+                environmentId={environmentId}
+                projectId={projectId}
+                baseSetupHash={data.setupHash}
+                disabled={readOnly}
+                onImported={reload}
               />
             </EmptyContent>
           </Empty>
+        ) : tab === "history" ? (
+          <FactorySetupHistory
+            environmentId={environmentId}
+            projectId={projectId}
+            title={title}
+            files={data.files}
+            setupHash={data.setupHash}
+            readOnly={readOnly}
+            onChanged={reload}
+          />
         ) : tab === "agents" ? (
           <FactoryAgentsPanel
             // A save or a reload brings new files; the open editor starts over from them.
-            key={data.diskHash}
+            key={data.setupHash}
             environmentId={environmentId}
             projectId={projectId}
-            folder={data.folder}
             files={data.files}
             readOnly={readOnly}
             save={save}
@@ -333,7 +355,7 @@ function FactorySetup({
           />
         ) : tab === "files" ? (
           <FactoryFilesPanel
-            key={data.diskHash}
+            key={data.setupHash}
             data={data}
             readOnly={readOnly}
             save={save}
@@ -343,7 +365,7 @@ function FactorySetup({
           />
         ) : (
           <FactoryOverridesPanel
-            key={`${data.revision}:${data.diskHash}`}
+            key={`${data.revision}:${data.setupHash}`}
             environmentId={environmentId}
             projectId={projectId}
             data={data}
@@ -360,24 +382,27 @@ function SetupHeader({
   data,
   tab,
   onTab,
+  reviewChecks,
   onReviewChecks,
   onReload,
 }: {
   readonly data: FactoryDefinitionReadResult;
   readonly tab: SetupTab;
   readonly onTab: (tab: SetupTab) => void;
-  /** Opens a checks file, by its path inside the folder. */
+  /** A starter was just made: its fitted check commands are the owner's to look at. */
+  readonly reviewChecks: boolean;
+  /** Opens a checks file, by its path in the setup. */
   readonly onReviewChecks: (path: string) => void;
   readonly onReload: () => void;
 }) {
   const gt = useGT();
   const firstError = data.problems.find((problem) => problem.severity === "error");
-  // Uncommitted command lists are new or changed: the factory runs them in every task's worktree.
-  const checksToReview = data.uncommitted
-    .map((path) => path.slice(data.folder.length + 1))
-    .find((path) => path.startsWith("checks/") && data.files.some((file) => file.path === path));
-  // Only a missing folder gets the empty state's starter; the other no-folder problems say why.
-  const folderMissing = data.problems.some((problem) => problem.code === "no-folder");
+  // The factory runs the check commands in every task's worktree.
+  const checksToReview = reviewChecks
+    ? data.files.find((file) => file.path.startsWith("checks/"))?.path
+    : undefined;
+  // Only a project with nothing to import gets the empty state; the other problems say why.
+  const setupMissing = data.problems.some((problem) => problem.code === "no-setup");
   return (
     <div className="flex flex-col gap-3">
       <div className="flex flex-wrap items-center gap-3">
@@ -398,42 +423,20 @@ function SetupHeader({
           <ToggleGroupItem value="instance">
             <T context="setup section of personal overrides">Only on this instance</T>
           </ToggleGroupItem>
+          <ToggleGroupItem value="history">
+            <T context="setup section listing the setup's versions">History</T>
+          </ToggleGroupItem>
         </ToggleGroup>
         <p className="ms-auto text-muted-foreground text-xs">
           {data.current === null ? (
-            <T>
-              Saves to{" "}
-              <code className="font-mono">
-                <Var>{`${data.folder}/`}</Var>
-              </code>{" "}
-              · no working version yet
-            </T>
+            <T>No working version yet</T>
           ) : (
             <T>
-              Saves to{" "}
-              <code className="font-mono">
-                <Var>{`${data.folder}/`}</Var>
-              </code>{" "}
-              · version <Var>{data.current.ordinal}</Var> in use
+              Version <Var>{data.current.ordinal}</Var> in use
             </T>
           )}
         </p>
       </div>
-      {data.uncommitted.length > 0 ? (
-        <Alert variant="info" role="status">
-          <InfoIcon />
-          <AlertTitle>
-            <T>Not committed. Review the diff and commit it yourself; the app never commits.</T>
-          </AlertTitle>
-          <AlertDescription>
-            <ul className="flex flex-wrap gap-x-3 gap-y-0.5 font-mono text-xs">
-              {data.uncommitted.map((path) => (
-                <li key={path}>{path}</li>
-              ))}
-            </ul>
-          </AlertDescription>
-        </Alert>
-      ) : null}
       {checksToReview === undefined ? null : (
         <Alert variant="warning" role="status">
           <TriangleAlertIcon />
@@ -453,19 +456,22 @@ function SetupHeader({
           </AlertAction>
         </Alert>
       )}
-      {/* With no folder the empty state below says so; repeating it here adds nothing. */}
-      {firstError === undefined || folderMissing ? null : (
+      {/* With no setup the empty state below says so; repeating it here adds nothing. */}
+      {firstError === undefined || setupMissing ? null : (
         <Alert variant="error">
           <TriangleAlertIcon />
           <AlertTitle>
-            {data.current === null || !data.exists ? (
-              <T>The factory setup has a problem, so new tasks can't start.</T>
+            {data.current === null ? (
+              <T>
+                The project's <Var>{".factory"}</Var> folder could not be imported, so its tasks
+                can't start. Fix it in the repository, then reload.
+              </T>
             ) : (
-              <T>The files on disk have a problem, so new tasks use the last working version.</T>
+              <T>The factory setup has a problem, so new tasks can't start.</T>
             )}
           </AlertTitle>
           <AlertDescription>{firstError.message}</AlertDescription>
-          {data.exists ? null : (
+          {data.current !== null ? null : (
             <AlertAction>
               <Button size="xs" variant="outline" onClick={onReload}>
                 <RotateCwIcon />

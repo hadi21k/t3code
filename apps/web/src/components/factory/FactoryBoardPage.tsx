@@ -468,8 +468,8 @@ export function FactoryBoard({
           </EmptyTitle>
           <EmptyDescription>
             <T>
-              Turn the factory on to keep a board of tasks for <Var>{title}</Var>. Its setup lives
-              in the project's .factory folder.
+              Turn the factory on to keep a board of tasks for <Var>{title}</Var>. A{" "}
+              <Var>{".factory"}</Var> folder in the project becomes its first setup.
             </T>
           </EmptyDescription>
         </EmptyHeader>
@@ -539,7 +539,7 @@ export function FactoryBoard({
                 </p>
               )}
             </AlertDescription>
-            {errors.some((problem) => problem.code === "no-folder") ? (
+            {errors.some((problem) => problem.code === "no-setup") ? (
               <AlertAction>
                 <FactoryStarterButton
                   environmentId={environmentId}

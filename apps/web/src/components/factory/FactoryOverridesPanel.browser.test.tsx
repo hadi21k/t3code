@@ -70,13 +70,10 @@ const agentFile = (name: string) => ({
 const data = (
   overrides: FactoryDefinitionReadResult["overrides"],
 ): FactoryDefinitionReadResult => ({
-  folder: ".factory",
-  exists: true,
   files: [agentFile("builder"), agentFile("reviewer")],
-  diskHash: "hash",
+  setupHash: "hash",
   current: null,
   problems: [],
-  uncommitted: [],
   overrides,
   revision: 3,
   effective: {

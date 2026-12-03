@@ -6,7 +6,7 @@ import type {
   RuntimeMode,
 } from "@t3tools/contracts";
 import { readFactoryAgent } from "@t3tools/shared/factoryAgentFile";
-import { T, useGT, useMessages, Var } from "gt-react";
+import { T, useGT, useMessages } from "gt-react";
 import { useState } from "react";
 
 import { SettingsRow, SettingsSection } from "~/components/settings/settingsLayout";
@@ -89,15 +89,11 @@ export function FactoryOverridesPanel({
   if (effective === null)
     return (
       <p className="text-muted-foreground text-sm">
-        <T>
-          Overrides apply over a working setup. Fix the problems in <Var>{`${data.folder}/`}</Var>{" "}
-          first.
-        </T>
+        <T>Overrides apply over a working setup. Set one up first.</T>
       </p>
     );
 
-  // Rows and names come from the version new tasks start with, as the server checks them; the
-  // files on disk may be invalid meanwhile.
+  // Rows and names come from the version new tasks start with, as the server checks them.
   const agents = effective.agents;
   const filesByAgent = new Map(factoryAgentsOf(data.files).map((agent) => [agent.name, agent]));
   // Options come from the repository's own cap, so a saved override can always be changed back.

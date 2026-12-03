@@ -5749,7 +5749,7 @@
   "64ceee53e1f478c9": "Usado por: {uses}. Aponte-os para outro agente primeiro.",
   "22c397a445211514": "Use letras minúsculas, dígitos e hifens, começando com uma letra, com até 40 caracteres.",
   "5421b1c3ba1e16d2": "Já existe outro agente chamado {name}.",
-  "2a5b6c7cab0d2d86": "Remover {agent}? O arquivo dele é apagado de {folder}/.",
+  "84303c603fe7181c": "Remover {agent}? O arquivo dele é removido da configuração.",
   "cec92ee36a918fdd": "Novo agente",
   "7011aa04a3535baf": "Agente {name}",
   "3070a60b00ad489a": "Nome",
@@ -5770,8 +5770,8 @@
   "81b1be2513ff1663": "Nenhuma escolhida: todas as ferramentas desta instância",
   "e685d876ca08bed3": "Somente estas ferramentas",
   "443831b7e76fe6ed": "Desmarque todas para dar a ele todas as ferramentas desta instância",
-  "3e90360e13242d88": "Ainda não há skills em {folder}",
-  "66a6c4e925ec629b": "Não está na pasta de skills",
+  "1167782d4b52eec1": "Ainda não há skills na configuração",
+  "05e38f9969672069": "Não está entre as skills da configuração",
   "724baefb1716842b": "Servidores MCP",
   "693ca4253367a4b4": "Servidores configurados nesta instância; os arquivos apenas os nomeiam",
   "3079cdff9b296bdd": "Não configurado nesta instância",
@@ -5831,14 +5831,20 @@
   "d6ac83847c78350d": "As tarefas e o histórico dela são mantidos. Ative-a de novo para ver o quadro.",
   "016fc4a26ac153e4": "Ativar a fábrica de novo",
   "589b9a36bab44752": "Este projeto ainda não tem fábrica",
-  "58315368c19241fa": [
-    "Ligue a fábrica para manter um quadro de tarefas de ",
+  "8d7be87d74190119": [
+    "Ative a factory para manter um quadro de tarefas de ",
     {
       "i": 1,
       "k": "_gt_value_1",
       "v": "v"
     },
-    ". O setup fica na pasta .factory do projeto."
+    ". Uma pasta ",
+    {
+      "i": 2,
+      "k": "_gt_value_2",
+      "v": "v"
+    },
+    " no projeto vira a primeira configuração dele."
   ],
   "a3fcfe564a827271": "Usar a fábrica neste projeto",
   "2c87fc8dae878c91": "Não foi possível carregar o quadro",
@@ -5966,16 +5972,7 @@
   "45efb1e6d581208e": "Limite de permissão",
   "c975ba5baa1aad49": "somente abaixo de {mode}",
   "f30ee16d61d7ac3a": "Não iniciar sozinhas as tarefas em Pronto aqui",
-  "b588c5fbac30dc80": [
-    "As substituições valem sobre uma configuração que funciona. Corrija primeiro os problemas em ",
-    {
-      "i": 1,
-      "k": "_gt_value_1",
-      "v": "v"
-    },
-    " ",
-    "."
-  ],
+  "0bdeec1db714bbe9": "As substituições se aplicam sobre uma configuração que funciona. Crie uma primeiro.",
   "064d8dbfca36ea30": "Estas configurações ficam nesta instância e nunca são gravadas no repositório, então seus colegas nunca as recebem. Elas podem trocar modelos e tornar a fábrica mais rígida, nunca mais permissiva. As novas tarefas começam com elas; as tarefas em execução mantêm o que tinham ao começar.",
   "56e21bb8c0ec5bae": "Salvar nesta instância",
   "6e2b8f21f2660c29": "Trocar de projeto",
@@ -5992,10 +5989,41 @@
     ". As tarefas continuam rodando lá; o quadro se atualiza quando a conexão voltar."
   ],
   "651b5d088caaf202": "Não salvo. O setup não funcionaria com esta mudança:",
+  "c4a7e76628bef7dd": "Importada pela factory da pasta {folder} do projeto",
+  "68b9c95b41543ff4": "Configuração inicial criada por você",
+  "aa7d35833e052ccd": "Salva por você",
+  "9246f65540819719": "Trazida de volta por você de uma versão anterior",
+  "4d1a1470416d813c": "Importada por você de um arquivo",
+  "6985ad495bd241b6": "Não foi possível importar a configuração",
+  "b76364668f387c78": "{name} não é uma configuração da factory exportada do T3 Code.",
+  "97b2a1c04c8cfa71": "A configuração desse arquivo não carrega",
+  "234e9f9f9926a874": "Configuração importada",
+  "ad2139e209eb7851": "A versão {ordinal} agora é usada nas novas tarefas.",
+  "018dae3cfd5d810d": "Não foi possível voltar à versão {ordinal}",
+  "49fa2ddc00f42c4a": "A configuração mudou desde que esta página a carregou. Recarregue e tente de novo.",
+  "18eaa6f1529a9ec0": "As tarefas já iniciadas mantêm a versão com que começaram.",
+  "842322184c453e40": "Alterações na versão {ordinal}",
+  "7276334cefa6ad8e": "Alterações em {path}",
+  "84cf6da9518c7111": "Importar de um arquivo",
+  "b3dd865a998ef4bb": "Exportar",
+  "c0e7ef85fc603872": "Carregando as versões…",
+  "7a64ab5f239c6321": "Não foi possível ler as versões.",
+  "d127f26d5bae862d": [
+    "Versão ",
+    {
+      "i": 1,
+      "k": "_gt_value_1",
+      "v": "v"
+    }
+  ],
+  "0c7c9a0fa37c3200": "Em uso",
+  "41905c776784a67e": "Ver alterações",
+  "c63b877b2c4ee1ea": "Voltar para esta versão",
+  "6af9077ec8f2d293": "Lendo as alterações…",
+  "ef0da9b4c023fe22": "Os mesmos arquivos da versão anterior.",
   "cd8a931be8c507ee": "Você está offline. Nada foi salvo. Tente de novo quando voltar a se conectar.",
   "eb4153d6443b93a3": "Não foi possível salvar a configuração",
-  "18a1b52a4e283bb6": "Salvo em {folder}/. Sem commit.",
-  "ad2139e209eb7851": "A versão {ordinal} agora é usada nas novas tarefas.",
+  "a6ef603f6133096f": "Configuração salva",
   "d447c231ae2d256e": "Seções do setup",
   "c0ba3f6756b09f30": "Alterações não salvas",
   "3c382764fadc07e1": "Arquivos do setup",
@@ -6004,72 +6032,38 @@
   "03ba083307022f0c": "Ative-a pelo quadro para configurá-la.",
   "3a834554ccca5223": "Não foi possível ler o setup da fábrica.",
   "bbe8a29f9960c15c": "Não foi possível ler a configuração de novo. O que aparece pode estar desatualizado.",
-  "ab4cc4acc3ac805f": "Arquivos alterados no disco",
-  "cc0bc1c6a434ca01": [
-    "Alguém alterou ",
-    {
-      "i": 1,
-      "k": "_gt_value_1",
-      "v": "v"
-    },
-    " desde que esta página o carregou, então nada foi salvo. Recarregue para ver as alterações e refaça as suas."
-  ],
+  "b70f7a142b9cbc91": "A configuração mudou",
+  "91b10c9037991cc4": "Alguém mudou esta configuração desde que esta página a carregou, então nada foi salvo. Recarregue para ver as alterações e depois refaça as suas.",
   "c8e5d8e9e51be6fb": "Recarregar",
   "9e82db7e79fd33c6": "Você pode ver este setup, mas não alterá-lo: salvar exige permissão para executar comandos neste ambiente, já que os arquivos contêm os comandos que a fábrica executa.",
-  "132f9d9feaef5131": [
-    "Este projeto ainda não tem a pasta ",
-    {
-      "i": 1,
-      "k": "_gt_value_1",
-      "v": "v"
-    },
-    ""
-  ],
-  "98139c6218139f94": "Comece com um setup inicial: o workflow padrão, seus agentes e verificações para este projeto. Ele é salvo na pasta sem commit, e você pode mudar qualquer parte aqui.",
+  "63eb6a2c3a959698": "Este projeto ainda não tem configuração da factory",
+  "f5b3c7bb76847b77": "Comece com uma configuração inicial: o workflow padrão, os agentes dele e verificações para este projeto. Ou importe uma configuração exportada de outro projeto. O T3 Code a guarda, não o repositório, e você pode mudar qualquer parte aqui.",
   "0f76a2ffa2f2a770": "Agentes",
   "3ab361f02f6be0a0": "Fluxo de trabalho e verificações",
   "3eb35178792076c4": "Somente nesta instância",
-  "933f771457a94605": [
-    "Salva em",
-    " ",
+  "d2983dd9c9b1713f": "Histórico",
+  "e4ad1c68c55fcb1a": "Ainda não há uma versão que funcione",
+  "2431d2377bf50025": [
+    "Versão ",
     {
-      "t": "code",
       "i": 1,
-      "c": {
-        "i": 2,
-        "k": "_gt_value_2",
-        "v": "v"
-      }
-    },
-    " ",
-    "· ainda sem versão funcionando"
-  ],
-  "cea79eff419242a1": [
-    "Salva em",
-    " ",
-    {
-      "t": "code",
-      "i": 1,
-      "c": {
-        "i": 2,
-        "k": "_gt_value_2",
-        "v": "v"
-      }
-    },
-    " ",
-    "· versão ",
-    {
-      "i": 3,
-      "k": "_gt_value_3",
+      "k": "_gt_value_1",
       "v": "v"
     },
     " em uso"
   ],
-  "040e96d9134459e0": "Sem commit. Revise o diff e faça o commit você mesmo; o app nunca faz commits.",
   "ada67a74029ee634": "Revise os comandos de verificação antes da primeira tarefa rodar.",
   "d855b397e8ef5bad": "A fábrica os executa no worktree de cada tarefa. Se este projeto tem scripts de verificação de tipos, testes ou lint, eles são usados; caso contrário, um exemplo fica no lugar dos seus.",
   "6909eec8cd0c4eca": "Revisar verificações",
-  "2a3e20ce9757498c": "Os arquivos no disco têm um problema, então as novas tarefas usam a última versão que funcionava.",
+  "4be4db1c134c846e": [
+    "Não foi possível importar a pasta ",
+    {
+      "i": 1,
+      "k": "_gt_value_1",
+      "v": "v"
+    },
+    " do projeto, então as tarefas dele não podem começar. Corrija-a no repositório e recarregue."
+  ],
   "525b111188a8b4a1": "Editado",
   "5601350626e8cfe9": "Não carrega",
   "f0a212aadfe1257b": "Carregando o editor…",
@@ -6082,13 +6076,12 @@
   "240ff553cade415a": "A factory conversa com este agente; responda pela tarefa.",
   "abce8ae92e40465f": "Este projeto já tem um setup, então nada foi escrito.",
   "14158d59b478c4d6": "Não foi possível criar o setup inicial",
-  "d690b2c85da04fdf": "Setup inicial salvo. Sem commit.",
+  "0f2c3881bbfffa3e": "Configuração inicial salva",
   "af339380c7693bfc": "Revise os comandos de verificação dele antes da primeira tarefa rodar.",
   "b217c3f69fdddbe6": "Criar um setup inicial",
   "ecb6002848bee9d2": "Alterações e pull request",
   "0ab9a0e5e2d5cfdb": "Ainda sem alterações em {branch}",
   "8a0ca8c50c67774c": "{count, plural, =1 {1 arquivo alterado} other {{count} arquivos alterados}} em {branch}",
-  "6af9077ec8f2d293": "Lendo as alterações…",
   "ce081249d5a41aba": "Não foi possível ler as alterações.",
   "762c19e8fd7022a0": "Ainda não há pull request. A fábrica abre um depois que a revisão passar.",
   "d28e2eed48e75706": [

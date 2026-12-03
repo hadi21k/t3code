@@ -75,7 +75,6 @@ const renderPanel = (files: ReadonlyArray<{ path: string; content: string }>, sa
     <FactoryAgentsPanel
       environmentId={EnvironmentId.make("host")}
       projectId={ProjectId.make("project")}
-      folder=".factory"
       files={files}
       readOnly={false}
       save={save}

@@ -179,14 +179,14 @@ describe("FactoryBoard", () => {
       [
         {
           severity: "error",
-          code: "no-folder",
-          message: "This project has no .factory/ folder yet.",
+          code: "no-setup",
+          message: "This project has no factory setup yet, so its tasks can't start.",
         },
       ],
     );
     await using screen = await render(board());
     await screen.getByRole("button", { name: "Create a starter setup" }).click();
-    await vi.waitFor(() => expect(state.said).toEqual(["Starter setup saved. Not committed."]));
+    await vi.waitFor(() => expect(state.said).toEqual(["Starter setup saved"]));
     expect(state.moves).toEqual([expect.objectContaining({ projectId: "shop" })]);
   });
 

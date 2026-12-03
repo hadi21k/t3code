@@ -5750,7 +5750,7 @@
   "64ceee53e1f478c9": "Verwendet von: {uses}. Weise sie zuerst einem anderen Agenten zu.",
   "22c397a445211514": "Verwende Kleinbuchstaben, Ziffern und Bindestriche, beginne mit einem Buchstaben, höchstens 40 Zeichen.",
   "5421b1c3ba1e16d2": "Ein anderer Agent heißt bereits {name}.",
-  "2a5b6c7cab0d2d86": "{agent} entfernen? Die Datei wird aus {folder}/ gelöscht.",
+  "84303c603fe7181c": "{agent} entfernen? Die Datei wird aus dem Setup entfernt.",
   "cec92ee36a918fdd": "Neuer Agent",
   "7011aa04a3535baf": "Agent {name}",
   "3070a60b00ad489a": "Name",
@@ -5771,8 +5771,8 @@
   "81b1be2513ff1663": "Keine gewählt: alle Werkzeuge dieser Instanz",
   "e685d876ca08bed3": "Nur diese Werkzeuge",
   "443831b7e76fe6ed": "Alle abwählen, um ihm alle Werkzeuge dieser Instanz zu geben",
-  "3e90360e13242d88": "Noch keine Skills in {folder}",
-  "66a6c4e925ec629b": "Nicht im Skills-Ordner",
+  "1167782d4b52eec1": "Noch keine Skills im Setup",
+  "05e38f9969672069": "Nicht unter den Skills des Setups",
   "724baefb1716842b": "MCP-Server",
   "693ca4253367a4b4": "Auf dieser Instanz eingerichtete Server; die Dateien nennen sie nur",
   "3079cdff9b296bdd": "Auf dieser Instanz nicht eingerichtet",
@@ -5832,14 +5832,20 @@
   "d6ac83847c78350d": "Ihre Aufgaben und ihr Verlauf bleiben erhalten. Schalte sie wieder ein, um das Board zu sehen.",
   "016fc4a26ac153e4": "Factory wieder einschalten",
   "589b9a36bab44752": "Noch keine Factory in diesem Projekt",
-  "58315368c19241fa": [
+  "8d7be87d74190119": [
     "Schalte die Factory ein, um ein Board mit Aufgaben für ",
     {
       "i": 1,
       "k": "_gt_value_1",
       "v": "v"
     },
-    " zu führen. Das Setup liegt im Ordner .factory des Projekts."
+    " zu führen. Ein Ordner ",
+    {
+      "i": 2,
+      "k": "_gt_value_2",
+      "v": "v"
+    },
+    " im Projekt wird sein erstes Setup."
   ],
   "a3fcfe564a827271": "Factory in diesem Projekt verwenden",
   "2c87fc8dae878c91": "Das Board konnte nicht geladen werden",
@@ -5967,16 +5973,7 @@
   "45efb1e6d581208e": "Berechtigungslimit",
   "c975ba5baa1aad49": "nur niedriger als {mode}",
   "f30ee16d61d7ac3a": "Aufgaben in „Bereit“ hier nicht von selbst starten",
-  "b588c5fbac30dc80": [
-    "Überschreibungen setzen ein funktionierendes Setup voraus. Behebe die Probleme in ",
-    {
-      "i": 1,
-      "k": "_gt_value_1",
-      "v": "v"
-    },
-    " ",
-    "zuerst."
-  ],
+  "0bdeec1db714bbe9": "Überschreibungen setzen ein funktionierendes Setup voraus. Richte zuerst eines ein.",
   "064d8dbfca36ea30": "Diese Einstellungen bleiben auf dieser Instanz und werden nie ins Repository geschrieben, deshalb bekommen Kolleginnen und Kollegen sie nie. Sie dürfen Modelle ändern und die Factory strenger machen, nie lockerer. Neue Aufgaben starten damit; laufende Aufgaben behalten, womit sie gestartet sind.",
   "56e21bb8c0ec5bae": "Auf dieser Instanz speichern",
   "6e2b8f21f2660c29": "Projekt wechseln",
@@ -5993,10 +5990,41 @@
     " wird wiederhergestellt. Aufgaben laufen dort weiter; das Board holt auf, sobald die Verbindung wieder steht."
   ],
   "651b5d088caaf202": "Nicht gespeichert. Das Setup würde mit dieser Änderung nicht funktionieren:",
+  "c4a7e76628bef7dd": "Von der Factory aus dem Ordner {folder} des Projekts importiert",
+  "68b9c95b41543ff4": "Starter-Setup, von dir erstellt",
+  "aa7d35833e052ccd": "Von dir gespeichert",
+  "9246f65540819719": "Von dir aus einer früheren Version zurückgeholt",
+  "4d1a1470416d813c": "Von dir aus einer Datei importiert",
+  "6985ad495bd241b6": "Das Setup konnte nicht importiert werden",
+  "b76364668f387c78": "{name} ist kein aus T3 Code exportiertes Factory-Setup.",
+  "97b2a1c04c8cfa71": "Das Setup in dieser Datei lädt nicht",
+  "234e9f9f9926a874": "Setup importiert",
+  "ad2139e209eb7851": "Version {ordinal} wird jetzt für neue Aufgaben verwendet.",
+  "018dae3cfd5d810d": "Konnte nicht zu Version {ordinal} zurückkehren",
+  "49fa2ddc00f42c4a": "Das Setup hat sich geändert, seit diese Seite es geladen hat. Lade neu und versuche es dann noch einmal.",
+  "18eaa6f1529a9ec0": "Bereits gestartete Aufgaben behalten die Version, mit der sie gestartet sind.",
+  "842322184c453e40": "Änderungen in Version {ordinal}",
+  "7276334cefa6ad8e": "Änderungen an {path}",
+  "84cf6da9518c7111": "Aus einer Datei importieren",
+  "b3dd865a998ef4bb": "Exportieren",
+  "c0e7ef85fc603872": "Versionen werden geladen…",
+  "7a64ab5f239c6321": "Die Versionen konnten nicht gelesen werden.",
+  "d127f26d5bae862d": [
+    "Version ",
+    {
+      "i": 1,
+      "k": "_gt_value_1",
+      "v": "v"
+    }
+  ],
+  "0c7c9a0fa37c3200": "In Verwendung",
+  "41905c776784a67e": "Änderungen anzeigen",
+  "c63b877b2c4ee1ea": "Zu dieser Version zurückkehren",
+  "6af9077ec8f2d293": "Änderungen werden gelesen…",
+  "ef0da9b4c023fe22": "Dieselben Dateien wie in der Version davor.",
   "cd8a931be8c507ee": "Du bist offline. Es wurde nichts gespeichert. Versuche es erneut, sobald du wieder verbunden bist.",
   "eb4153d6443b93a3": "Setup konnte nicht gespeichert werden",
-  "18a1b52a4e283bb6": "Gespeichert in {folder}/. Nicht committet.",
-  "ad2139e209eb7851": "Version {ordinal} wird jetzt für neue Aufgaben verwendet.",
+  "a6ef603f6133096f": "Setup gespeichert",
   "d447c231ae2d256e": "Setup-Abschnitte",
   "c0ba3f6756b09f30": "Ungespeicherte Änderungen",
   "3c382764fadc07e1": "Setup-Dateien",
@@ -6005,72 +6033,38 @@
   "03ba083307022f0c": "Schalte sie im Board ein, um sie einzurichten.",
   "3a834554ccca5223": "Das Factory-Setup konnte nicht gelesen werden.",
   "bbe8a29f9960c15c": "Das Setup konnte nicht erneut gelesen werden. Die Anzeige ist möglicherweise veraltet.",
-  "ab4cc4acc3ac805f": "Dateien auf dem Datenträger geändert",
-  "cc0bc1c6a434ca01": [
-    "Jemand hat ",
-    {
-      "i": 1,
-      "k": "_gt_value_1",
-      "v": "v"
-    },
-    " geändert, seit diese Seite es geladen hat, daher wurde nichts gespeichert. Lade neu, um die Änderungen zu sehen, und nimm deine dann noch einmal vor."
-  ],
+  "b70f7a142b9cbc91": "Das Setup hat sich geändert",
+  "91b10c9037991cc4": "Jemand hat dieses Setup geändert, seit diese Seite es geladen hat, daher wurde nichts gespeichert. Lade neu, um die Änderungen zu sehen, und nimm deine dann erneut vor.",
   "c8e5d8e9e51be6fb": "Neu laden",
   "9e82db7e79fd33c6": "Du kannst dieses Setup ansehen, aber nicht ändern: Zum Speichern ist die Berechtigung nötig, Befehle in dieser Umgebung auszuführen, da die Dateien die Befehle enthalten, die die Factory ausführt.",
-  "132f9d9feaef5131": [
-    "Dieses Projekt hat noch keinen Ordner ",
-    {
-      "i": 1,
-      "k": "_gt_value_1",
-      "v": "v"
-    },
-    ""
-  ],
-  "98139c6218139f94": "Beginne mit einem Starter-Setup: dem Standard-Workflow, seinen Agenten und Checks für dieses Projekt. Es wird im Ordner gespeichert, nicht committet, und du kannst hier alles daran ändern.",
+  "63eb6a2c3a959698": "Dieses Projekt hat noch kein Factory-Setup",
+  "f5b3c7bb76847b77": "Beginne mit einem Starter-Setup: dem Standard-Workflow, seinen Agenten und Checks für dieses Projekt. Oder importiere ein Setup, das aus einem anderen Projekt exportiert wurde. T3 Code bewahrt es auf, nicht das Repository, und du kannst hier alles daran ändern.",
   "0f76a2ffa2f2a770": "Agenten",
   "3ab361f02f6be0a0": "Workflow und Prüfungen",
   "3eb35178792076c4": "Nur auf dieser Instanz",
-  "933f771457a94605": [
-    "Speichert in",
-    " ",
+  "d2983dd9c9b1713f": "Verlauf",
+  "e4ad1c68c55fcb1a": "Noch keine funktionierende Version",
+  "2431d2377bf50025": [
+    "Version ",
     {
-      "t": "code",
       "i": 1,
-      "c": {
-        "i": 2,
-        "k": "_gt_value_2",
-        "v": "v"
-      }
-    },
-    " ",
-    "· noch keine funktionierende Version"
-  ],
-  "cea79eff419242a1": [
-    "Speichert in",
-    " ",
-    {
-      "t": "code",
-      "i": 1,
-      "c": {
-        "i": 2,
-        "k": "_gt_value_2",
-        "v": "v"
-      }
-    },
-    " ",
-    "· Version ",
-    {
-      "i": 3,
-      "k": "_gt_value_3",
+      "k": "_gt_value_1",
       "v": "v"
     },
     " in Verwendung"
   ],
-  "040e96d9134459e0": "Nicht committet. Prüfe den Diff und committe ihn selbst; die App committet nie.",
   "ada67a74029ee634": "Prüfe die Check-Befehle, bevor die erste Aufgabe läuft.",
   "d855b397e8ef5bad": "Die Factory führt sie im Worktree jeder Aufgabe aus. Hat dieses Projekt Skripte für Typprüfung, Tests oder Lint, werden diese verwendet; sonst steht ein Platzhalter für deine eigenen.",
   "6909eec8cd0c4eca": "Checks prüfen",
-  "2a3e20ce9757498c": "Die Dateien auf dem Datenträger haben ein Problem, daher verwenden neue Aufgaben die letzte funktionierende Version.",
+  "4be4db1c134c846e": [
+    "Der Ordner ",
+    {
+      "i": 1,
+      "k": "_gt_value_1",
+      "v": "v"
+    },
+    " des Projekts konnte nicht importiert werden, daher können seine Aufgaben nicht starten. Behebe ihn im Repository und lade dann neu."
+  ],
   "525b111188a8b4a1": "Bearbeitet",
   "5601350626e8cfe9": "Lässt sich nicht laden",
   "f0a212aadfe1257b": "Editor wird geladen…",
@@ -6083,13 +6077,12 @@
   "240ff553cade415a": "Die Factory spricht mit diesem Agenten; antworte ihm auf der Aufgabe.",
   "abce8ae92e40465f": "Dieses Projekt hat bereits ein Setup, daher wurde nichts geschrieben.",
   "14158d59b478c4d6": "Das Starter-Setup konnte nicht erstellt werden",
-  "d690b2c85da04fdf": "Starter-Setup gespeichert. Nicht committet.",
+  "0f2c3881bbfffa3e": "Starter-Setup gespeichert",
   "af339380c7693bfc": "Prüfe seine Check-Befehle, bevor die erste Aufgabe läuft.",
   "b217c3f69fdddbe6": "Starter-Setup erstellen",
   "ecb6002848bee9d2": "Änderungen und Pull Request",
   "0ab9a0e5e2d5cfdb": "Noch keine Änderungen auf {branch}",
   "8a0ca8c50c67774c": "{count, plural, =1 {1 Datei geändert} other {{count} Dateien geändert}} auf {branch}",
-  "6af9077ec8f2d293": "Änderungen werden gelesen…",
   "ce081249d5a41aba": "Die Änderungen konnten nicht gelesen werden.",
   "762c19e8fd7022a0": "Noch kein Pull Request. Die Factory öffnet einen, sobald die Prüfung bestanden ist.",
   "d28e2eed48e75706": [
