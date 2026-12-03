@@ -772,6 +772,9 @@ export const serveDockerGuard = (input: {
             route.kind === "container" && route.action === "exec" && answer.statusCode === 201;
           if (!createsExec) {
             response.writeHead(answer.statusCode ?? 502, answer.headers);
+            // A wait answers its headers at once and its body when the container exits; the CLI
+            // starts the container only once it has those headers.
+            response.flushHeaders();
             answer.pipe(response);
             return;
           }

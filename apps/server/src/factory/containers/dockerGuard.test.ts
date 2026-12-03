@@ -277,6 +277,37 @@ describe("a task's Docker socket", () => {
 });
 
 describe("the guard's socket", () => {
+  it("passes on an answer's headers at once, as `docker run` waits on them to start", async () => {
+    const folder = NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "t3-guard-"));
+    const engineSocket = NodePath.join(folder, "engine.sock");
+    const guardSocket = NodePath.join(folder, "guard.sock");
+    let release = () => {};
+    const engine = NodeHttp.createServer((_request, response) => {
+      // The engine's wait: headers now, the exit code only when the container exits.
+      response.writeHead(200, { "content-type": "application/json" });
+      response.flushHeaders();
+      release = () => response.end('{"StatusCode":0}');
+    });
+    await new Promise<void>((resolve) => engine.listen(engineSocket, resolve));
+    const guard = await serveDockerGuard({ socket: guardSocket, engine: engineSocket, rules });
+    try {
+      const status = await new Promise<number | undefined>((resolve, reject) => {
+        const request = NodeHttp.request(
+          { socketPath: guardSocket, method: "GET", path: "/v1.47/version" },
+          (answer) => resolve(answer.statusCode),
+        );
+        request.on("error", reject);
+        request.end();
+      });
+      assert.strictEqual(status, 200);
+    } finally {
+      release();
+      await guard.close();
+      await new Promise((resolve) => engine.close(resolve));
+      NodeFS.rmSync(folder, { recursive: true, force: true });
+    }
+  });
+
   it("never passes on a request smuggled behind an upgrade the guard did not allow", async () => {
     const folder = NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "t3-guard-"));
     const engineSocket = NodePath.join(folder, "engine.sock");
