@@ -13,11 +13,26 @@ const files = [
 
 describe("factory setup file", () => {
   it("reads back exactly the files it exported, and nothing else", () => {
-    expect(readFactorySetupExport(factorySetupExportOf(files))).toEqual([files[1], files[0]]);
+    expect(readFactorySetupExport(factorySetupExportOf(files))).toEqual({
+      files: [files[1], files[0]],
+      knowledge: [],
+    });
     expect(readFactorySetupExport('{"kind":"something-else","formatVersion":1,"files":[]}')).toBe(
       null,
     );
     expect(readFactorySetupExport("not json")).toBe(null);
+  });
+
+  it("carries the project's knowledge beside the files, and reads files exported without it", () => {
+    const knowledge = [{ topic: "Running the tests", text: "Start the database first." }];
+    expect(readFactorySetupExport(factorySetupExportOf(files, knowledge))?.knowledge).toEqual(
+      knowledge,
+    );
+    expect(
+      readFactorySetupExport(
+        JSON.stringify({ kind: "t3code-factory-setup", formatVersion: 1, files }),
+      ),
+    ).toEqual({ files, knowledge: [] });
   });
 
   it("lists the files a version added, changed and removed", () => {

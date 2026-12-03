@@ -2,6 +2,7 @@ import { useAtomValue } from "@effect/atom-react";
 import type {
   EnvironmentId,
   FactoryDefinitionFile,
+  FactoryKnowledgeExport,
   FactorySetupHistoryEntry,
   ProjectId,
 } from "@t3tools/contracts";
@@ -77,8 +78,8 @@ export function FactorySetupImportButton({
   const [busy, setBusy] = useState(false);
 
   const importFile = async (file: File) => {
-    const files = readFactorySetupExport(await file.text());
-    if (files === null) {
+    const exported = readFactorySetupExport(await file.text());
+    if (exported === null) {
       factoryFailureToast(
         gt("Could not import the setup"),
         gt("{name} is not a factory setup exported from T3 Code.", { name: file.name }),
@@ -88,7 +89,13 @@ export function FactorySetupImportButton({
     setBusy(true);
     const result = await importDefinition({
       environmentId,
-      input: { requestId: newFactoryRequestId(), projectId, baseSetupHash, files },
+      input: {
+        requestId: newFactoryRequestId(),
+        projectId,
+        baseSetupHash,
+        files: exported.files,
+        ...(exported.knowledge.length === 0 ? {} : { knowledge: exported.knowledge }),
+      },
     });
     setBusy(false);
     if (result._tag === "Failure") {
@@ -148,6 +155,7 @@ export function FactorySetupHistory({
   projectId,
   title,
   files,
+  knowledge,
   setupHash,
   readOnly,
   onChanged,
@@ -156,6 +164,8 @@ export function FactorySetupHistory({
   readonly projectId: ProjectId;
   readonly title: string;
   readonly files: ReadonlyArray<FactoryDefinitionFile>;
+  /** The project's knowledge, which an export carries beside the setup (D55). */
+  readonly knowledge: ReadonlyArray<FactoryKnowledgeExport>;
   readonly setupHash: string;
   readonly readOnly: boolean;
   /** Runs after a return or an import made another version current. */
@@ -217,7 +227,7 @@ export function FactorySetupHistory({
   };
 
   const exportSetup = () => {
-    const blob = new Blob([factorySetupExportOf(files)], { type: "application/json" });
+    const blob = new Blob([factorySetupExportOf(files, knowledge)], { type: "application/json" });
     const url = URL.createObjectURL(blob);
     const anchor = document.createElement("a");
     anchor.href = url;

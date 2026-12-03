@@ -64,6 +64,20 @@ export function FactoryStarterButton({
       factoryFailureToast(gt("Could not create the starter setup"), result);
       return;
     }
+    if (result.value.drafting === true) {
+      toastManager.add({
+        type: "info",
+        title: gt("Drafting a setup from the project's own files"),
+        description: gt(
+          "Each check it finds is tried on the base branch first. The setup appears in Setup in a few minutes.",
+        ),
+        ...(review === undefined
+          ? {}
+          : { actionProps: { children: review.label, onClick: review.onClick } }),
+      });
+      onCreated();
+      return;
+    }
     if (!result.value.written) {
       const first = result.value.problems.find((problem) => problem.severity === "error");
       factoryFailureToast(

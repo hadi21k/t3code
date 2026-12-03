@@ -124,6 +124,8 @@ export interface FactoryCheckCommand {
   readonly name: string;
   readonly run: string;
   readonly timeout: string;
+  /** Where the check came from, in words (D55); empty when it does not say. */
+  readonly source: string;
   /** False: reported on the task, never fails the stage. */
   readonly required: boolean;
   readonly env: Readonly<Record<string, string>>;
@@ -146,6 +148,7 @@ export function readFactoryChecks(content: string): FactoryChecksDraft {
         name: text(command.name),
         run: text(command.run),
         timeout: text(command.timeout),
+        source: text(command.source),
         required: command.required !== false,
         env: Object.fromEntries(
           Object.entries(env).flatMap(([key, entry]) =>

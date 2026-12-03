@@ -1,15 +1,28 @@
-import { type FactoryDefinitionFile, FactorySetupExport } from "@t3tools/contracts";
+import {
+  type FactoryDefinitionFile,
+  type FactoryKnowledgeExport,
+  FactorySetupExport,
+} from "@t3tools/contracts";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 
 const decodeExport = Schema.decodeUnknownOption(Schema.fromJsonString(FactorySetupExport));
 
-/** A whole setup as one file, in the app's own format rather than the repository layout. */
-export function factorySetupExportOf(files: ReadonlyArray<FactoryDefinitionFile>): string {
+/**
+ * A whole setup as one file, in the app's own format rather than the repository layout, with the
+ * project's knowledge beside it (D55).
+ */
+export function factorySetupExportOf(
+  files: ReadonlyArray<FactoryDefinitionFile>,
+  knowledge: ReadonlyArray<FactoryKnowledgeExport> = [],
+): string {
   const exported: FactorySetupExport = {
     kind: "t3code-factory-setup",
     formatVersion: 1,
     files: files.toSorted((a, b) => (a.path < b.path ? -1 : a.path > b.path ? 1 : 0)),
+    ...(knowledge.length === 0
+      ? {}
+      : { knowledge: knowledge.map((entry) => ({ topic: entry.topic, text: entry.text })) }),
   };
   return `${JSON.stringify(exported, null, 2)}\n`;
 }
@@ -23,11 +36,14 @@ export function factorySetupExportFileName(projectTitle: string): string {
   return `${slug || "project"}-factory-setup.json`;
 }
 
-/** The files of an exported setup, or null when the text is not one. */
-export function readFactorySetupExport(text: string): ReadonlyArray<FactoryDefinitionFile> | null {
+/** The files and knowledge of an exported setup, or null when the text is not one. */
+export function readFactorySetupExport(text: string): {
+  readonly files: ReadonlyArray<FactoryDefinitionFile>;
+  readonly knowledge: ReadonlyArray<FactoryKnowledgeExport>;
+} | null {
   return Option.match(decodeExport(text), {
     onNone: () => null,
-    onSome: (exported) => exported.files,
+    onSome: (exported) => ({ files: exported.files, knowledge: exported.knowledge ?? [] }),
   });
 }
 

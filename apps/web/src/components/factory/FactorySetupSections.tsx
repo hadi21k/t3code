@@ -660,7 +660,17 @@ export function FactoryChecksSection(props: SectionProps) {
   const apply = useApplyEdits(props);
   const [editing, setEditing] = useState<CheckEditing | null>(null);
   const checkFiles = props.files.filter((file) => factoryChecksNameOf(file.path) !== null);
-  if (checkFiles.length === 0) return null;
+  if (checkFiles.length === 0)
+    return (
+      <SettingsSection title={gt("Checks")}>
+        <SettingsRow
+          title={gt("No checks yet")}
+          description={gt(
+            "The project has no CI workflow and no build or test files to take checks from, so tasks build, review and open a pull request without running any. Add a check stage and its commands with Edit the setup as text.",
+          )}
+        />
+      </SettingsSection>
+    );
   const disabled = props.readOnly;
   const removeCheck = async (path: string, index: number, name: string) => {
     const message = gt("Remove {check}? Tasks no longer run it.", { check: name });
@@ -695,7 +705,14 @@ export function FactoryChecksSection(props: SectionProps) {
               <SettingsRow
                 key={command.name}
                 title={command.name}
-                description={<span className="break-all font-mono">{command.run}</span>}
+                description={
+                  <>
+                    <span className="break-all font-mono">{command.run}</span>
+                    {command.source === "" ? null : (
+                      <span className="mt-0.5 block">{command.source}</span>
+                    )}
+                  </>
+                }
                 status={
                   command.timeout === ""
                     ? undefined
@@ -838,6 +855,8 @@ function CheckDialog({
       timeout: timeout.trim() === "" ? undefined : timeout.trim(),
       env: Object.keys(variables).length === 0 ? undefined : variables,
       required: required ? undefined : false,
+      // Where a command came from no longer holds once its text changes.
+      ...(command !== null && run.trim() !== command.run ? { source: undefined } : {}),
     });
     setBusy(false);
     if (outcome.kind === "written") onClose();
@@ -885,8 +904,7 @@ function CheckDialog({
                   id="check-run"
                   font="mono"
                   value={run}
-                  // oxlint-disable-next-line t3code/no-untranslated-copy -- a command, which stays as typed
-                  placeholder="npm test"
+                  placeholder={gt("The command that builds or tests the project")}
                   onChange={(event) => setRun(event.target.value)}
                 />
               </Field>
