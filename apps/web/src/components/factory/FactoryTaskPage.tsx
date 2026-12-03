@@ -10,13 +10,31 @@ import {
   ThreadId,
 } from "@t3tools/contracts";
 import { Link, useNavigate, useParams, useSearch } from "@tanstack/react-router";
-import { ExternalLinkIcon, FactoryIcon, MessageSquareTextIcon } from "lucide-react";
+import {
+  CheckIcon,
+  ChevronDownIcon,
+  CircleCheckIcon,
+  CircleDotIcon,
+  CircleIcon,
+  CircleXIcon,
+  ClockIcon,
+  ExternalLinkIcon,
+  InfoIcon,
+  MessageSquareTextIcon,
+  MinusIcon,
+  SquareKanbanIcon,
+  TriangleAlertIcon,
+  XIcon,
+  type LucideIcon,
+} from "lucide-react";
 import { msg, T, useGT, useMessages, Var } from "gt-react";
 import { useEffect, useEffectEvent, useRef } from "react";
 
 import { WorkspaceBreadcrumbText } from "~/components/WorkspaceBreadcrumb";
+import { PanelLayoutControls } from "~/components/chat/PanelLayoutControls";
 import { Badge } from "~/components/ui/badge";
 import { Button, InlineButton } from "~/components/ui/button";
+import { Collapsible, CollapsiblePanel, CollapsibleTrigger } from "~/components/ui/collapsible";
 import {
   Empty,
   EmptyContent,
@@ -28,22 +46,25 @@ import {
 import { RefreshIcon } from "~/components/ui/refresh-icon";
 import { Skeleton } from "~/components/ui/skeleton";
 import { toastManager } from "~/components/ui/toast";
-import { ToggleGroup, ToggleGroupItem } from "~/components/ui/toggle-group";
+import { Toggle, ToggleGroup } from "~/components/ui/toggle-group";
+import { Tooltip, TooltipPopup, TooltipTrigger } from "~/components/ui/tooltip";
 import { useClientSettings } from "~/hooks/useSettings";
 import { m } from "~/i18n/messages";
+import { shortcutLabelForCommand } from "~/keybindings";
 import { cn } from "~/lib/utils";
 import { factory } from "~/state/factory";
-import { factoryTaskPanelRef } from "~/rightPanelStore";
-import { useEnvironmentQuery } from "~/state/query";
+import {
+  factoryTaskPanelRef,
+  selectSelectedRightPanelSurface,
+  selectThreadRightPanelState,
+  useRightPanelStore,
+} from "~/rightPanelStore";
+import { primaryServerKeybindingsAtom } from "~/state/server";
 import { useAtomCommand } from "~/state/use-atom-command";
 import { formatDayAwareTimestamp } from "~/timestampFormat";
 
-import {
-  FACTORY_COLUMNS,
-  FACTORY_PRIORITIES,
-  factoryFailureMessage,
-  newFactoryRequestId,
-} from "./factoryBoard.logic";
+import { FACTORY_COLUMNS, FACTORY_PRIORITIES, newFactoryRequestId } from "./factoryBoard.logic";
+import { useFactoryQuery } from "./factoryFailure";
 import { runtimeModeConfig } from "~/components/chat/runtimeModeConfig";
 
 import { factoryPermissionThread } from "./factoryTask.logic";
@@ -61,21 +82,33 @@ import {
   openFactoryTaskPullRequest,
 } from "./FactoryTaskThreadPanel";
 import { FactoryTaskWork, useFactoryTaskChanges } from "./FactoryTaskChanges";
+import { setupVersionNumber } from "./factorySetup.logic";
+import { FactoryWarningLine } from "./FactoryWarningLine";
 import { FactoryTaskAttachments } from "./FactoryTaskFiles";
 import { factoryFailureToast } from "./factoryToast";
 
 export const FACTORY_TASK_TABS = ["overview", "activity"] as const;
 export type FactoryTaskTab = (typeof FACTORY_TASK_TABS)[number];
 
-const TONE_CLASS: Record<FactoryTimelineEntry["tone"], string> = {
-  muted: "bg-muted-foreground",
-  info: "bg-info",
-  ok: "bg-success",
-  warn: "bg-warning",
-  err: "bg-destructive",
+const TONE_ICON: Record<
+  FactoryTimelineEntry["tone"],
+  { readonly Icon: LucideIcon; readonly className: string }
+> = {
+  muted: { Icon: CircleIcon, className: "text-muted-foreground" },
+  info: { Icon: InfoIcon, className: "text-info" },
+  ok: { Icon: CircleCheckIcon, className: "text-success" },
+  warn: { Icon: TriangleAlertIcon, className: "text-warning" },
+  err: { Icon: CircleXIcon, className: "text-destructive" },
 };
 
-const MARKS = { done: "✓", now: "●", gate: "◆", skipped: "–", failed: "✕", todo: "○" } as const;
+const STEP_ICON: Record<FactoryPipelineStep["state"], LucideIcon> = {
+  done: CheckIcon,
+  now: CircleDotIcon,
+  gate: ClockIcon,
+  skipped: MinusIcon,
+  failed: XIcon,
+  todo: CircleIcon,
+};
 
 const STEP_STATE: Record<
   FactoryPipelineStep["state"],
@@ -189,8 +222,12 @@ function FactoryTask({
     : "overview";
   const timestampFormat = useClientSettings((settings) => settings.timestampFormat);
   // A number no task could have is not asked for; it is shown as not found.
-  const page = useEnvironmentQuery(
+  const page = useFactoryQuery(
     number > 0 ? factory.task({ environmentId, input: { projectId, number } }) : null,
+  );
+  // The setup's versions number every save; a task names the first that had its setup.
+  const setupHistory = useFactoryQuery(
+    factory.definitionHistory({ environmentId, input: { projectId } }),
   );
   const canOperate = useAtomValue(factory.moveTask.permissionAtom(environmentId));
   const moveTask = useAtomCommand(factory.moveTask, {
@@ -228,10 +265,44 @@ function FactoryTask({
     readWorkKey.current = workKey;
     if (!first) rereadChanges();
   }, [workKey]);
+  const keybindings = useAtomValue(primaryServerKeybindingsAtom);
+  const panelRef = factoryTaskPanelRef(environmentId, projectKey, number);
+  const panelState = useRightPanelStore((store) =>
+    selectThreadRightPanelState(store.byThreadKey, panelRef),
+  );
+  const selectedSurface = useRightPanelStore((store) =>
+    selectSelectedRightPanelSurface(store.byThreadKey, panelRef),
+  );
+  const panelAvailable =
+    selectedSurface?.kind === "thread" ||
+    selectedSurface?.kind === "pull-request" ||
+    (selectedSurface?.kind === "diff" && changes.data?.worktreePath != null);
+  const toggleRightPanel = () => {
+    const panels = useRightPanelStore.getState();
+    if (panelState.isOpen) panels.close(panelRef);
+    else if (panelAvailable) panels.show(panelRef);
+  };
   const crumb = (
-    <WorkspaceBreadcrumbText className="font-mono">
-      {page.data?.task.card.key ?? `#${number}`}
-    </WorkspaceBreadcrumbText>
+    <WorkspaceBreadcrumbText>{page.data?.task.card.key ?? `#${number}`}</WorkspaceBreadcrumbText>
+  );
+  const headerActions = (
+    <PanelLayoutControls
+      showTerminalControl={false}
+      showThreadPanelControl={false}
+      terminalAvailable={false}
+      terminalOpen={false}
+      terminalShortcutLabel={null}
+      threadPanelOpen={false}
+      threadPanelPresentation="inline"
+      threadPanelShortcutLabel={null}
+      onToggleThreadPanel={() => undefined}
+      rightPanelAvailable={panelAvailable}
+      rightPanelOpen={panelState.isOpen}
+      rightPanelShortcutLabel={shortcutLabelForCommand(keybindings, "rightPanel.toggle")}
+      rightPanelUnavailableLabel={gt("Open a thread or the changes first")}
+      onToggleTerminal={() => undefined}
+      onToggleRightPanel={toggleRightPanel}
+    />
   );
   const target = {
     kind: "ready" as const,
@@ -255,7 +326,7 @@ function FactoryTask({
         {turnedOff ? (
           <Empty>
             <EmptyMedia variant="icon">
-              <FactoryIcon />
+              <SquareKanbanIcon />
             </EmptyMedia>
             <EmptyHeader>
               <EmptyTitle>
@@ -280,12 +351,15 @@ function FactoryTask({
         ) : notFound ? (
           <Empty>
             <EmptyMedia variant="icon">
-              <FactoryIcon />
+              <SquareKanbanIcon />
             </EmptyMedia>
             <EmptyHeader>
               <EmptyTitle>
-                <T>This task does not exist in this project.</T>
+                <T>Task not found</T>
               </EmptyTitle>
+              <EmptyDescription>
+                <T>This project has no task with that number. Go back to the board to find it.</T>
+              </EmptyDescription>
             </EmptyHeader>
             <EmptyContent>
               <Button
@@ -305,18 +379,24 @@ function FactoryTask({
         ) : page.error !== null ? (
           <Empty role="alert">
             <EmptyMedia variant="icon">
-              <FactoryIcon />
+              <SquareKanbanIcon />
             </EmptyMedia>
             <EmptyHeader>
               <EmptyTitle>
-                <T>The task could not be loaded</T>
+                <T>Could not load the task</T>
               </EmptyTitle>
               <EmptyDescription>{page.error}</EmptyDescription>
             </EmptyHeader>
             <EmptyContent>
-              <Button size="sm" variant="outline" onClick={() => page.refresh()}>
-                <RefreshIcon size="sm" />
-                <T>Try again</T>
+              <Button
+                size="sm"
+                variant="outline"
+                disabled={page.isPending}
+                aria-busy={page.isPending}
+                onClick={page.refresh}
+              >
+                <RefreshIcon size="sm" refreshing={page.isPending} />
+                <T>Retry</T>
               </Button>
             </EmptyContent>
           </Empty>
@@ -343,7 +423,7 @@ function FactoryTask({
       },
     });
     if (result._tag === "Failure") {
-      factoryFailureToast(gt("Could not save the files"), factoryFailureMessage(result));
+      factoryFailureToast(gt("Could not save the files"), result);
       return false;
     }
     return true;
@@ -373,7 +453,7 @@ function FactoryTask({
           : task.archived
             ? gt("Could not restore {key}", { key: card.key })
             : gt("Could not move {key} back to Backlog", { key: card.key }),
-        factoryFailureMessage(result),
+        result,
       );
     else
       toastManager.add({
@@ -423,7 +503,11 @@ function FactoryTask({
       gt("Setup", { $context: "the factory setup version a task uses" }),
       task.definition === null
         ? gt("No working setup yet")
-        : gt("Version {ordinal}", { ordinal: task.definition.ordinal }),
+        : setupVersionNumber(setupHistory.data?.entries ?? [], task.definition) === null
+          ? gt("Version {ordinal}", { ordinal: task.definition.ordinal })
+          : gt("Version {number}", {
+              number: setupVersionNumber(setupHistory.data?.entries ?? [], task.definition),
+            }),
     ],
     [gt("Instance", { $context: "the server that runs the factory" }), task.instanceLabel],
   ];
@@ -454,6 +538,7 @@ function FactoryTask({
       target={target}
       page={crumb}
       width="expanded"
+      headerActions={headerActions}
       panel={
         <FactoryTaskThreadPanel
           environmentId={environmentId}
@@ -467,7 +552,7 @@ function FactoryTask({
     >
       <div className="flex flex-col gap-3">
         <div className="flex flex-wrap items-center gap-2.5">
-          <h1 className="text-balance font-semibold text-lg leading-snug">{card.title}</h1>
+          <h1 className="text-balance text-base font-semibold leading-snug">{card.title}</h1>
           <Badge
             variant={
               card.column === "needs-you"
@@ -513,48 +598,69 @@ function FactoryTask({
               <T>Cancel run</T>
             </Button>
           ) : controls.cancelState === "pull-request-open" ? (
-            <span className="ms-auto max-w-80 text-muted-foreground text-xs">
-              <T>
-                The pull request is open, so the run cannot be cancelled here. Close it on the forge
-                to stop this task.
-              </T>
-            </span>
+            // A control that cannot act now stays in place, inert, with the reason beside it.
+            <Tooltip>
+              <TooltipTrigger render={<span className="ms-auto" />}>
+                <Button size="sm" variant="outline" disabled>
+                  <T>Cancel run</T>
+                </Button>
+              </TooltipTrigger>
+              <TooltipPopup>
+                <T>The pull request is open. Close it to stop this task.</T>
+              </TooltipPopup>
+            </Tooltip>
           ) : null}
         </div>
         {task.pipeline.length > 0 ? (
           <ol aria-label={gt("Stages")} className="flex flex-wrap gap-1.5">
-            {task.pipeline.map((step) => (
-              <li key={step.stage}>
-                <Badge size="lg" variant={STEP_STATE[step.state].variant}>
-                  <span aria-hidden>{MARKS[step.state]}</span>
-                  {step.title}
-                  <span className="sr-only">, {resolve(STEP_STATE[step.state].word)}</span>
-                </Badge>
-              </li>
-            ))}
+            {task.pipeline.map((step) => {
+              const StepIcon = STEP_ICON[step.state];
+              return (
+                <li key={step.stage}>
+                  <Badge variant={STEP_STATE[step.state].variant}>
+                    <StepIcon aria-hidden />
+                    {step.title}
+                    <span className="sr-only">, {resolve(STEP_STATE[step.state].word)}</span>
+                  </Badge>
+                </li>
+              );
+            })}
           </ol>
         ) : null}
-        <ToggleGroup
+        <nav
           aria-label={gt("Task sections")}
-          className="self-start"
-          value={[tab]}
-          onValueChange={(value) => {
-            const next = FACTORY_TASK_TABS.find((entry) => entry === value[0]);
-            if (next !== undefined) pickTab(next);
-          }}
+          className="flex items-center border-t border-border/60 pt-3"
         >
-          {FACTORY_TASK_TABS.map((entry) => (
-            <ToggleGroupItem key={entry} value={entry}>
-              {tabLabels[entry]}
-            </ToggleGroupItem>
-          ))}
-        </ToggleGroup>
+          <ToggleGroup
+            className="shrink-0"
+            size="segmented"
+            variant="segmented"
+            value={[tab]}
+            onValueChange={(value) => {
+              const next = FACTORY_TASK_TABS.find((entry) => entry === value[0]);
+              if (next !== undefined) pickTab(next);
+            }}
+          >
+            {FACTORY_TASK_TABS.map((entry) => (
+              <Toggle key={entry} value={entry}>
+                {tabLabels[entry]}
+              </Toggle>
+            ))}
+          </ToggleGroup>
+        </nav>
       </div>
       <div className="flex flex-wrap items-start gap-6">
         <section
           aria-label={tabLabels[tab]}
           className="flex min-w-0 max-w-3xl flex-[999_1_520px] flex-col gap-4 text-sm"
         >
+          {page.error === null ? null : (
+            <FactoryWarningLine refreshing={page.isPending} onRetry={page.refresh}>
+              <T>
+                <Var>{page.error}</Var> Showing the last version that loaded.
+              </T>
+            </FactoryWarningLine>
+          )}
           {question !== null ? (
             <FactoryNeedsYou
               key={question.name}
@@ -599,7 +705,7 @@ function FactoryTask({
                 }
               />
               <section className="flex flex-col gap-2">
-                <h2 className="font-semibold">
+                <h2 className="text-sm font-medium">
                   <T>Description</T>
                 </h2>
                 <p className="max-w-[70ch] whitespace-pre-line">
@@ -618,8 +724,8 @@ function FactoryTask({
                 onSave={saveAttachments}
               />
               {task.criteria.length > 0 ? (
-                <section className="flex flex-col gap-2">
-                  <h2 className="font-semibold">
+                <section className="flex flex-col gap-1">
+                  <h2 className="text-sm font-medium">
                     <T>Acceptance criteria</T>{" "}
                     <span className="font-normal text-muted-foreground">
                       <T>
@@ -627,12 +733,9 @@ function FactoryTask({
                       </T>
                     </span>
                   </h2>
-                  <ol className="rounded-lg border bg-card">
+                  <ol className="divide-y divide-border/60">
                     {task.criteria.map((criterion) => (
-                      <li
-                        key={criterion.id}
-                        className="flex items-start gap-2.5 border-b px-3 py-2 last:border-b-0"
-                      >
+                      <li key={criterion.id} className="flex items-start gap-2.5 py-2">
                         <span className="pt-px font-mono text-muted-foreground text-xs">
                           {criterion.id}
                         </span>
@@ -641,7 +744,10 @@ function FactoryTask({
                           {criterion.evidence === null ? null : (
                             <span className="whitespace-pre-line text-muted-foreground text-xs">
                               {criterion.fromStage === null ? null : (
-                                <span className="me-1.5 font-medium">{criterion.fromStage}</span>
+                                <span className="me-1.5 font-medium">
+                                  {task.pipeline.find((step) => step.stage === criterion.fromStage)
+                                    ?.title ?? criterion.fromStage}
+                                </span>
                               )}
                               {criterion.evidence}
                             </span>
@@ -656,8 +762,8 @@ function FactoryTask({
                 </section>
               ) : null}
               {(task.decisions ?? []).length > 0 ? (
-                <section className="flex flex-col gap-2">
-                  <h2 className="font-semibold">
+                <section className="flex flex-col gap-1">
+                  <h2 className="text-sm font-medium">
                     <T>Decisions made</T>
                   </h2>
                   <p className="text-muted-foreground text-xs">
@@ -666,13 +772,13 @@ function FactoryTask({
                       also in the pull request.
                     </T>
                   </p>
-                  <ul className="rounded-lg border bg-card">
+                  <ul className="divide-y divide-border/60">
                     {(task.decisions ?? []).map((decision, index) => (
                       <li
                         // Decisions are append-only, so their order is their identity.
                         // oxlint-disable-next-line react/no-array-index-key
                         key={index}
-                        className="flex items-start gap-2.5 border-b px-3 py-2 last:border-b-0"
+                        className="flex items-start gap-2.5 py-2"
                       >
                         <span className="shrink-0 font-medium text-xs">{decision.stage}</span>
                         <span className="min-w-0 flex-1">{decision.text}</span>
@@ -682,8 +788,8 @@ function FactoryTask({
                 </section>
               ) : null}
               {(task.preExistingChecks ?? []).length > 0 ? (
-                <section className="flex flex-col gap-2">
-                  <h2 className="font-semibold">
+                <section className="flex flex-col gap-1">
+                  <h2 className="text-sm font-medium">
                     <T>Checks already failing on the base</T>
                   </h2>
                   <p className="text-muted-foreground text-xs">
@@ -692,12 +798,9 @@ function FactoryTask({
                       to fix each is in Backlog.
                     </T>
                   </p>
-                  <ul className="rounded-lg border bg-card">
+                  <ul className="divide-y divide-border/60">
                     {(task.preExistingChecks ?? []).map((check) => (
-                      <li
-                        key={check.name}
-                        className="flex flex-col gap-1 border-b px-3 py-2 last:border-b-0"
-                      >
+                      <li key={check.name} className="flex flex-col gap-1 py-2">
                         <div className="flex flex-wrap items-center gap-2">
                           <span className="font-medium font-mono text-xs">{check.name}</span>
                           {check.followUp === null ? null : (
@@ -707,9 +810,17 @@ function FactoryTask({
                           )}
                         </div>
                         {check.tail.trim() === "" ? null : (
-                          <pre className="max-h-40 overflow-auto whitespace-pre-wrap rounded-md bg-muted px-2 py-1.5 font-mono text-xs">
-                            {check.tail.trimEnd().split("\n").slice(-15).join("\n")}
-                          </pre>
+                          <Collapsible>
+                            <CollapsibleTrigger className="flex items-center gap-1 text-xs text-muted-foreground hover:text-foreground">
+                              <ChevronDownIcon className="size-3.5" aria-hidden />
+                              <T context="the output of a failing check">Output</T>
+                            </CollapsibleTrigger>
+                            <CollapsiblePanel>
+                              <pre className="mt-2 max-h-40 overflow-auto whitespace-pre-wrap rounded-md bg-muted px-2 py-1.5 font-mono text-xs">
+                                {check.tail.trimEnd().split("\n").slice(-15).join("\n")}
+                              </pre>
+                            </CollapsiblePanel>
+                          </Collapsible>
                         )}
                       </li>
                     ))}
@@ -720,19 +831,16 @@ function FactoryTask({
           ) : tab === "activity" ? (
             <>
               {stages.length > 0 ? (
-                <section className="flex flex-col gap-2">
-                  <h2 className="font-semibold">
+                <section className="flex flex-col gap-1">
+                  <h2 className="text-sm font-medium">
                     <T>Stage results</T>
                   </h2>
-                  <ol className="rounded-lg border bg-card">
+                  <ol className="divide-y divide-border/60">
                     {stages.map((stage) => {
                       const asked = modeLabel(stage.requestedRuntimeMode);
                       const ran = modeLabel(stage.runtimeMode);
                       return (
-                        <li
-                          key={stage.resultId}
-                          className="flex flex-col gap-1 border-b px-3 py-2 last:border-b-0"
-                        >
+                        <li key={stage.resultId} className="flex flex-col gap-1 py-2">
                           <div className="flex flex-wrap items-center gap-2">
                             <span className="font-medium">{stage.title}</span>
                             <span className="text-muted-foreground text-xs">
@@ -772,55 +880,65 @@ function FactoryTask({
                 </section>
               ) : null}
               <ol aria-label={gt("Activity")} className="flex flex-col">
-                {timeline.toReversed().map((entry) => (
-                  <li
-                    key={entry.sequence}
-                    className="grid grid-cols-[5.5rem_0.875rem_minmax(0,1fr)] gap-2.5 py-1.5"
-                  >
-                    <span className="text-end text-muted-foreground text-xs tabular-nums">
-                      {formatDayAwareTimestamp(entry.at, timestampFormat, undefined, undefined, m)}
-                    </span>
-                    <span
-                      aria-hidden
-                      className={cn("mt-1.5 size-2 rounded-full", TONE_CLASS[entry.tone])}
-                    />
-                    <span className="flex flex-wrap items-baseline gap-x-2">
-                      {entry.text}
-                      {entry.link?.threadId === undefined ? null : (
-                        <span className="text-xs">
-                          <InlineButton onClick={() => openThread(entry.link!.threadId!)}>
-                            <T>Open thread</T>
-                          </InlineButton>
-                        </span>
-                      )}
-                      {entry.link?.url === undefined ? null : (
-                        <span className="text-xs">
-                          <InlineButton
-                            render={
-                              <a href={entry.link.url} target="_blank" rel="noreferrer noopener" />
-                            }
-                          >
-                            <T>Open link</T>
-                            <ExternalLinkIcon aria-hidden className="size-3" />
-                          </InlineButton>
-                        </span>
-                      )}
-                    </span>
-                  </li>
-                ))}
+                {timeline.toReversed().map((entry) => {
+                  const { Icon, className } = TONE_ICON[entry.tone];
+                  return (
+                    <li
+                      key={entry.sequence}
+                      className="grid grid-cols-[5.5rem_0.875rem_minmax(0,1fr)] gap-2.5 py-1.5"
+                    >
+                      <span className="text-end text-muted-foreground text-xs tabular-nums">
+                        {formatDayAwareTimestamp(
+                          entry.at,
+                          timestampFormat,
+                          undefined,
+                          undefined,
+                          m,
+                        )}
+                      </span>
+                      <Icon aria-hidden className={cn("mt-0.5 size-3.5", className)} />
+                      <span className="flex flex-wrap items-baseline gap-x-2">
+                        {entry.text}
+                        {entry.link?.threadId === undefined ? null : (
+                          <span className="text-xs">
+                            <InlineButton onClick={() => openThread(entry.link!.threadId!)}>
+                              <T>Open thread</T>
+                            </InlineButton>
+                          </span>
+                        )}
+                        {entry.link?.url === undefined ? null : (
+                          <span className="text-xs">
+                            <InlineButton
+                              render={
+                                <a
+                                  href={entry.link.url}
+                                  target="_blank"
+                                  rel="noreferrer noopener"
+                                />
+                              }
+                            >
+                              <T>Open link</T>
+                              <ExternalLinkIcon aria-hidden className="size-3" />
+                            </InlineButton>
+                          </span>
+                        )}
+                      </span>
+                    </li>
+                  );
+                })}
               </ol>
             </>
           ) : null}
         </section>
         <aside
           aria-label={gt("Details")}
-          className="max-w-75 flex-[1_1_240px] rounded-xl border bg-card text-sm"
+          className="max-w-75 flex-[1_1_240px] rounded-xl border border-border/60 bg-card text-sm"
         >
           <dl className="flex flex-col">
             {details.map(([key, value]) => (
               <div
                 key={key}
-                className="grid grid-cols-[6rem_minmax(0,1fr)] gap-2 border-b px-3 py-2 last:border-b-0"
+                className="grid grid-cols-[6rem_minmax(0,1fr)] gap-2 border-b border-border/60 px-3 py-2 last:border-b-0"
               >
                 <dt className="text-muted-foreground">{key}</dt>
                 <dd className="wrap-anywhere">{value}</dd>

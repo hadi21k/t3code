@@ -16,7 +16,6 @@ import { ApprovalText } from "~/components/chat/ApprovalText";
 import { ChildApproval } from "~/components/chat/ChildThreadApprovals";
 import { Alert, AlertAction, AlertDescription, AlertTitle } from "~/components/ui/alert";
 import { Button, InlineButton } from "~/components/ui/button";
-import { Label } from "~/components/ui/label";
 import { Textarea } from "~/components/ui/textarea";
 import { toastManager } from "~/components/ui/toast";
 import { factoryFailureToast } from "./factoryToast";
@@ -27,7 +26,9 @@ import { environmentThreadDetails } from "~/state/threads";
 import { buildThreadRouteParams } from "~/threadRoutes";
 import { useAtomCommand } from "~/state/use-atom-command";
 
-import { factoryFailureMessage, newFactoryRequestId } from "./factoryBoard.logic";
+import { Field } from "~/components/settings/ScheduledTasksSettings";
+
+import { newFactoryRequestId } from "./factoryBoard.logic";
 import {
   factoryAnswerNeedsComment,
   factoryCancelState,
@@ -80,7 +81,7 @@ export function useFactoryRunControls(
     if (result._tag === "Failure") {
       factoryFailureToast(
         action === "cancel" ? gt("Could not cancel the run") : gt("Could not resume the run"),
-        factoryFailureMessage(result),
+        result,
       );
       return;
     }
@@ -234,7 +235,7 @@ export function FactoryNeedsYou({
     });
     setBusy(false);
     if (result._tag === "Failure") {
-      factoryFailureToast(gt("Could not send your decision"), factoryFailureMessage(result));
+      factoryFailureToast(gt("Could not send your decision"), result);
       return;
     }
     setComment("");
@@ -261,22 +262,23 @@ export function FactoryNeedsYou({
                     ? gt("A business rule nobody wrote down")
                     : null;
   const error = missing === null ? undefined : missingText[missing];
+  const [primary, ...quiet] = choices;
   return (
     <section
       aria-label={gt("Needs you")}
-      className="overflow-hidden rounded-xl border border-warning/32 bg-card"
+      className="flex min-w-0 flex-col gap-3 rounded-xl border border-border/60 bg-card p-4"
     >
-      <h2 className="flex items-center gap-2 bg-warning/8 px-3.5 py-3 font-semibold text-warning-foreground">
-        <ClockIcon aria-hidden className="size-4" />
-        {question.title}
-      </h2>
-      <div className="flex flex-col gap-2.5 p-3.5">
-        {why === null ? null : (
-          <p className="font-medium text-xs" data-testid="factory-needs-you-why">
-            {why}
-          </p>
-        )}
-        <p className="text-muted-foreground text-xs">
+      <div className="flex min-w-0 flex-col gap-1">
+        <h2 className="flex items-center gap-1.5 text-sm font-medium text-foreground">
+          <ClockIcon aria-hidden className="size-3.5 shrink-0 text-icon-muted" />
+          {question.title}
+        </h2>
+        <p className="text-xs text-muted-foreground">
+          {why === null ? null : (
+            <>
+              <span data-testid="factory-needs-you-why">{why}</span> ·{" "}
+            </>
+          )}
           {source === null ? (
             <T>
               Asked{" "}
@@ -299,94 +301,99 @@ export function FactoryNeedsYou({
             </>
           )}
         </p>
-        {detail === null || detail === question.title ? null : (
-          <p className="whitespace-pre-line">{detail}</p>
-        )}
-        {question.kind === "commands" && question.commands !== undefined ? (
-          <div className="flex flex-col gap-1.5">
-            <p>
-              <T>These commands run exactly as written once you approve:</T>
-            </p>
-            <ul className="flex flex-col gap-1.5">
-              {question.commands.map((command) => (
-                <li key={`${command.check}:${command.name}`} className="flex flex-col gap-0.5">
-                  <span className="text-muted-foreground text-xs">{command.name}</span>
-                  <ApprovalText text={command.run} label={command.name} />
-                </li>
-              ))}
-            </ul>
-          </div>
-        ) : null}
-        {takesComment ? (
-          <div className="flex flex-col gap-1.5">
-            <Label htmlFor={COMMENT_ID}>
-              {question.kind === "question" ? (
-                <T>Your answer</T>
-              ) : (
-                <>
-                  <T context="a comment on a factory gate decision">Comment</T>{" "}
-                  <span className="font-normal text-muted-foreground">
-                    <T>required to request changes or reject</T>
-                  </span>
-                </>
-              )}
-            </Label>
-            <Textarea
-              id={COMMENT_ID}
-              ref={commentRef}
-              rows={3}
-              value={comment}
-              disabled={disabled}
-              aria-invalid={error === undefined ? undefined : true}
-              aria-describedby={error === undefined ? undefined : `${COMMENT_ID}-error`}
-              placeholder={
-                question.kind === "question"
-                  ? gt("What the agent should know to go on")
-                  : gt("What should change, or why this should not go ahead")
-              }
-              onChange={(event) => {
-                setComment(event.target.value);
-                setMissing(null);
-              }}
-            />
-            {error === undefined ? null : (
-              <p id={`${COMMENT_ID}-error`} className="text-destructive-foreground text-xs">
-                {error}
-              </p>
-            )}
-          </div>
-        ) : null}
-        <div className="flex flex-wrap gap-2">
-          {question.kind === "budget" ? (
-            <>
-              <Button size="sm" disabled={controls.resumeDisabled} onClick={controls.resume}>
-                <T>Resume</T>
+      </div>
+      {detail === null || detail === question.title ? null : (
+        <p className="whitespace-pre-line text-sm">{detail}</p>
+      )}
+      {question.kind === "commands" && question.commands !== undefined ? (
+        <div className="flex flex-col gap-1.5">
+          <p className="text-sm">
+            <T>These commands run exactly as written once you approve:</T>
+          </p>
+          <ul className="flex flex-col gap-1.5">
+            {question.commands.map((command) => (
+              <li key={`${command.check}:${command.name}`} className="flex flex-col gap-0.5">
+                <span className="text-xs text-muted-foreground">{command.name}</span>
+                <ApprovalText text={command.run} label={command.name} />
+              </li>
+            ))}
+          </ul>
+        </div>
+      ) : null}
+      {takesComment ? (
+        <Field
+          htmlFor={COMMENT_ID}
+          label={
+            question.kind === "question"
+              ? gt("Your answer")
+              : gt("Comment", { $context: "a comment on a factory gate decision" })
+          }
+          {...(question.kind === "question"
+            ? {}
+            : { hint: gt("required to request changes or reject") })}
+        >
+          <Textarea
+            id={COMMENT_ID}
+            ref={commentRef}
+            rows={3}
+            value={comment}
+            disabled={disabled}
+            aria-invalid={error === undefined ? undefined : true}
+            aria-describedby={error === undefined ? undefined : `${COMMENT_ID}-error`}
+            placeholder={
+              question.kind === "question"
+                ? gt("What the agent should know to go on")
+                : gt("What should change, or why this should not go ahead")
+            }
+            onChange={(event) => {
+              setComment(event.target.value);
+              setMissing(null);
+            }}
+          />
+        </Field>
+      ) : null}
+      {error === undefined ? null : (
+        <p id={`${COMMENT_ID}-error`} role="alert" className="text-xs text-destructive">
+          {error}
+        </p>
+      )}
+      <div className="flex items-center justify-end gap-2">
+        {question.kind === "budget" ? (
+          <>
+            {controls.cancelState === "allowed" ? (
+              <Button
+                size="sm"
+                variant="ghost-muted"
+                disabled={controls.cancelDisabled}
+                onClick={controls.cancel}
+              >
+                <T>Cancel and return to Backlog</T>
               </Button>
-              {controls.cancelState === "allowed" ? (
-                <Button
-                  size="sm"
-                  variant="outline"
-                  disabled={controls.cancelDisabled}
-                  onClick={controls.cancel}
-                >
-                  <T>Cancel and return to Backlog</T>
-                </Button>
-              ) : null}
-            </>
-          ) : (
-            choices.map((choice, index) => (
+            ) : null}
+            <Button size="sm" disabled={controls.resumeDisabled} onClick={controls.resume}>
+              <T>Resume</T>
+            </Button>
+          </>
+        ) : (
+          <>
+            {quiet.map((choice) => (
               <Button
                 key={choice.value}
                 size="sm"
-                variant={index === 0 ? "default" : "outline"}
+                variant="ghost-muted"
                 disabled={disabled}
                 onClick={() => void decide(choice)}
               >
                 {labels[choice.value]}
               </Button>
-            ))
-          )}
-        </div>
+            ))}
+            {primary === undefined ? null : (
+              <Button size="sm" disabled={disabled} onClick={() => void decide(primary)}>
+                {labels[primary.value]}
+              </Button>
+            )}
+          </>
+        )}
       </div>
     </section>
   );

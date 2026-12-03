@@ -70,19 +70,24 @@ const withBuilder = (frontMatter: string) => [
   },
 ];
 
-const renderPanel = (files: ReadonlyArray<{ path: string; content: string }>, save: FactorySave) =>
-  render(
+/** Renders the agents as rows and opens the builder's dialog, as the owner edits one agent. */
+const renderPanel = async (
+  files: ReadonlyArray<{ path: string; content: string }>,
+  save: FactorySave,
+) => {
+  const screen = await render(
     <FactoryAgentsPanel
       environmentId={EnvironmentId.make("host")}
       projectId={ProjectId.make("project")}
       files={files}
       readOnly={false}
       save={save}
-      chosen={null}
-      onChoose={() => {}}
-      refreshing={false}
     />,
   );
+  await screen.getByRole("button", { name: "Actions for builder" }).click();
+  await browserPage.getByRole("menuitem", { name: "Edit" }).click();
+  return screen;
+};
 
 const FILES = [
   {
@@ -112,15 +117,18 @@ describe("FactoryAgentsPanel", () => {
         },
       ],
     }));
-    await using screen = await renderPanel(FILES, save);
+    await using _screen = await renderPanel(FILES, save);
 
-    const role = screen.getByRole("textbox", { name: "Role · One line" });
+    const role = browserPage.getByRole("textbox", { name: /^Role/ });
     await userEvent.clear(role);
-    await screen.getByRole("button", { name: "Save" }).click();
+    await browserPage.getByRole("button", { name: "Save" }).click();
 
     await expect
-      .element(browserPage.getByText("it should be text of 1 to 200 characters", { exact: false }))
+      .element(browserPage.getByText("Description has a value the factory can't use."))
       .toBeVisible();
+    await expect
+      .element(browserPage.getByText("it should be text of 1 to 200 characters", { exact: false }))
+      .not.toBeInTheDocument();
     await expect.element(role).toHaveAttribute("aria-invalid", "true");
     await expect.element(role).toHaveValue("");
     expect(save).toHaveBeenCalledTimes(1);
@@ -133,22 +141,28 @@ describe("FactoryAgentsPanel", () => {
     const save = vi.fn<FactorySave>(async () => ({ kind: "written" }));
     await using screen = await renderPanel(FILES, save);
     await expect.element(screen.getByText("Coordinator · Runs Build")).toBeVisible();
-    await screen.getByRole("button", { name: "Remove agent" }).click();
+    await userEvent.keyboard("{Escape}");
+    // A yes to any confirmation, so only the refusal can keep the agent from being removed.
+    const confirm = vi.spyOn(window, "confirm").mockReturnValue(true);
+    await screen.getByRole("button", { name: "Actions for builder" }).click();
+    await browserPage.getByRole("menuitem", { name: "Remove" }).click();
+    expect(confirm).not.toHaveBeenCalled();
     expect(save).not.toHaveBeenCalled();
+    confirm.mockRestore();
   });
 
   it("picks the model with the app's model picker and writes it as the file's model", async () => {
     const save = vi.fn<FactorySave>(async () => ({ kind: "written" }));
-    await using screen = await renderPanel(FILES, save);
+    await using _screen = await renderPanel(FILES, save);
 
     await expect
-      .element(screen.getByRole("textbox", { name: "Provider instance" }))
+      .element(browserPage.getByRole("textbox", { name: "Provider instance" }))
       .not.toBeInTheDocument();
-    const picker = screen.getByRole("button", { name: "Model", exact: true });
+    const picker = browserPage.getByRole("button", { name: "Model", exact: true });
     await expect.element(picker).toHaveTextContent("The project's default");
     await picker.click();
     await browserPage.getByRole("option", { name: /Claude Sonnet 4\.6/ }).click();
-    await screen.getByRole("button", { name: "Save" }).click();
+    await browserPage.getByRole("button", { name: "Save" }).click();
 
     expect(save.mock.calls[0]?.[0]).toEqual([
       {
@@ -161,16 +175,16 @@ describe("FactoryAgentsPanel", () => {
 
   it("goes back to the project default by leaving the model out", async () => {
     const save = vi.fn<FactorySave>(async () => ({ kind: "written" }));
-    await using screen = await renderPanel(
+    await using _screen = await renderPanel(
       withBuilder("model:\n  instanceId: claudeAgent\n  model: claude-sonnet-4-6\n"),
       save,
     );
 
-    await screen.getByRole("button", { name: "Use the project default" }).click();
+    await browserPage.getByRole("button", { name: "Use the project default" }).click();
     await expect
-      .element(screen.getByRole("button", { name: "Model", exact: true }))
+      .element(browserPage.getByRole("button", { name: "Model", exact: true }))
       .toHaveTextContent("The project's default");
-    await screen.getByRole("button", { name: "Save" }).click();
+    await browserPage.getByRole("button", { name: "Save" }).click();
 
     expect(save.mock.calls[0]?.[0]).toEqual([
       {
@@ -183,11 +197,11 @@ describe("FactoryAgentsPanel", () => {
   it("keeps a model this instance does not list, shown as written", async () => {
     const save = vi.fn<FactorySave>(async () => ({ kind: "written" }));
     const front = "model:\n  instanceId: elsewhereAgent\n  model: mystery-model-9\n";
-    await using screen = await renderPanel(withBuilder(front), save);
+    await using _screen = await renderPanel(withBuilder(front), save);
 
-    await expect.element(screen.getByText("elsewhereAgent · mystery-model-9")).toBeVisible();
-    await expect.element(screen.getByText("Not available here")).toBeVisible();
-    await screen.getByRole("button", { name: "Save" }).click();
+    await expect.element(browserPage.getByText("elsewhereAgent · mystery-model-9")).toBeVisible();
+    await expect.element(browserPage.getByText("Not available here")).toBeVisible();
+    await browserPage.getByRole("button", { name: "Save" }).click();
 
     expect(save.mock.calls[0]?.[0]).toEqual([
       {

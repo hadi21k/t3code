@@ -1,0 +1,148 @@
+import { describe, expect, it } from "vite-plus/test";
+
+import {
+  editFactoryYaml,
+  readFactoryChecks,
+  readFactoryProject,
+  readFactoryWorkflow,
+} from "./factorySetupFile.ts";
+
+const PROJECT = `# Software Factory definition.
+format: 1
+workflow: default
+coordinator:
+  agent: coordinator
+permissions:
+  maxRuntimeMode: full-access
+runs:
+  autoStart: true        # tasks in Ready start on their own
+  backlogToReady: false
+defaults:
+  model:
+    instanceId: claudeAgent
+    model: claude-sonnet-5-5
+  timeout: 2 hours
+  skills: [acceptance-evidence]
+`;
+
+const WORKFLOW = `start: build
+limits:
+  maxIterations: 30  # coordinator turns per run
+  retries: 3
+stages:
+  build:
+    kind: agent
+    title: Build
+    agent: builder
+    next: [checks]
+  checks:
+    kind: check
+    title: Checks
+    check: project
+    next: [approve]
+    onFail: build
+  approve:
+    kind: gate
+    title: Approve before the pull request
+    enabled: false
+    next: [build]
+`;
+
+const CHECKS = `# The project's own commands.
+commands:
+  - name: tests
+    run: npm test
+    timeout: 20 minutes
+  - name: lint
+    run: npm run lint
+    required: false  # reported only
+    env:
+      CI: "1"
+`;
+
+describe("factorySetupFile", () => {
+  it("reads the project defaults, workflow and checks as fields", () => {
+    expect(readFactoryProject(PROJECT)).toEqual({
+      workflow: "default",
+      coordinator: "coordinator",
+      maxRuntimeMode: "full-access",
+      autoStart: true,
+      backlogToReady: false,
+      model: { instanceId: "claudeAgent", model: "claude-sonnet-5-5" },
+      timeout: "2 hours",
+      skills: ["acceptance-evidence"],
+    });
+    const workflow = readFactoryWorkflow(WORKFLOW);
+    expect(workflow.maxIterations).toBe(30);
+    expect(workflow.stages.map((stage) => [stage.name, stage.kind, stage.enabled])).toEqual([
+      ["build", "agent", true],
+      ["checks", "check", true],
+      ["approve", "gate", false],
+    ]);
+    expect(readFactoryChecks(CHECKS).commands).toEqual([
+      { name: "tests", run: "npm test", timeout: "20 minutes", required: true, env: {} },
+      { name: "lint", run: "npm run lint", timeout: "", required: false, env: { CI: "1" } },
+    ]);
+  });
+
+  it("changes one value in place and keeps every comment", () => {
+    const edited = editFactoryYaml(PROJECT, [{ path: ["runs", "backlogToReady"], value: true }]);
+    expect(edited).toContain("backlogToReady: true");
+    expect(edited).toContain("# Software Factory definition.");
+    expect(edited).toContain("# tasks in Ready start on their own");
+    expect(readFactoryProject(edited ?? "").backlogToReady).toBe(true);
+  });
+
+  it("adds, changes and removes check commands", () => {
+    const added = editFactoryYaml(CHECKS, [
+      {
+        path: ["commands", 2],
+        value: { name: "typecheck", run: "npm run typecheck", timeout: "10 minutes" },
+      },
+      { path: ["commands", 0, "run"], value: "npm run test" },
+    ]);
+    expect(readFactoryChecks(added ?? "").commands.map((command) => command.run)).toEqual([
+      "npm run test",
+      "npm run lint",
+      "npm run typecheck",
+    ]);
+    const removed = editFactoryYaml(added ?? "", [{ path: ["commands", 1], value: undefined }]);
+    expect(readFactoryChecks(removed ?? "").commands.map((command) => command.name)).toEqual([
+      "tests",
+      "typecheck",
+    ]);
+    expect(removed).toContain("# The project's own commands.");
+  });
+
+  it("writes a list of names on one line and leaves an unchanged file as it was", () => {
+    const edited = editFactoryYaml(WORKFLOW, [
+      { path: ["stages", "approve", "enabled"], value: true },
+      { path: ["stages", "build", "next"], value: ["checks", "approve"] },
+    ]);
+    expect(edited).toContain("next: [checks, approve]");
+    expect(editFactoryYaml(WORKFLOW, [{ path: ["start"], value: "build" }])).toBe(WORKFLOW);
+  });
+
+  it("refuses text that is not a YAML map", () => {
+    expect(editFactoryYaml("stages: [", [{ path: ["start"], value: "x" }])).toBeNull();
+  });
+
+  it("refuses an edit under a key that holds no map, instead of throwing", () => {
+    expect(editFactoryYaml("runs:\n", [{ path: ["runs", "autoStart"], value: false }])).toBeNull();
+    expect(
+      editFactoryYaml("coordinator: coordinator\n", [
+        { path: ["coordinator", "agent"], value: "builder" },
+      ]),
+    ).toBeNull();
+  });
+
+  it("edits one field of a check and keeps the fields and comments it does not show", () => {
+    const text = "commands:\n  - name: tests\n    run: npm test\n    cwd: packages/app  # sub\n";
+    const edited = editFactoryYaml(text, [
+      { path: ["commands", 0, "timeout"], value: "5 minutes" },
+      { path: ["commands", 0, "env"], value: undefined },
+    ]);
+    expect(edited).toContain("cwd: packages/app # sub");
+    expect(edited).toContain("timeout: 5 minutes");
+  });
+});

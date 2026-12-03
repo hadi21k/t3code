@@ -9,10 +9,28 @@ import { providerInstanceEntriesFor } from "~/providerInstances";
 import { EMPTY_SERVER_PROVIDERS, serverEnvironment } from "~/state/server";
 
 import { ProviderModelPicker } from "../chat/ProviderModelPicker";
+import { getDisplayModelName } from "../chat/providerIconUtils";
 import { SETTINGS_PICKER_TRIGGER_CLASSNAME, SettingResetButton } from "../settings/settingsLayout";
 import { Badge } from "../ui/badge";
 
 export type FactoryModelValue = { readonly instanceId: string; readonly model: string };
+
+/** A model's name as the picker shows it; a model this instance does not list stays as written. */
+export function useFactoryModelName(environmentId: EnvironmentId, projectId: ProjectId) {
+  const settings = useEnvironmentSettings(environmentId);
+  const providers =
+    useAtomValue(serverEnvironment.providersValueAtom(environmentId)) ?? EMPTY_SERVER_PROVIDERS;
+  const options = getCustomModelOptionsByInstance(settings, providers);
+  const entries = providerInstanceEntriesFor(providers, settings, projectId);
+  return (value: FactoryModelValue) => {
+    const option = (
+      options.get(value.instanceId as ProviderInstanceId) ??
+      options.get((entries[0]?.instanceId ?? "") as ProviderInstanceId) ??
+      []
+    ).find((candidate) => candidate.slug === value.model);
+    return option === undefined ? value.model : getDisplayModelName(option);
+  };
+}
 
 /**
  * The app's model picker over a factory model field. `null` means the field is left out, so the
@@ -27,6 +45,7 @@ export function FactoryModelPicker({
   resetLabel,
   ariaLabel,
   readOnly,
+  inRow = false,
   onChange,
 }: {
   readonly environmentId: EnvironmentId;
@@ -36,6 +55,8 @@ export function FactoryModelPicker({
   readonly resetLabel: string;
   readonly ariaLabel: string;
   readonly readOnly: boolean;
+  /** In a settings row, whose title carries the reset (`FactoryModelReset`), not the control. */
+  readonly inRow?: boolean;
   readonly onChange: (value: FactoryModelValue | null) => void;
 }) {
   const gt = useGT();
@@ -87,7 +108,7 @@ export function FactoryModelPicker({
           {gt("Not available here")}
         </Badge>
       ) : null}
-      {set && !readOnly ? (
+      {set && !readOnly && !inRow ? (
         <SettingResetButton
           ariaLabel={resetLabel}
           tooltip={gt("Back to: {choice}", { choice: emptyLabel })}
@@ -95,5 +116,31 @@ export function FactoryModelPicker({
         />
       ) : null}
     </div>
+  );
+}
+
+/** The reset a settings row shows beside its title when its model is set. */
+export function FactoryModelReset({
+  value,
+  emptyLabel,
+  resetLabel,
+  readOnly,
+  onReset,
+}: {
+  readonly value: FactoryModelValue | null;
+  readonly emptyLabel: string;
+  readonly resetLabel: string;
+  readonly readOnly: boolean;
+  readonly onReset: () => void;
+}) {
+  const gt = useGT();
+  const set = value !== null && (value.instanceId !== "" || value.model !== "");
+  if (!set || readOnly) return null;
+  return (
+    <SettingResetButton
+      ariaLabel={resetLabel}
+      tooltip={gt("Back to: {choice}", { choice: emptyLabel })}
+      onClick={onReset}
+    />
   );
 }
