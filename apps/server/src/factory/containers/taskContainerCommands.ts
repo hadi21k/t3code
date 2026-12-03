@@ -182,7 +182,7 @@ export const killArgs = (container: string, token: string): ReadonlyArray<string
   container,
   "/bin/sh",
   "-c",
-  `f=${AGENT_PIDS}/"$0"; [ -f "$f" ] && kill -KILL -- -"$(cat "$f")" 2>/dev/null; rm -f "$f"; exit 0`,
+  `f=${AGENT_PIDS}/"$0"; [ -f "$f" ] && kill -KILL -"$(cat "$f")" 2>/dev/null; rm -f "$f"; exit 0`,
   token,
 ];
 
@@ -249,7 +249,7 @@ export const reapArgs = (container: string, keep: ReadonlyArray<string>): Readon
   container,
   "/bin/sh",
   "-c",
-  `for f in ${AGENT_PIDS}/*; do [ -f "$f" ] || continue; t="\${f##*/}"; for k in "$@"; do [ "$k" = "$t" ] && continue 2; done; kill -KILL -- -"$(cat "$f")" 2>/dev/null; rm -f "$f"; done; exit 0`,
+  `for f in ${AGENT_PIDS}/*; do [ -f "$f" ] || continue; t="\${f##*/}"; for k in "$@"; do [ "$k" = "$t" ] && continue 2; done; kill -KILL -"$(cat "$f")" 2>/dev/null; rm -f "$f"; done; exit 0`,
   "t3-reap",
   ...keep,
 ];

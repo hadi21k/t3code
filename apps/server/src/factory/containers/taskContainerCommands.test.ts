@@ -1,3 +1,7 @@
+// @effect-diagnostics nodeBuiltinImport:off -- the stop scripts run against real process groups.
+import * as NodeChildProcess from "node:child_process";
+import * as NodeFS from "node:fs";
+
 import { assert, describe, it } from "@effect/vitest";
 
 import {
@@ -104,15 +108,40 @@ describe("a task's container", () => {
   it("stops an agent's whole process group by its token", () => {
     const args = killArgs("t3-factory-task-1", "claude-abc");
     assert.strictEqual(args[1], "t3-factory-task-1");
-    assert.include(args.at(-2) ?? "", 'kill -KILL -- -"$(cat "$f")"');
+    assert.include(args.at(-2) ?? "", 'kill -KILL -"$(cat "$f")"');
     assert.strictEqual(args.at(-1), "claude-abc");
+  });
+
+  it("stops a live process group with the image's own sh (dash)", () => {
+    const token = `stop-test-${process.pid}`;
+    const pidFile = `/tmp/t3-agents/${token}`;
+    NodeFS.mkdirSync("/tmp/t3-agents", { recursive: true });
+    // A group like an agent's: its leader's pid on file, a child in the same group.
+    NodeChildProcess.spawnSync("sh", [
+      "-c",
+      `setsid sh -c 'echo $$ > "$0"; sleep 300 & wait' "${pidFile}" >/dev/null 2>&1 & while [ ! -s "${pidFile}" ]; do :; done`,
+    ]);
+    const leader = Number(NodeFS.readFileSync(pidFile, "utf8").trim());
+    const alive = (pid: number) => {
+      try {
+        return !/^State:\s+Z/m.test(NodeFS.readFileSync(`/proc/${pid}/status`, "utf8"));
+      } catch {
+        return false;
+      }
+    };
+    assert.isTrue(alive(leader));
+    // What `docker exec <container>` would run: the shell and its script, here on this machine.
+    const [shell = "/bin/sh", ...script] = killArgs("unused", token).slice(2);
+    NodeChildProcess.spawnSync(shell, script);
+    assert.isFalse(alive(leader));
+    assert.isFalse(NodeFS.existsSync(pidFile));
   });
 
   it("stops what an earlier run of the server left behind, and keeps this run's agents", () => {
     const args = reapArgs("t3-factory-task-1", ["claude-abc", "check-def"]);
     assert.strictEqual(args[1], "t3-factory-task-1");
     assert.deepStrictEqual(args.slice(-3), ["t3-reap", "claude-abc", "check-def"]);
-    assert.include(args.at(-4) ?? "", 'kill -KILL -- -"$(cat "$f")"');
+    assert.include(args.at(-4) ?? "", 'kill -KILL -"$(cat "$f")"');
   });
 
   it("rules egress by the container's cgroup, as root on the engine's network", () => {
