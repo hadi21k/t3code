@@ -42,7 +42,7 @@ import {
 } from "./FactorySetupSections";
 import { FactorySetupTextButton } from "./FactorySetupTextDialog";
 import { factoryProblemArea, factoryProblemText } from "./factorySetup.logic";
-import { FactoryStarterButton } from "./FactoryStarterButton";
+import { FactoryStarterApproval, FactoryStarterButton } from "./FactoryStarterButton";
 import { factoryFailureToast } from "./factoryToast";
 import { FactoryWarningLine } from "./FactoryWarningLine";
 import { useFactoryEnvironmentIds } from "./useFactoryEnvironmentIds";
@@ -358,7 +358,15 @@ function FactorySetup({
             )}
           </div>
         )}
-        {!working && setupMissing && drafting ? (
+        {!working && setupMissing && data.starter?.state === "approval" ? (
+          <FactoryStarterApproval
+            environmentId={environmentId}
+            projectId={projectId}
+            offline={offline}
+            commands={data.starter.commands ?? []}
+            onAnswered={definition.refresh}
+          />
+        ) : !working && setupMissing && drafting ? (
           <Empty>
             <EmptyMedia variant="icon">
               <Spinner />

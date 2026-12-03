@@ -7,16 +7,22 @@
 
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
+import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
+
+import { isFactoryDockerImage } from "@t3tools/shared/factorySetupFile";
 
 import { step, workflow } from "../../workflows/workflow.ts";
 import type { AgentModel } from "../../workflows/WorkflowAgents.ts";
-import { agent } from "../../workflows/workflowAgent.ts";
+import { agent, ask } from "../../workflows/workflowAgent.ts";
 import type { StarterChecks } from "../factoryStarter.ts";
+import { runnableOn } from "./draftChecks.ts";
 import type { FactoryStepError } from "../run/FactoryStepPort.ts";
 import { factoryDeniedToolNames } from "../run/t3ToolPolicy.ts";
 
 export const FACTORY_STARTER_WORKFLOW = "factory-starter";
+/** The question a starter asks before it tries commands on an instance that is not sealed. */
+export const STARTER_QUESTION = "commands";
 
 export const StarterPayload = Schema.Struct({ projectId: Schema.String });
 export type StarterPayload = typeof StarterPayload.Type;
@@ -55,6 +61,11 @@ export interface StarterPrepared {
   /** The programs this instance has, and whether it has Docker for the rest (D37). */
   readonly tools: ReadonlyArray<string>;
   readonly docker: boolean;
+  /**
+   * The instance is sealed (D37): the checks are tried as drafted. Otherwise the owner approves
+   * their exact text first, as every check command on such an instance (ADR 0014).
+   */
+  readonly sealed: boolean;
   /** The model that drafts; null when the instance has none that can, and the draft stands. */
   readonly model: AgentModel | null;
 }
@@ -93,13 +104,25 @@ export class FactoryStarterPort extends Context.Service<
       p: StarterPayload,
       runId: string,
     ) => Effect.Effect<StarterPrepared, FactoryStepError>;
-    /** Runs each check once in the checkout, in order. */
+    /**
+     * Runs each check once in the checkout, in order; on a sealed instance a check that fails with
+     * the instance's own tools is tried again in its image.
+     */
     readonly tryChecks: (
       p: StarterPayload,
       runId: string,
       prepared: StarterPrepared,
       checks: ReadonlyArray<StarterCandidate>,
     ) => Effect.Effect<ReadonlyArray<StarterTried>, FactoryStepError>;
+    /** Shows the commands waiting for the owner's approval, or that the draft goes on. */
+    readonly awaiting: (
+      p: StarterPayload,
+      commands: ReadonlyArray<{
+        readonly name: string;
+        readonly run: string;
+        readonly source: string;
+      }> | null,
+    ) => Effect.Effect<void, FactoryStepError>;
     /** Stores the starter setup with the checks that passed. */
     readonly write: (
       p: StarterPayload,
@@ -186,7 +209,7 @@ export const candidatesOf = (draft: StarterDraft): ReadonlyArray<StarterCandidat
             : "30 minutes",
         source: check.source.trim().slice(0, 300) || "Drafted from the project's files",
         tool: check.tool,
-        image: check.image !== null && /^[\w./:@-]{1,200}$/.test(check.image) ? check.image : null,
+        image: check.image !== null && isFactoryDockerImage(check.image) ? check.image : null,
       },
     ];
   });
@@ -248,6 +271,49 @@ export const factoryStarter = (port: FactoryStarterPort["Service"]) =>
             if (named.length > 0) context = named;
           }
         }
+        // On an instance that is not sealed, nothing runs before the owner approves its text.
+        const runs = candidates.map((check) => ({
+          name: check.name,
+          run:
+            runnableOn(check, { tools: new Set(prepared.tools), docker: prepared.docker })?.run ??
+            check.run,
+          source: check.source,
+        }));
+        let approved = prepared.sealed || candidates.length === 0;
+        if (!approved) {
+          yield* step("awaiting", { returns: Schema.Void }, port.awaiting(payload, runs));
+          const answer = yield* ask(STARTER_QUESTION, {
+            title: `Try these ${runs.length} check commands once on ${prepared.base}?`,
+            kind: "commands",
+            choices: ["approve", "skip"],
+            data: { commands: runs },
+          });
+          approved = Option.isSome(answer) && answer.value.choice === "approve";
+          yield* step("resumed", { returns: Schema.Void }, port.awaiting(payload, null));
+        }
+        if (!approved) {
+          yield* step(
+            "write",
+            { returns: Schema.Void },
+            port.write(payload, {
+              checks: {
+                offered: candidates.map((check, index) => ({
+                  name: check.name,
+                  run: runs[index]!.run,
+                  timeout: check.timeout,
+                  source: check.source,
+                  ...(check.required === false ? { required: false as const } : {}),
+                  ...(check.env === undefined ? {} : { env: check.env }),
+                })),
+                failed: [],
+                base: prepared.base,
+                tried: false,
+              },
+              context,
+            }),
+          );
+          return;
+        }
         const tried = yield* step(
           "try",
           { returns: json<ReadonlyArray<StarterTried>>() },
@@ -277,7 +343,10 @@ export const factoryStarter = (port: FactoryStarterPort["Service"]) =>
         yield* step(
           "write",
           { returns: Schema.Void },
-          port.write(payload, { checks: { offered, failed, base: prepared.base }, context }),
+          port.write(payload, {
+            checks: { offered, failed, base: prepared.base, tried: true },
+            context,
+          }),
         );
       }),
   );

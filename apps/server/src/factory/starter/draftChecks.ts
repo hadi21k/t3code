@@ -5,7 +5,10 @@
  * anything being installed into the project.
  */
 
-import { factoryDockerRun as inDocker } from "@t3tools/shared/factorySetupFile";
+import {
+  factoryDockerRun as inDocker,
+  isFactoryDockerImage,
+} from "@t3tools/shared/factorySetupFile";
 import { parse as parseYaml } from "yaml";
 
 /** What the starter read from the project's base branch. */
@@ -288,6 +291,8 @@ function fromGitLab(facts: ProjectFacts): Array<DraftCheck> {
     if (runs.length === 0 || !runs.some((line) => CHECK_WORDS.test(line))) continue;
     const image =
       typeof job.image === "string" ? job.image : typeof doc.image === "string" ? doc.image : null;
+    // The repository writes this name; one that is not a plain image reference is not used.
+    const usable = image !== null && isFactoryDockerImage(image) ? image : null;
     const run = join(runs);
     const found = toolOf(run, {});
     checks.push({
@@ -296,7 +301,7 @@ function fromGitLab(facts: ProjectFacts): Array<DraftCheck> {
       timeout: "30 minutes",
       source: `From the GitLab CI job "${id}"`,
       tool: found.tool,
-      image: image ?? found.image,
+      image: usable ?? found.image,
     });
   }
   return checks;

@@ -231,7 +231,7 @@ describe("running a check where its tool is missing", () => {
   it("runs it in the tool's image, giving the files back to the instance's user", () => {
     const runnable = runnableOn(check, { tools: new Set(), docker: true });
     expect(runnable).toEqual({ run: inDocker("golang:1.22", "go test ./..."), inDocker: true });
-    expect(runnable?.run).toContain('-v "$PWD:$PWD" -w "$PWD" golang:1.22 sh -c');
+    expect(runnable?.run).toContain(`-v "$PWD:$PWD" -w "$PWD" 'golang:1.22' sh -c`);
     expect(runnable?.run).toContain('chown -R "$FACTORY_OWNER" "$PWD"');
   });
 

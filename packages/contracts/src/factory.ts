@@ -860,9 +860,15 @@ export const FactoryDefinitionReadResult = Schema.Struct({
    */
   starter: Schema.optionalKey(
     Schema.Struct({
-      state: Schema.Literals(["drafting", "done", "failed"]),
+      state: Schema.Literals(["drafting", "approval", "done", "failed"]),
       startedAt: Schema.String,
       failed: Schema.Array(Schema.Struct({ name: Schema.String, source: Schema.String })),
+      /** While `approval`: the exact commands it will run once on the base branch. */
+      commands: Schema.optionalKey(
+        Schema.Array(
+          Schema.Struct({ name: Schema.String, run: Schema.String, source: Schema.String }),
+        ),
+      ),
     }),
   ),
   /** What this project's agents keep for the agents after them (D55). Absent from older servers. */
@@ -901,7 +907,14 @@ export const FactoryDefinitionSaveResult = Schema.Struct({
 export type FactoryDefinitionSaveResult = typeof FactoryDefinitionSaveResult.Type;
 
 /** Stores a starter setup for a project that has none; refused once it has one. */
-export const FactoryDefinitionStarterInput = Command({ projectId: ProjectId });
+export const FactoryDefinitionStarterInput = Command({
+  projectId: ProjectId,
+  /**
+   * The owner's answer to a draft waiting to try its commands (ADR 0014): try them, or store the
+   * setup without trying them. Absent, a new draft starts.
+   */
+  answer: Schema.optionalKey(Schema.Literals(["approve", "skip"])),
+});
 export type FactoryDefinitionStarterInput = typeof FactoryDefinitionStarterInput.Type;
 
 export const FactoryDefinitionHistoryInput = Schema.Struct({ projectId: ProjectId });

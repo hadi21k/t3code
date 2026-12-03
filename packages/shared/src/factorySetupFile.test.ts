@@ -171,5 +171,7 @@ describe("a check run in a tool's Docker image", () => {
     expect(factoryDockerRunOf(wrapped)).toEqual({ image: "python:3.12", run });
     expect(factoryDockerRunOf("go test ./...")).toBeNull();
     expect(factoryDockerRunOf(`${wrapped} && rm -rf /`)).toBeNull();
+    expect(() => factoryDockerRun("alpine; id > /tmp/x #", "true")).toThrow();
+    expect(() => factoryDockerRun("--privileged", "true")).toThrow();
   });
 });

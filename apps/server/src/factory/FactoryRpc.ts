@@ -55,7 +55,7 @@ import {
 import * as FactoryDefinitions from "./FactoryDefinitions.ts";
 import * as FactoryStore from "./FactoryStore.ts";
 import { cleanEntries } from "./knowledge.ts";
-import { FACTORY_STARTER_WORKFLOW } from "./starter/factoryStarterRun.ts";
+import { FACTORY_STARTER_WORKFLOW, STARTER_QUESTION } from "./starter/factoryStarterRun.ts";
 import * as Workflows from "../workflows/Workflows.ts";
 import * as FactoryTaskFiles from "./FactoryTaskFiles.ts";
 import * as FactoryTasks from "./FactoryTasks.ts";
@@ -108,6 +108,7 @@ export class FactoryRpc extends Context.Service<
     ) => Effect.Effect<FactoryDefinitionSaveResult, FactoryRequestError>;
     readonly createStarter: (
       input: FactoryDefinitionStarterInput,
+      session: FactoryTasks.FactorySession,
     ) => Effect.Effect<FactoryDefinitionSaveResult, FactoryRequestError>;
     readonly definitionHistory: (input: {
       readonly projectId: ProjectId;
@@ -442,6 +443,7 @@ const make = Effect.gen(function* () {
                 state: starter.value.state,
                 startedAt: starter.value.startedAt,
                 failed: starter.value.failed,
+                ...(starter.value.state === "approval" ? { commands: starter.value.commands } : {}),
               },
             }),
       };
@@ -461,8 +463,37 @@ const make = Effect.gen(function* () {
       );
     }),
     // The setup appears when the draft ends (D55); a second request while it drafts joins it.
-    createStarter: Effect.fn("FactoryRpc.createStarter")(function* (input) {
+    createStarter: Effect.fn("FactoryRpc.createStarter")(function* (input, session) {
       const location = yield* readableSetup(input.projectId);
+      if (input.answer !== undefined) {
+        const waiting = yield* orDieOnStore(store.starter(input.projectId));
+        if (
+          Option.isNone(waiting) ||
+          waiting.value.state !== "approval" ||
+          waiting.value.runId === null
+        )
+          return yield* new FactoryRequestError({
+            reason: "stale",
+            message: "This draft is no longer waiting for an answer. Reload to see where it is.",
+          });
+        yield* workflows
+          .answer(
+            waiting.value.runId,
+            STARTER_QUESTION,
+            { choice: input.answer },
+            { label: "you", sessionId: session.sessionId },
+          )
+          .pipe(Effect.orDie);
+        return {
+          sequence: 0,
+          replayed: false,
+          written: false,
+          drafting: true,
+          problems: [],
+          current: null,
+          setupHash: "",
+        };
+      }
       const read = yield* orDieOnStore(definitions.read(location));
       if (read.current !== null)
         return yield* new FactoryRequestError({

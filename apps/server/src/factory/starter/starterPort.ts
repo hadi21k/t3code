@@ -246,6 +246,7 @@ export const layer = Layer.effect(
           drafted,
           guides: GUIDES.filter((file) => names.has(file)),
           keepDraft: scripts !== null,
+          sealed,
           tools: tools.filter((tool) => tool !== "docker"),
           docker: tools.includes("docker"),
           model: capable ? DRAFTING_MODEL : null,
@@ -292,6 +293,8 @@ export const layer = Layer.effect(
           if (
             (output.timedOut || Number(output.code ?? 1) !== 0) &&
             !runnable.inDocker &&
+            // Only a sealed instance runs a text the owner has not seen (D37, ADR 0014).
+            prepared.sealed &&
             prepared.docker &&
             check.image !== null
           ) {
@@ -312,6 +315,14 @@ export const layer = Layer.effect(
           });
         }
         return results;
+      }),
+      awaiting: Effect.fn("FactoryStarterPort.awaiting")(function* (p, commands) {
+        yield* store
+          .setStarter(
+            ProjectId.make(p.projectId),
+            commands === null ? { kind: "resumed" } : { kind: "approval", commands },
+          )
+          .pipe(Effect.mapError(failed("record the draft")));
       }),
       write: Effect.fn("FactoryStarterPort.write")(function* (p, input) {
         const root = yield* rootOf(p.projectId);

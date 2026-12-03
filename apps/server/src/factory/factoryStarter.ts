@@ -47,8 +47,10 @@ export interface StarterChecks {
     readonly source: string;
     readonly why: string;
   }>;
-  /** The branch and commit they were tried on. */
+  /** The branch and commit they were tried on, or would have been. */
   readonly base: string;
+  /** False when the owner stored them without trying them first. */
+  readonly tried?: boolean;
 }
 
 const ENV_EXAMPLES = [
@@ -342,7 +344,7 @@ const checksFile = (project: FactoryStarterProject): string | null => {
   if (checks.offered.length === 0) return null;
   return [
     "# The project's own verification commands, run in each task's worktree. Each one was",
-    `# taken from the project's files${checks.base === "" ? "" : ` and passed on ${checks.base}`}; its source says where`,
+    `# taken from the project's files${checks.base === "" ? "" : checks.tried === false ? ` and not tried yet on ${checks.base}` : ` and passed on ${checks.base}`}; its source says where`,
     "# it came from. Review them before the first run: a changed command list asks you to approve",
     "# its exact text on the first run that uses it, except on a sealed instance, where it runs as",
     "# written and the task says so.",

@@ -223,9 +223,14 @@ const DOCKER_SUFFIX = '\nstatus=$?\nchown -R "$FACTORY_OWNER" "$PWD"\nexit $stat
  * (D37, D55). Nothing is installed into the project or onto the instance.
  */
 export function factoryDockerRun(image: string, run: string): string {
+  if (!isFactoryDockerImage(image)) throw new Error(`Not a Docker image name: ${image}`);
   const script = `${run}${DOCKER_SUFFIX}`;
-  return `${DOCKER_PREFIX}${image} sh -c '${script.replaceAll("'", `'\\''`)}'`;
+  return `${DOCKER_PREFIX}'${image}' sh -c '${script.replaceAll("'", `'\\''`)}'`;
 }
+
+/** An image reference a check may run in: a name, tag or digest, never a shell word or option. */
+export const isFactoryDockerImage = (text: string) =>
+  /^[a-z0-9][a-z0-9._/:@-]{0,199}$/i.test(text) && !text.includes("..");
 
 /** The image and the project's own command of a check `factoryDockerRun` wrote; null otherwise. */
 export function factoryDockerRunOf(
@@ -233,7 +238,7 @@ export function factoryDockerRunOf(
 ): { readonly image: string; readonly run: string } | null {
   if (!text.startsWith(DOCKER_PREFIX)) return null;
   const rest = text.slice(DOCKER_PREFIX.length);
-  const match = /^(\S+) sh -c '([\s\S]*)'$/.exec(rest);
+  const match = /^'([^']+)' sh -c '([\s\S]*)'$/.exec(rest);
   if (match === null) return null;
   const script = match[2]!.replaceAll(`'\\''`, "'");
   if (!script.endsWith(DOCKER_SUFFIX)) return null;

@@ -60,6 +60,19 @@ describe("factory starter", () => {
     expect(checks).toContain('    run: "go vet ./... && go test ./..."');
     expect(checks).toContain(`    source: "From the CI workflow \\"CI\\", job \\"test\\""`);
     expect(checks).toContain("# - lint (From the Makefile's lint target): It exited with 2.");
+    const untried = factoryStarterFiles({
+      packageJson: null,
+      rootFiles: new Set(["go.mod"]),
+      checks: {
+        offered: [
+          { name: "test", run: "go test ./...", timeout: "30 minutes", source: "From go.mod" },
+        ],
+        failed: [],
+        base: "main at 1a2b3c4",
+        tried: false,
+      },
+    }).find((file) => file.path === "checks/project.yaml")!.content;
+    expect(untried).toContain("not tried yet on main at 1a2b3c4");
     expect(files.find((file) => file.path === "factory.yaml")!.content).toContain(
       "context: [README.md]",
     );

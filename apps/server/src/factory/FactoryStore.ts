@@ -243,10 +243,11 @@ export class FactoryStore extends Context.Service<
     readonly starter: (projectId: ProjectId) => Effect.Effect<
       Option.Option<{
         readonly runId: string | null;
-        readonly state: "drafting" | "done" | "failed";
+        readonly state: "drafting" | "approval" | "done" | "failed";
         readonly reason: string | null;
         readonly startedAt: string;
         readonly failed: ReadonlyArray<{ readonly name: string; readonly source: string }>;
+        readonly commands: ReadonlyArray<StarterCommand>;
       }>,
       FactoryStoreError
     >;
@@ -259,6 +260,8 @@ export class FactoryStore extends Context.Service<
       projectId: ProjectId,
       change:
         | { readonly kind: "run"; readonly runId: string }
+        | { readonly kind: "approval"; readonly commands: ReadonlyArray<StarterCommand> }
+        | { readonly kind: "resumed" }
         | {
             readonly kind: "tried";
             readonly failed: ReadonlyArray<{ readonly name: string; readonly source: string }>;
@@ -520,6 +523,19 @@ const decodeFailedList = Schema.decodeUnknownOption(
   ),
 );
 const decodeFailed = (text: string) => Option.getOrElse(decodeFailedList(text), () => []);
+
+/** A check command a starter waits to try until the owner approves its text. */
+export interface StarterCommand {
+  readonly name: string;
+  readonly run: string;
+  readonly source: string;
+}
+const decodeCommandList = Schema.decodeUnknownOption(
+  Schema.fromJsonString(
+    Schema.Array(Schema.Struct({ name: Schema.String, run: Schema.String, source: Schema.String })),
+  ),
+);
+const decodeCommands = (text: string) => Option.getOrElse(decodeCommandList(text), () => []);
 /** A source the store cannot read is shown as the owner's: the entry is kept either way. */
 const decodeKnowledgeSource = (text: string): FactoryKnowledgeSource =>
   Option.getOrElse(decodeSource(text), () => ({ kind: "owner" as const }));
@@ -808,11 +824,12 @@ const make = Effect.gen(function* () {
         "read the starter's draft",
         sql<{
           readonly run_id: string | null;
-          readonly state: "drafting" | "done" | "failed";
+          readonly state: "drafting" | "approval" | "done" | "failed";
           readonly reason: string | null;
           readonly started_at: string;
           readonly failed_json: string;
-        }>`SELECT run_id, state, reason, started_at, failed_json FROM factory_starters WHERE project_id = ${projectId}`.pipe(
+          readonly commands_json: string;
+        }>`SELECT run_id, state, reason, started_at, failed_json, commands_json FROM factory_starters WHERE project_id = ${projectId}`.pipe(
           Effect.map((rows) =>
             Option.map(Option.fromNullishOr(rows[0]), (row) => ({
               runId: row.run_id,
@@ -820,6 +837,7 @@ const make = Effect.gen(function* () {
               reason: row.reason,
               startedAt: row.started_at,
               failed: decodeFailed(row.failed_json),
+              commands: decodeCommands(row.commands_json),
             })),
           ),
         ),
@@ -835,8 +853,8 @@ const make = Effect.gen(function* () {
             INSERT INTO factory_starters (project_id, state, started_at)
             VALUES (${projectId}, 'drafting', ${at})
             ON CONFLICT (project_id) DO UPDATE SET run_id = NULL, state = 'drafting',
-              reason = NULL, failed_json = '[]', started_at = excluded.started_at, ended_at = NULL
-            WHERE factory_starters.state <> 'drafting'
+              reason = NULL, failed_json = '[]', commands_json = '[]', started_at = excluded.started_at, ended_at = NULL
+            WHERE factory_starters.state NOT IN ('drafting', 'approval')
             RETURNING project_id
           `;
           return rows.length > 0;
@@ -851,6 +869,10 @@ const make = Effect.gen(function* () {
           const at = yield* nowIso;
           if (change.kind === "run")
             yield* sql`UPDATE factory_starters SET run_id = ${change.runId} WHERE project_id = ${projectId}`;
+          else if (change.kind === "approval")
+            yield* sql`UPDATE factory_starters SET state = 'approval', commands_json = ${jsonText(change.commands)} WHERE project_id = ${projectId}`;
+          else if (change.kind === "resumed")
+            yield* sql`UPDATE factory_starters SET state = 'drafting', commands_json = '[]' WHERE project_id = ${projectId}`;
           else if (change.kind === "tried")
             yield* sql`UPDATE factory_starters SET failed_json = ${jsonText(change.failed)} WHERE project_id = ${projectId}`;
           else

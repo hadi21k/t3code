@@ -1,9 +1,11 @@
 import { useAtomValue } from "@effect/atom-react";
 import type { EnvironmentId, ProjectId } from "@t3tools/contracts";
 import { squashAtomCommandFailure } from "@t3tools/client-runtime/state/runtime";
+import { factoryDockerRunOf } from "@t3tools/shared/factorySetupFile";
 import { T, useGT, useMessages } from "gt-react";
 import { useState } from "react";
 
+import { SettingsRow, SettingsSection } from "~/components/settings/settingsLayout";
 import { Button } from "~/components/ui/button";
 import { Spinner } from "~/components/ui/spinner";
 import { toastManager } from "~/components/ui/toast";
@@ -104,5 +106,95 @@ export function FactoryStarterButton({
       {busy ? <Spinner size="sm" /> : null}
       <T>Create a starter setup</T>
     </Button>
+  );
+}
+
+/**
+ * A starter's drafted commands, waiting for the owner before they run once on the base branch.
+ * An instance that is not sealed runs no command whose text the owner has not seen (ADR 0014).
+ */
+export function FactoryStarterApproval({
+  environmentId,
+  projectId,
+  offline,
+  commands,
+  onAnswered,
+}: {
+  readonly environmentId: EnvironmentId;
+  readonly projectId: ProjectId;
+  readonly offline: boolean;
+  readonly commands: ReadonlyArray<{
+    readonly name: string;
+    readonly run: string;
+    readonly source: string;
+  }>;
+  readonly onAnswered: () => void;
+}) {
+  const gt = useGT();
+  const allowed = useAtomValue(factory.createStarter.permissionAtom(environmentId));
+  const answerStarter = useAtomCommand(factory.createStarter, {
+    label: "factory answer starter",
+    reportFailure: false,
+  });
+  const [busy, setBusy] = useState<"approve" | "skip" | null>(null);
+  const answer = async (choice: "approve" | "skip") => {
+    setBusy(choice);
+    const result = await answerStarter({
+      environmentId,
+      input: { requestId: newFactoryRequestId(), projectId, answer: choice },
+    });
+    setBusy(null);
+    if (result._tag === "Failure") {
+      factoryFailureToast(gt("Could not answer the starter"), result);
+    }
+    onAnswered();
+  };
+  const disabled = offline || !allowed || busy !== null;
+  return (
+    <SettingsSection
+      title={gt("Checks to try")}
+      headerAction={
+        <div className="flex items-center gap-1">
+          <Button
+            size="xs"
+            variant="ghost-muted"
+            disabled={disabled}
+            onClick={() => void answer("skip")}
+          >
+            {busy === "skip" ? <Spinner size="sm" /> : null}
+            <T>Save without trying</T>
+          </Button>
+          <Button size="xs" disabled={disabled} onClick={() => void answer("approve")}>
+            {busy === "approve" ? <Spinner size="sm" /> : null}
+            <T>Try them</T>
+          </Button>
+        </div>
+      }
+    >
+      <SettingsRow
+        title={gt("The starter found these checks in the project's own files")}
+        description={gt(
+          "Each one runs once, as written, on the project's base branch on this server. Only the ones that pass are offered. Save without trying keeps them all; every task then asks you before it runs them.",
+        )}
+      />
+      {commands.map((command) => {
+        const docker = factoryDockerRunOf(command.run);
+        return (
+          <SettingsRow
+            key={command.name}
+            title={command.name}
+            description={
+              <>
+                <span className="break-all font-mono">{command.run}</span>
+                <span className="mt-0.5 block">{command.source}</span>
+              </>
+            }
+            status={
+              docker === null ? undefined : gt("Runs in Docker: {image}", { image: docker.image })
+            }
+          />
+        );
+      })}
+    </SettingsSection>
   );
 }

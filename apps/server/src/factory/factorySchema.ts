@@ -487,10 +487,12 @@ const step007FactoryAnyProject = Effect.gen(function* () {
     CREATE TABLE factory_starters (
       project_id TEXT PRIMARY KEY REFERENCES factory_projects(project_id) ON DELETE CASCADE,
       run_id TEXT,
-      state TEXT NOT NULL CHECK (state IN ('drafting', 'done', 'failed')),
+      state TEXT NOT NULL CHECK (state IN ('drafting', 'approval', 'done', 'failed')),
       reason TEXT,
       -- The checks the project named that failed on its base branch, by name and source.
       failed_json TEXT NOT NULL DEFAULT '[]' CHECK (json_valid(failed_json)),
+      -- The commands waiting for the owner's approval before they are tried.
+      commands_json TEXT NOT NULL DEFAULT '[]' CHECK (json_valid(commands_json)),
       started_at TEXT NOT NULL,
       ended_at TEXT
     ) WITHOUT ROWID
