@@ -115,6 +115,8 @@ apps/web/src/components/settings/ScheduledTasksSettings.tsx
 apps/web/src/components/settings/SettingsSidebarNav.tsx
 
 # Factory run record: the read-only `t3 factory query` command, and the factory's reports page
-# built from the Usage page's metric
+# built from the Usage page's metric (moved to its own module) and share bar (which can show
+# labels people wrote as they are)
 apps/server/src/binCli.ts
 apps/web/src/components/usage/UsagePage.tsx
+apps/web/src/components/usage/UsageShareBar.tsx
