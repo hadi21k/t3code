@@ -181,6 +181,13 @@ describe("a task's Docker socket", () => {
         { network: mine, connecting: mine },
       ).allow,
     );
+    // Letters the engine folds into ASCII (`ſ` is `s`) are no way around it either.
+    assert.isFalse(
+      check("POST", "/containers/create", {
+        Image: "alpine",
+        Hoſtconfig: { Privileged: true },
+      }).allow,
+    );
   });
 
   it("refuses a privileged exec, and names of another task's in a new container", () => {
@@ -224,6 +231,13 @@ describe("a task's Docker socket", () => {
         Options: { "com.docker.network.bridge.name": "br-other" },
       }).allow,
     );
+    // Ordinary Compose driver options stay open.
+    assert.isTrue(
+      check("POST", "/networks/create", {
+        Name: "n",
+        Options: { "com.docker.network.driver.mtu": "1400" },
+      }).allow,
+    );
   });
 
   it("leaves the task containers' image alone", () => {
@@ -232,6 +246,7 @@ describe("a task's Docker socket", () => {
     );
     assert.isFalse(check("POST", "/build?t=registry.example/t3code-server:sha-1").allow);
     assert.isFalse(check("DELETE", "/images/registry.example/t3code-server:sha-1").allow);
+    assert.isFalse(check("POST", "/images/load").allow);
     assert.isTrue(check("POST", "/images/app/tag?repo=app&tag=v2").allow);
     assert.isTrue(check("POST", "/build?t=app:dev").allow);
   });

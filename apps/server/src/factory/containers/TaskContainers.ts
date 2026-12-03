@@ -47,9 +47,31 @@ const homeConfig = Config.String("HOME").pipe(Config.withDefault("/data/home"));
 /** What a task's own home gets from the server's: its logins and config, never its Claude folder. */
 const HOME_COPIES = [".gitconfig", ".config/git", ".config/gh", ".ssh", ".claude.json"];
 /** Parts of the shared Claude folder every session obeys or runs: read-only in a task. */
-const CLAUDE_READ_ONLY = ["plugins", "agents", "skills", "commands", "output-styles", "hooks"];
+const CLAUDE_READ_ONLY = [
+  "plugins",
+  "agents",
+  "skills",
+  "commands",
+  "output-styles",
+  "hooks",
+  "rules",
+  "workflows",
+];
 /** Parts of it each session writes and others read back: the task's own copy. */
-const CLAUDE_PER_TASK = ["shell-snapshots", "session-env", "todos", "ide", "statsig", "projects"];
+const CLAUDE_PER_TASK = [
+  "shell-snapshots",
+  "session-env",
+  "todos",
+  "ide",
+  "statsig",
+  "projects",
+  "file-history",
+  "plans",
+  "paste-cache",
+  "debug",
+];
+/** Files of it that are the same: every prompt typed, kept for the task alone. */
+const CLAUDE_PER_TASK_FILES = ["history.jsonl"];
 
 /** The folder Claude keeps a working folder's sessions in, under its `projects`. */
 const claudeProjectOf = (folder: string) => folder.replaceAll(/[^A-Za-z0-9]/g, "-");
@@ -147,9 +169,27 @@ export const layer = Layer.effect(
      * decides what later containers and network rules run.
      */
     const pinned = yield* Ref.make<string | null>(null);
+    // Kept on the server's volume, out of tasks' reach, so a restart does not read the tag again.
+    const pinFile = path.join(factoryHome, "task-image");
     const imageId = Effect.gen(function* () {
       const known = yield* Ref.get(pinned);
       if (known !== null) return known;
+      // Two lines: the configured image, then the engine id it had when first used.
+      const [keptImage, keptId] = (yield* fileSystem
+        .readFileString(pinFile)
+        .pipe(Effect.orElseSucceed(() => ""))).split("\n");
+      const kept = { image: keptImage, id: keptId };
+      if (
+        kept.image === taskImage &&
+        typeof kept.id === "string" &&
+        kept.id.startsWith("sha256:")
+      ) {
+        const still = yield* docker(["image", "inspect", "--format", "{{.Id}}", kept.id]);
+        if (Number(still.code ?? 1) === 0) {
+          yield* Ref.set(pinned, kept.id);
+          return kept.id;
+        }
+      }
       const inspectId = docker(["image", "inspect", "--format", "{{.Id}}", taskImage]);
       let found = yield* inspectId;
       if (Number(found.code ?? 1) !== 0) {
@@ -168,6 +208,12 @@ export const layer = Layer.effect(
         });
       }
       yield* Ref.set(pinned, id);
+      yield* fileSystem
+        .makeDirectory(factoryHome, { recursive: true })
+        .pipe(
+          Effect.andThen(fileSystem.writeFileString(pinFile, `${taskImage}\n${id}\n`)),
+          Effect.ignore,
+        );
       return id;
     });
     const tokens = new Map<string, OutboundOwner>();
@@ -314,12 +360,18 @@ export const layer = Layer.effect(
         yield* fileSystem.makeDirectory(path.join(claude, folder), { recursive: true });
         overlays.push({ source: path.join(claude, folder), target: folder, mode: "ro" });
       }
-      if (yield* exists(path.join(claude, "CLAUDE.md"))) {
-        overlays.push({ source: path.join(claude, "CLAUDE.md"), target: "CLAUDE.md", mode: "ro" });
+      // Every session reads it; an empty one is the same as none, and a task cannot add one.
+      if (!(yield* exists(path.join(claude, "CLAUDE.md")))) {
+        yield* fileSystem.writeFileString(path.join(claude, "CLAUDE.md"), "");
       }
+      overlays.push({ source: path.join(claude, "CLAUDE.md"), target: "CLAUDE.md", mode: "ro" });
       for (const folder of CLAUDE_PER_TASK) {
         yield* fileSystem.makeDirectory(path.join(ownClaude, folder), { recursive: true });
         overlays.push({ source: path.join(ownClaude, folder), target: folder, mode: "rw" });
+      }
+      for (const file of CLAUDE_PER_TASK_FILES) {
+        yield* fileSystem.writeFileString(path.join(ownClaude, file), "");
+        overlays.push({ source: path.join(ownClaude, file), target: file, mode: "rw" });
       }
       // Only the task's own sessions are shared, for the server to resume and read them.
       const sessions = path.join(claude, "projects", claudeProjectOf(worktree));

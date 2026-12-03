@@ -83,14 +83,15 @@ const splitByWriteAccess = Effect.fn("FactoryForge.splitByWriteAccess")(function
 });
 
 /**
- * GitHub's own answer for a commenter, or null when it could not be read. On another forge there
- * is no answer to ask for: the comment is shown and not acted on.
+ * GitHub's own answer for a commenter, or null when it could not be read. A pull request that is
+ * not GitHub's (its address has no `/pull/`) has no answer to ask for: the comment is shown and not
+ * acted on. GitHub on another host is asked there.
  */
 const gitHubWriteAccess =
   (runner: ProcessRunner["Service"]) =>
-  (host: string | undefined, repository: string) =>
+  (host: string | undefined, repository: string, gitHub: boolean) =>
   (login: string) =>
-    host !== undefined && host !== "github.com"
+    !gitHub
       ? Effect.succeed<boolean | null>(false)
       : runner
           .run({
@@ -209,7 +210,10 @@ export const layer = Layer.effect(
         );
         return {
           state: detail.state,
-          ...(yield* splitByWriteAccess(fresh, canWrite(ref.host, ref.repository))),
+          ...(yield* splitByWriteAccess(
+            fresh,
+            canWrite(ref.host, ref.repository, pullRequest.url.includes("/pull/")),
+          )),
         };
       }),
     });
@@ -347,7 +351,7 @@ export const layerFake = (file: string | null) =>
               found.comments.filter((comment) => !known.has(comment.id)),
               state.repository === undefined
                 ? (login) => Effect.succeed(!readers.has(login))
-                : gitHubWriteAccess(runner)(undefined, state.repository),
+                : gitHubWriteAccess(runner)(undefined, state.repository, true),
             )),
           };
         }),

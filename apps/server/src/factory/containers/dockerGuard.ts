@@ -139,7 +139,9 @@ export const routeOf = (method: string, url: string): DockerRoute => {
     if (query.has("fromSrc")) return refuseRoute("an import from a URL");
     return { kind: "image-name", names: [query.get("fromImage") ?? ""] };
   }
-  if (is("POST", /^\/images\/(load|prune)$/)) return { kind: "open" };
+  // A loaded archive names its own tags, the task containers' image's among them if it likes.
+  if (is("POST", /^\/images\/load$/)) return refuseRoute("loading image archives");
+  if (is("POST", /^\/images\/prune$/)) return { kind: "open" };
   const tag = match(new RegExp(`^/images/${NAME}/tag$`));
   if (tag !== null && method === "POST") {
     return { kind: "image-name", names: [query.get("repo") ?? ""] };
@@ -302,6 +304,8 @@ const oddSpelling = (value: unknown): string | null => {
   const seen = new Set<string>();
   for (const [key, inner] of Object.entries(value as Json)) {
     const lower = key.toLowerCase();
+    // The engine folds some non-ASCII letters into ASCII ones (`ſ` is `s`); none belong in a field.
+    if (!/^[\x20-\x7e]*$/.test(key)) return key;
     if (seen.has(lower)) return key;
     seen.add(lower);
     const checked = CHECKED_BY_LOWER.get(lower);
@@ -497,7 +501,7 @@ const checkNetworkCreate = (rules: DockerGuardRules, body: Json): DockerVerdict 
     return refuse(`the network driver ${body.Driver}`);
   }
   // A bridge of its own choosing could be another network's.
-  if (Object.keys(objectOf(body.Options)).some((key) => key.startsWith("com.docker.network."))) {
+  if (Object.keys(objectOf(body.Options)).includes("com.docker.network.bridge.name")) {
     return refuse("the engine's network options");
   }
   return {
@@ -507,7 +511,12 @@ const checkNetworkCreate = (rules: DockerGuardRules, body: Json): DockerVerdict 
 };
 
 /** An image name without its tag or digest. */
-const repositoryOf = (name: string) => name.replace(/@.*$/, "").replace(/:[^:/]*$/, "");
+const repositoryOf = (name: string) =>
+  name
+    .replace(/@.*$/, "")
+    .replace(/:[^:/]*$/, "")
+    .replace(/^(docker\.io|index\.docker\.io)\//, "")
+    .replace(/^library\//, "");
 
 /** The request path with the object it names replaced by the engine's id for it. */
 const onIdOf = (url: string, collection: string, id: string) => {
@@ -709,14 +718,18 @@ export const serveDockerGuard = (input: {
     const route = routeOf(method, url);
     const owned = await ownership(route, body);
     const verdict = checkDockerRequest(input.rules, { method, url, body }, route, owned);
-    // A volume a new container names that no one made yet is made now, as the task's.
+    // A volume a new container names that no one made yet is made now, as the task's, and the
+    // create goes on only once the engine says it is the task's (another may have won the name).
     if (verdict.allow && route.kind === "create-container") {
       for (const [name, found] of owned.volumes ?? []) {
-        if (found === null) {
-          await engineCall("POST", "/volumes/create", {
-            Name: name,
-            Labels: { [TASK_LABEL]: input.rules.taskId },
-          });
+        if (found !== null) continue;
+        await engineCall("POST", "/volumes/create", {
+          Name: name,
+          Labels: { [TASK_LABEL]: input.rules.taskId },
+        });
+        const made = await inspect("volumes", name);
+        if (made?.task !== input.rules.taskId) {
+          return { route, verdict: refuse("a volume another task made") };
         }
       }
     }
