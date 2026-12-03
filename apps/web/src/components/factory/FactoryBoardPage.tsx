@@ -19,18 +19,23 @@ import {
 } from "@t3tools/contracts";
 import { Link, useNavigate } from "@tanstack/react-router";
 import {
+  CircleCheckBigIcon,
+  CircleDashedIcon,
+  CirclePlayIcon,
   EllipsisIcon,
-  FactoryIcon,
+  HandIcon,
+  InboxIcon,
   ListFilterIcon,
   PlusIcon,
   SlidersHorizontalIcon,
-  TriangleAlertIcon,
+  SquareKanbanIcon,
+  type LucideIcon,
 } from "lucide-react";
 import { T, useGT, useMessages, Var } from "gt-react";
 import { useState } from "react";
 
+import { PullRequestGlyph } from "~/components/pullRequest/pullRequestIcons";
 import { PullRequestSearchInput } from "~/components/pullRequest/PullRequestListFilters";
-import { Alert, AlertAction, AlertDescription, AlertTitle } from "~/components/ui/alert";
 import { Button } from "~/components/ui/button";
 import {
   Empty,
@@ -46,27 +51,24 @@ import { Skeleton } from "~/components/ui/skeleton";
 import { toastManager } from "~/components/ui/toast";
 import { Tooltip, TooltipPopup, TooltipTrigger } from "~/components/ui/tooltip";
 import { PullRequestCompactFilterMenu } from "~/components/pullRequest/PullRequestCompactFilterMenu";
-import { useClientSettings } from "~/hooks/useSettings";
-import { m } from "~/i18n/messages";
 import { cn } from "~/lib/utils";
 import { factory } from "~/state/factory";
-import { useEnvironmentQuery } from "~/state/query";
 import { useAtomCommand } from "~/state/use-atom-command";
-import { formatDayAwareTimestamp } from "~/timestampFormat";
 
 import { FactoryCard, FactoryCardPreview, FactoryPriorityBarsIcon } from "./FactoryCard";
 import {
   FACTORY_COLUMNS,
   FACTORY_PRIORITIES,
   FACTORY_STOP_REASON_WORDS,
-  factoryFailureMessage,
   filterFactoryCards,
   newFactoryRequestId,
 } from "./factoryBoard.logic";
+import { useFactoryQuery } from "./factoryFailure";
 import { FactoryNewTaskDialog } from "./FactoryNewTaskForm";
 import { FactoryPage, useFactoryPageTarget } from "./FactoryPage";
 import { FactoryStarterButton } from "./FactoryStarterButton";
 import { factoryFailureToast } from "./factoryToast";
+import { FactoryWarningLine } from "./FactoryWarningLine";
 
 const newRequestId = newFactoryRequestId;
 
@@ -78,6 +80,34 @@ const priorityIcon = (bars: number) =>
 const PRIORITY_ICONS = Object.fromEntries(
   FACTORY_PRIORITIES.map((entry) => [entry.id, priorityIcon(entry.bars)]),
 ) as Record<FactoryPriority, ReturnType<typeof priorityIcon>>;
+
+const COLUMN_ICONS: Record<FactoryColumn, LucideIcon> = {
+  backlog: InboxIcon,
+  ready: CircleDashedIcon,
+  working: CirclePlayIcon,
+  "needs-you": HandIcon,
+  "in-review": PullRequestGlyph.pullRequest,
+  done: CircleCheckBigIcon,
+};
+
+/** Wraps a control the lost connection disables, so the reason shows where it is hovered. */
+function OfflineHint({
+  offline,
+  children,
+}: {
+  readonly offline: boolean;
+  readonly children: React.ReactElement;
+}) {
+  if (!offline) return children;
+  return (
+    <Tooltip>
+      <TooltipTrigger render={<span className="inline-flex" />}>{children}</TooltipTrigger>
+      <TooltipPopup>
+        <T>Reconnect this environment to change tasks.</T>
+      </TooltipPopup>
+    </Tooltip>
+  );
+}
 
 function FactoryColumnSection({
   column,
@@ -93,38 +123,22 @@ function FactoryColumnSection({
   readonly droppable: boolean;
 }) {
   const { setNodeRef, isOver } = useDroppable({ id: column, disabled: !droppable });
+  const Icon = COLUMN_ICONS[column];
   return (
     <section
       ref={setNodeRef}
       aria-label={name}
       data-testid={`factory-column-${column}`}
       className={cn(
-        "flex min-h-[min(620px,70dvh)] w-68 shrink-0 flex-col gap-2 rounded-xl bg-muted/40 p-2",
-        column === "needs-you" && count !== null && count > 0 && "bg-warning/6",
+        "flex min-h-[min(620px,70dvh)] w-68 shrink-0 flex-col gap-1 rounded-md",
         isOver && "outline-2 outline-primary/40",
       )}
     >
-      <div className="flex items-center gap-2 px-1 pt-0.5 pb-1">
-        <span
-          aria-hidden
-          className={cn(
-            "size-2 rounded-full",
-            column === "backlog" || column === "done"
-              ? "bg-muted-foreground"
-              : column === "ready"
-                ? "bg-info"
-                : column === "working"
-                  ? "bg-primary"
-                  : column === "needs-you"
-                    ? "bg-warning"
-                    : "bg-success",
-          )}
-        />
-        <h2 className="font-semibold text-xs">{name}</h2>
-        {count === null ? null : (
-          <span className="text-muted-foreground text-xs tabular-nums">{count}</span>
-        )}
-      </div>
+      <h2 className="flex items-center gap-1.5 px-3 font-medium text-muted-foreground text-xs">
+        <Icon aria-hidden className="size-3.5 shrink-0" />
+        <span>{name}</span>
+        {count === null ? null : <span className="font-normal tabular-nums">{count}</span>}
+      </h2>
       {children}
     </section>
   );
@@ -147,8 +161,8 @@ function FactoryBoardLoading() {
         >
           {column.id === "done" ? null : (
             <div aria-hidden className="flex flex-col gap-2">
-              <Skeleton className="h-21" />
-              <Skeleton className="h-16" />
+              <Skeleton className="h-14" />
+              <Skeleton className="h-14" />
             </div>
           )}
         </FactoryColumnSection>
@@ -196,8 +210,7 @@ export function FactoryBoard({
 }) {
   const gt = useGT();
   const resolve = useMessages();
-  const board = useEnvironmentQuery(factory.board({ environmentId, input: { projectId } }));
-  const timestampFormat = useClientSettings((settings) => settings.timestampFormat);
+  const board = useFactoryQuery(factory.board({ environmentId, input: { projectId } }));
   const canOperate = useAtomValue(factory.moveTask.permissionAtom(environmentId));
   const canEnable = useAtomValue(factory.enableProject.permissionAtom(environmentId));
   const moveTask = useAtomCommand(factory.moveTask, {
@@ -225,13 +238,11 @@ export function FactoryBoard({
   const sensors = useSensors(useSensor(PointerSensor, { activationConstraint: { distance: 6 } }));
 
   const say = (text: string) => toastManager.add({ type: "info", title: text });
-  const sayOffline = () =>
-    say(gt("You're offline. Nothing was changed. Try again once you're reconnected."));
 
   const move = async (card: FactoryCardData, to: FactoryColumn) => {
     const decision = factoryMoveDecision(card.column, to);
     if (decision.kind === "same") return;
-    if (offline) return sayOffline();
+    if (offline) return;
     if (decision.kind === "refused") {
       say(
         decision.refusal === "only-backlog-or-ready"
@@ -259,10 +270,7 @@ export function FactoryBoard({
       return next;
     });
     if (result._tag === "Failure") {
-      factoryFailureToast(
-        gt("Could not move {key}", { key: card.key }),
-        factoryFailureMessage(result),
-      );
+      factoryFailureToast(gt("Could not move {key}", { key: card.key }), result);
       return;
     }
     if (decision.to === "ready") say(gt("{key} is Ready.", { key: card.key }));
@@ -281,22 +289,18 @@ export function FactoryBoard({
       environmentId,
       input: { requestId: newRequestId(), projectId },
     });
-    if (result._tag === "Failure")
-      factoryFailureToast(gt("Could not turn the factory on"), factoryFailureMessage(result));
+    if (result._tag === "Failure") factoryFailureToast(gt("Could not turn the factory on"), result);
     else board.refresh();
   };
 
   const archive = async (card: FactoryCardData) => {
-    if (offline) return sayOffline();
+    if (offline) return;
     const result = await archiveTask({
       environmentId,
       input: { requestId: newRequestId(), taskId: card.taskId },
     });
     if (result._tag === "Failure") {
-      factoryFailureToast(
-        gt("Could not archive {key}", { key: card.key }),
-        factoryFailureMessage(result),
-      );
+      factoryFailureToast(gt("Could not archive {key}", { key: card.key }), result);
       return;
     }
     // The board leaves archived tasks out, so the way back is offered here.
@@ -316,18 +320,14 @@ export function FactoryBoard({
             },
           }).then((undone) => {
             if (undone._tag === "Failure")
-              factoryFailureToast(
-                gt("Could not bring {key} back", { key: card.key }),
-                factoryFailureMessage(undone),
-              );
+              factoryFailureToast(gt("Could not bring {key} back", { key: card.key }), undone);
           }),
       },
     });
   };
 
   const turnOff = async () => {
-    if (offline) return sayOffline();
-    if (board.data === null) return;
+    if (offline || board.data === null) return;
     const result = await updateProject({
       environmentId,
       input: {
@@ -338,7 +338,7 @@ export function FactoryBoard({
       },
     });
     if (result._tag === "Failure")
-      factoryFailureToast(gt("Could not turn the factory off"), factoryFailureMessage(result));
+      factoryFailureToast(gt("Could not turn the factory off"), result);
     else {
       say(gt("The factory is off for {project}. Its tasks are kept.", { project: title }));
       board.refresh();
@@ -360,38 +360,11 @@ export function FactoryBoard({
     (failure?._tag === "FactoryRequestError" && failure.reason === "project-not-enabled");
   const state = notEnabled ? null : board.data;
 
-  // Search and filters as the issues list lays them out (issue/IssuesPage.tsx).
-  const header = (
-    <div className="flex flex-wrap items-center gap-2">
-      <div className="min-w-48 flex-1">
-        <PullRequestSearchInput
-          value={query}
-          label={gt("Search tasks")}
-          placeholder={gt("Search tasks")}
-          onChange={setQuery}
-          onSubmit={setQuery}
-        />
-      </div>
-      <PullRequestCompactFilterMenu
-        label={gt("Priority")}
-        outlined
-        value={priority}
-        options={[
-          { value: "all", label: gt("All priorities"), Icon: ListFilterIcon },
-          ...FACTORY_PRIORITIES.map((entry) => ({
-            value: entry.id,
-            label: resolve(entry.label),
-            Icon: PRIORITY_ICONS[entry.id],
-          })),
-        ]}
-        onChange={setPriority}
-      />
-      {state?.project.ownerStops === undefined ? null : (
-        <FactoryOwnerStops stops={state.project.ownerStops} />
-      )}
+  const headerActions = (
+    <>
       <Button
-        variant="outline"
-        className="ms-auto"
+        variant="ghost-muted"
+        size="sm"
         disabled={state === null}
         render={
           <Link
@@ -404,39 +377,87 @@ export function FactoryBoard({
         <SlidersHorizontalIcon />
         <T context="opens the factory setup screens">Setup</T>
       </Button>
-      <Button
-        disabled={offline || !canOperate || state === null}
-        onClick={() => (offline ? sayOffline() : setFormOpen(true))}
-      >
-        <PlusIcon />
-        <T>New task</T>
-      </Button>
       <Menu>
-        <MenuTrigger
-          render={
-            <Button
-              size="icon"
-              variant="ghost-muted"
-              disabled={offline || !canEnable || state === null}
-              aria-label={gt("Factory options for this project")}
-            />
-          }
-        >
-          <EllipsisIcon />
-        </MenuTrigger>
+        <OfflineHint offline={offline}>
+          <MenuTrigger
+            render={
+              <Button
+                size="icon-sm"
+                variant="ghost-muted"
+                disabled={offline || !canEnable || state === null}
+                aria-label={gt("Factory options for this project")}
+              />
+            }
+          >
+            <EllipsisIcon />
+          </MenuTrigger>
+        </OfflineHint>
         <MenuPopup align="end">
           <MenuItem onClick={() => void turnOff()}>
             <T>Turn off the factory for this project</T>
           </MenuItem>
         </MenuPopup>
       </Menu>
+    </>
+  );
+
+  // Search and filters as the issues list lays them out (issue/IssuesPage.tsx).
+  const toolbar = (
+    <div className="flex flex-col gap-2">
+      <div className="flex flex-wrap items-center gap-2">
+        <div className="min-w-48 flex-1">
+          <PullRequestSearchInput
+            value={query}
+            label={gt("Search tasks")}
+            placeholder={gt("Search tasks")}
+            onChange={setQuery}
+            onSubmit={setQuery}
+          />
+        </div>
+        <PullRequestCompactFilterMenu
+          label={gt("Priority")}
+          outlined
+          value={priority}
+          options={[
+            { value: "all", label: gt("All priorities"), Icon: ListFilterIcon },
+            ...FACTORY_PRIORITIES.map((entry) => ({
+              value: entry.id,
+              label: resolve(entry.label),
+              Icon: PRIORITY_ICONS[entry.id],
+            })),
+          ]}
+          onChange={setPriority}
+        />
+        <Button
+          size="icon"
+          variant="outline"
+          aria-label={gt("Refresh")}
+          onClick={() => board.refresh()}
+          disabled={board.isPending}
+        >
+          <RefreshIcon size="md" refreshing={board.isPending} />
+        </Button>
+        <OfflineHint offline={offline}>
+          <Button
+            size="sm"
+            disabled={offline || !canOperate || state === null}
+            onClick={() => setFormOpen(true)}
+          >
+            <PlusIcon />
+            <T>New task</T>
+          </Button>
+        </OfflineHint>
+      </div>
+      {state?.project.ownerStops === undefined ? null : (
+        <FactoryOwnerStops stops={state.project.ownerStops} />
+      )}
     </div>
   );
 
   let body: React.ReactNode;
   const emptyMedia = (
     <EmptyMedia variant="icon">
-      <FactoryIcon />
+      <SquareKanbanIcon />
     </EmptyMedia>
   );
   if (state === null && turnedOff) {
@@ -445,16 +466,18 @@ export function FactoryBoard({
         {emptyMedia}
         <EmptyHeader>
           <EmptyTitle>
-            <T>The factory is off in this project</T>
+            <T>Factory is off</T>
           </EmptyTitle>
           <EmptyDescription>
             <T>Its tasks and history are kept. Turn it back on to see the board again.</T>
           </EmptyDescription>
         </EmptyHeader>
         <EmptyContent>
-          <Button disabled={offline || !canEnable} onClick={() => void enable()}>
-            <T>Turn the factory back on</T>
-          </Button>
+          <OfflineHint offline={offline}>
+            <Button disabled={offline || !canEnable} onClick={() => void enable()}>
+              <T>Turn the factory back on</T>
+            </Button>
+          </OfflineHint>
         </EmptyContent>
       </Empty>
     );
@@ -464,19 +487,21 @@ export function FactoryBoard({
         {emptyMedia}
         <EmptyHeader>
           <EmptyTitle>
-            <T>No factory in this project yet</T>
+            <T>No factory yet</T>
           </EmptyTitle>
           <EmptyDescription>
             <T>
-              Turn the factory on to keep a board of tasks for <Var>{title}</Var>. A{" "}
-              <Var>{".factory"}</Var> folder in the project becomes its first setup.
+              Use the factory in this project to keep a board of tasks for <Var>{title}</Var>. It
+              starts from a setup you can review.
             </T>
           </EmptyDescription>
         </EmptyHeader>
         <EmptyContent>
-          <Button disabled={offline || !canEnable} onClick={() => void enable()}>
-            <T>Use the factory in this project</T>
-          </Button>
+          <OfflineHint offline={offline}>
+            <Button disabled={offline || !canEnable} onClick={() => void enable()}>
+              <T>Use the factory in this project</T>
+            </Button>
+          </OfflineHint>
         </EmptyContent>
       </Empty>
     );
@@ -486,14 +511,20 @@ export function FactoryBoard({
         {emptyMedia}
         <EmptyHeader>
           <EmptyTitle>
-            <T>The board could not be loaded</T>
+            <T>Could not load the board</T>
           </EmptyTitle>
           <EmptyDescription>{board.error}</EmptyDescription>
         </EmptyHeader>
         <EmptyContent>
-          <Button size="sm" variant="outline" onClick={() => board.refresh()}>
-            <RefreshIcon size="sm" />
-            <T>Try again</T>
+          <Button
+            size="sm"
+            variant="outline"
+            onClick={() => board.refresh()}
+            disabled={board.isPending}
+            aria-busy={board.isPending}
+          >
+            <RefreshIcon size="sm" refreshing={board.isPending} />
+            <T>Retry</T>
           </Button>
         </EmptyContent>
       </Empty>
@@ -506,52 +537,47 @@ export function FactoryBoard({
     const errors = state.project.definition.problems.filter(
       (problem) => problem.severity === "error",
     );
-    const current = state.project.definition.current;
     body = (
       <div className="flex flex-col gap-4">
+        {board.error === null ? null : (
+          <FactoryWarningLine refreshing={board.isPending} onRetry={() => board.refresh()}>
+            <T>
+              <Var>{board.error}</Var> Showing the tasks that loaded.
+            </T>
+          </FactoryWarningLine>
+        )}
         {errors.length > 0 ? (
-          <Alert variant="error" role="alert">
-            <TriangleAlertIcon />
-            <AlertTitle>
-              <T>The factory setup has a problem, so new tasks can't start.</T>
-            </AlertTitle>
-            <AlertDescription>
-              <p>{errors[0]!.message}</p>
-              {current === null ? (
-                <p className="text-muted-foreground text-xs">
-                  <T>No working setup yet.</T>
-                </p>
-              ) : (
-                <p className="text-muted-foreground text-xs">
-                  <T>
-                    Last working setup: version <Var>{current.ordinal}</Var>, saved{" "}
-                    <Var>
-                      {formatDayAwareTimestamp(
-                        current.createdAt,
-                        timestampFormat,
-                        undefined,
-                        undefined,
-                        m,
-                      )}
-                    </Var>
-                    .
-                  </T>
-                </p>
-              )}
-            </AlertDescription>
-            {errors.some((problem) => problem.code === "no-setup") ? (
-              <AlertAction>
-                <FactoryStarterButton
-                  environmentId={environmentId}
-                  projectId={projectId}
-                  offline={offline}
+          <FactoryWarningLine
+            action={
+              <>
+                {errors.some((problem) => problem.code === "no-setup") ? (
+                  <FactoryStarterButton
+                    environmentId={environmentId}
+                    projectId={projectId}
+                    offline={offline}
+                    size="xs"
+                    onCreated={() => board.refresh()}
+                    review={{ label: gt("Open setup"), onClick: openSetup }}
+                  />
+                ) : null}
+                <Button
                   size="xs"
-                  onCreated={() => board.refresh()}
-                  review={{ label: gt("Open setup"), onClick: openSetup }}
-                />
-              </AlertAction>
-            ) : null}
-          </Alert>
+                  variant="outline"
+                  render={
+                    <Link
+                      to="/projects/$projectKey/factory/setup"
+                      params={{ projectKey }}
+                      search={{ env: environmentId }}
+                    />
+                  }
+                >
+                  <T context="opens the factory setup screens">Setup</T>
+                </Button>
+              </>
+            }
+          >
+            <T>The factory setup has a problem, so new tasks can't start.</T>
+          </FactoryWarningLine>
         ) : null}
         {formOpen ? (
           <FactoryNewTaskDialog
@@ -568,10 +594,7 @@ export function FactoryBoard({
           onDragCancel={() => setDragging(null)}
           onDragEnd={onDragEnd}
         >
-          <div
-            className={cn("flex gap-3 overflow-x-auto pb-4", offline && "opacity-50")}
-            data-testid="factory-board"
-          >
+          <div className="flex gap-3 overflow-x-auto pb-4" data-testid="factory-board">
             {FACTORY_COLUMNS.map((column) => {
               const cards = shown.filter((card) => card.column === column.id);
               const total = state.cards.filter((card) => card.column === column.id).length;
@@ -592,33 +615,38 @@ export function FactoryBoard({
                       projectKey={projectKey}
                       pending={pending.has(card.taskId)}
                       disabled={offline || !canOperate}
+                      offline={offline}
                       onMove={(moved, to) => void move(moved, to)}
                       onArchive={(archived) => void archive(archived)}
                     />
                   ))}
                   {teach ? (
-                    <div className="flex flex-col gap-2 rounded-lg border border-dashed p-3 text-sm">
-                      <p className="font-semibold">
+                    <div className="flex flex-col gap-2 px-3 py-2.5 text-sm">
+                      <p>
                         <T>No tasks yet</T>
                       </p>
-                      <p className="text-muted-foreground">
+                      <p className="text-muted-foreground text-xs">
                         <T>
-                          A task is one change: what to build and how you will know it is done. Move
-                          it to Ready and the factory takes it to a pull request, stopping where
-                          your setup asks for approval.
+                          A task is one change: what to build and how you will know it is done. Add
+                          one, move it to Ready, and the factory takes it to a pull request,
+                          stopping where your setup asks for approval.
                         </T>
                       </p>
-                      <Button
-                        size="sm"
-                        className="self-start"
-                        disabled={offline || !canOperate}
-                        onClick={() => setFormOpen(true)}
-                      >
-                        <T>Add the first task</T>
-                      </Button>
+                      <OfflineHint offline={offline}>
+                        <Button
+                          size="sm"
+                          variant="outline"
+                          className="self-start"
+                          disabled={offline || !canOperate}
+                          onClick={() => setFormOpen(true)}
+                        >
+                          <PlusIcon />
+                          <T>Add the first task</T>
+                        </Button>
+                      </OfflineHint>
                     </div>
                   ) : cards.length === 0 ? (
-                    <p className="px-1.5 py-2 text-muted-foreground text-xs">
+                    <p className="px-3 py-2 text-muted-foreground text-xs">
                       {filtering && total > 0 ? gt("No matches.") : resolve(column.empty)}
                     </p>
                   ) : null}
@@ -652,7 +680,8 @@ export function FactoryBoard({
           search: { env: next.environmentId },
         })
       }
-      toolbar={state === null && notEnabled ? null : header}
+      toolbar={state === null && notEnabled ? null : toolbar}
+      headerActions={state === null && notEnabled ? undefined : headerActions}
     >
       {body}
     </FactoryPage>
@@ -674,10 +703,7 @@ function FactoryOwnerStops({ stops }: { readonly stops: FactoryOwnerStopsData })
     <Tooltip>
       <TooltipTrigger
         render={
-          <span
-            data-testid="factory-owner-stops"
-            className="whitespace-nowrap text-muted-foreground text-xs"
-          />
+          <span data-testid="factory-owner-stops" className="text-muted-foreground text-xs" />
         }
       >
         {perTask === null

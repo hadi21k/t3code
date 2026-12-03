@@ -66,9 +66,9 @@ vi.mock(import("~/state/factory"), () => ({
     createStarter: { permissionAtom: () => allowed } as never,
   } as never,
 }));
-vi.mock(import("~/state/query"), async (original) => ({
+vi.mock(import("./factoryFailure"), async (original) => ({
   ...(await original()),
-  useEnvironmentQuery: (() => ({
+  useFactoryQuery: (() => ({
     data: state.board,
     error: null,
     failure: null,
@@ -168,7 +168,12 @@ describe("FactoryBoard", () => {
     );
     {
       await using screen = await render(board());
-      await expect.element(screen.getByText("factory.yaml is not valid YAML.")).toBeVisible();
+      await expect
+        .element(screen.getByText("The factory setup has a problem, so new tasks can't start."))
+        .toBeVisible();
+      await expect
+        .element(screen.getByText("factory.yaml is not valid YAML."))
+        .not.toBeInTheDocument();
       await expect
         .element(screen.getByRole("button", { name: "Create a starter setup" }))
         .not.toBeInTheDocument();

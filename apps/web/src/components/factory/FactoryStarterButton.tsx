@@ -1,7 +1,7 @@
 import { useAtomValue } from "@effect/atom-react";
 import type { EnvironmentId, ProjectId } from "@t3tools/contracts";
 import { squashAtomCommandFailure } from "@t3tools/client-runtime/state/runtime";
-import { T, useGT } from "gt-react";
+import { T, useGT, useMessages } from "gt-react";
 import { useState } from "react";
 
 import { Button } from "~/components/ui/button";
@@ -10,7 +10,8 @@ import { toastManager } from "~/components/ui/toast";
 import { factory } from "~/state/factory";
 import { useAtomCommand } from "~/state/use-atom-command";
 
-import { factoryFailureMessage, newFactoryRequestId } from "./factoryBoard.logic";
+import { newFactoryRequestId } from "./factoryBoard.logic";
+import { factoryProblemArea, factoryProblemText } from "./factorySetup.logic";
 import { factoryFailureToast } from "./factoryToast";
 
 /**
@@ -35,6 +36,7 @@ export function FactoryStarterButton({
   readonly review?: { readonly label: string; readonly onClick: () => void };
 }) {
   const gt = useGT();
+  const resolve = useMessages();
   const allowed = useAtomValue(factory.createStarter.permissionAtom(environmentId));
   const createStarter = useAtomCommand(factory.createStarter, {
     label: "factory create starter",
@@ -43,13 +45,6 @@ export function FactoryStarterButton({
   const [busy, setBusy] = useState(false);
 
   const create = async () => {
-    if (offline) {
-      toastManager.add({
-        type: "info",
-        title: gt("You're offline. Nothing was changed. Try again once you're reconnected."),
-      });
-      return;
-    }
     setBusy(true);
     const result = await createStarter({
       environmentId,
@@ -66,18 +61,23 @@ export function FactoryStarterButton({
         onCreated();
         return;
       }
-      factoryFailureToast(gt("Could not create the starter setup"), factoryFailureMessage(result));
+      factoryFailureToast(gt("Could not create the starter setup"), result);
       return;
     }
     if (!result.value.written) {
       const first = result.value.problems.find((problem) => problem.severity === "error");
-      factoryFailureToast(gt("Could not create the starter setup"), first?.message ?? "");
+      factoryFailureToast(
+        gt("Could not create the starter setup"),
+        first === undefined
+          ? gt("The starter setup would not work for this project.")
+          : `${factoryProblemArea(first, resolve)}: ${factoryProblemText(first, resolve)}`,
+      );
       return;
     }
     toastManager.add({
       type: "success",
       title: gt("Starter setup saved"),
-      description: gt("Review its check commands before the first task runs."),
+      description: gt("Look over its checks in Setup before the first task runs."),
       ...(review === undefined
         ? {}
         : { actionProps: { children: review.label, onClick: review.onClick } }),

@@ -1,6 +1,6 @@
 import type { EnvironmentId, FactoryPriority, ProjectId } from "@t3tools/contracts";
 import { T, useGT, useMessages } from "gt-react";
-import { type ReactNode, useState } from "react";
+import { useState } from "react";
 
 import { Button } from "~/components/ui/button";
 import {
@@ -14,7 +14,6 @@ import {
   DialogTitle,
 } from "~/components/ui/dialog";
 import { Input } from "~/components/ui/input";
-import { Label } from "~/components/ui/label";
 import {
   Select,
   SelectItem,
@@ -22,6 +21,7 @@ import {
   SelectTrigger,
   SelectValue,
 } from "~/components/ui/select";
+import { Field } from "~/components/settings/ScheduledTasksSettings";
 import { Spinner } from "~/components/ui/spinner";
 import { Textarea } from "~/components/ui/textarea";
 import { toastManager } from "~/components/ui/toast";
@@ -33,34 +33,8 @@ import { factoryFailureToast } from "./factoryToast";
 import {
   FACTORY_PRIORITIES,
   factoryCriteriaLines,
-  factoryFailureMessage,
   newFactoryRequestId,
 } from "./factoryBoard.logic";
-
-/** A label with its hint on the right, as the scheduled task editor lays out its fields. */
-function Field({
-  label,
-  hint,
-  htmlFor,
-  children,
-}: {
-  readonly label: string;
-  readonly hint?: string;
-  readonly htmlFor: string;
-  readonly children: ReactNode;
-}) {
-  return (
-    <div className="space-y-1.5">
-      <Label className="flex items-baseline justify-between" htmlFor={htmlFor}>
-        <span>{label}</span>
-        {hint ? (
-          <span className="font-normal text-2xs text-muted-foreground/80">{hint}</span>
-        ) : null}
-      </Label>
-      {children}
-    </div>
-  );
-}
 
 /** Creates a task in a dialog, as T3 Code creates a scheduled task; the board stays in view. */
 export function FactoryNewTaskDialog({
@@ -155,7 +129,7 @@ function FactoryNewTaskForm({
     });
     onBusyChange(false);
     if (result._tag === "Failure") {
-      factoryFailureToast(gt("Could not add the task"), factoryFailureMessage(result));
+      factoryFailureToast(gt("Could not add the task"), result);
       // The disabled fieldset dropped focus; put it back so a retry is one keystroke away.
       document.getElementById("factory-task-title")?.focus();
       return;
@@ -220,11 +194,7 @@ function FactoryNewTaskForm({
               }}
             />
             {titleError ? (
-              <p
-                id="factory-task-title-error"
-                role="alert"
-                className="text-destructive-foreground text-xs"
-              >
+              <p id="factory-task-title-error" role="alert" className="text-xs text-destructive">
                 <T>Give the task a title so you can find it on the board.</T>
               </p>
             ) : null}

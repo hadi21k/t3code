@@ -1,0 +1,956 @@
+import type { EnvironmentId, FactoryDefinitionFile, ProjectId } from "@t3tools/contracts";
+import {
+  factoryAgentNameOf,
+  factorySkillNames,
+  readFactoryAgent,
+} from "@t3tools/shared/factoryAgentFile";
+import {
+  type FactoryCheckCommand,
+  type FactoryStageDraft,
+  type FactoryYamlEdit,
+  FACTORY_PROJECT_PATH,
+  editFactoryYaml,
+  factoryChecksNameOf,
+  factoryWorkflowPath,
+  readFactoryChecks,
+  readFactoryProject,
+  readFactoryWorkflow,
+} from "@t3tools/shared/factorySetupFile";
+import { T, useGT, useMessages } from "gt-react";
+import { PencilIcon, PlusIcon } from "lucide-react";
+import { useState } from "react";
+
+import { SettingsRow, SettingsSection } from "~/components/settings/settingsLayout";
+import { Field } from "~/components/settings/ScheduledTasksSettings";
+import { Button } from "~/components/ui/button";
+import { Checkbox } from "~/components/ui/checkbox";
+import {
+  Dialog,
+  DialogClose,
+  DialogDescription,
+  DialogFooter,
+  DialogHeader,
+  DialogPanel,
+  DialogPopup,
+  DialogTitle,
+} from "~/components/ui/dialog";
+import { Input } from "~/components/ui/input";
+import { Label } from "~/components/ui/label";
+import {
+  Select,
+  SelectItem,
+  SelectPopup,
+  SelectTrigger,
+  SelectValue,
+} from "~/components/ui/select";
+import { Spinner } from "~/components/ui/spinner";
+import { Switch } from "~/components/ui/switch";
+import { Textarea } from "~/components/ui/textarea";
+import { requestConfirmDialog } from "~/confirmDialog";
+
+import { FieldProblem } from "./FactoryAgentsPanel";
+import { FactoryModelPicker } from "./FactoryModelPicker";
+import type { FactorySave, FactorySaveOutcome } from "./FactoryProblemList";
+import {
+  FACTORY_RUNTIME_MODES,
+  factoryAgentsOf,
+  factoryProblemArea,
+  factoryProblemText,
+  modeLabel,
+} from "./factorySetup.logic";
+import { factoryFailureToast } from "./factoryToast";
+import { useUnsavedChangesGuard } from "./useUnsavedChangesGuard";
+
+interface SectionProps {
+  readonly files: ReadonlyArray<FactoryDefinitionFile>;
+  readonly readOnly: boolean;
+  readonly save: FactorySave;
+}
+
+const contentOf = (files: ReadonlyArray<FactoryDefinitionFile>, path: string) =>
+  files.find((file) => file.path === path)?.content ?? null;
+
+/** Saves edits to one setup file; a change the setup refuses says why in plain words. */
+function useApplyEdits({ files, save }: Pick<SectionProps, "files" | "save">) {
+  const gt = useGT();
+  const resolve = useMessages();
+  return async (
+    path: string,
+    edits: ReadonlyArray<FactoryYamlEdit>,
+  ): Promise<FactorySaveOutcome> => {
+    const content = contentOf(files, path);
+    const next = content === null ? null : editFactoryYaml(content, edits);
+    if (next === null) {
+      factoryFailureToast(
+        gt("Could not change the setup"),
+        gt("This part of the setup could not be read. Open the setup as text to fix it."),
+      );
+      return { kind: "failed" };
+    }
+    if (next === content) return { kind: "written" };
+    const outcome = await save([{ path, content: next }]);
+    if (outcome.kind === "invalid") {
+      const first = outcome.problems.find((problem) => problem.severity === "error");
+      factoryFailureToast(
+        gt("Could not change the setup"),
+        first === undefined
+          ? gt("The setup would not work with this change.")
+          : `${factoryProblemArea(first, resolve)}: ${factoryProblemText(first, resolve)}`,
+      );
+    }
+    return outcome;
+  };
+}
+
+/** A text setting applied when the field is left or Enter is pressed, as a settings row. */
+function CommitInput({
+  value,
+  ariaLabel,
+  placeholder,
+  disabled,
+  inputMode,
+  onCommit,
+}: {
+  readonly value: string;
+  readonly ariaLabel: string;
+  readonly placeholder?: string;
+  readonly disabled: boolean;
+  readonly inputMode?: "numeric";
+  readonly onCommit: (value: string) => void;
+}) {
+  const [draft, setDraft] = useState(value);
+  const commit = () => {
+    if (draft.trim() !== value) onCommit(draft.trim());
+  };
+  return (
+    <Input
+      size="sm"
+      className="w-40"
+      aria-label={ariaLabel}
+      value={draft}
+      placeholder={placeholder}
+      disabled={disabled}
+      inputMode={inputMode}
+      onChange={(event) => setDraft(event.target.value)}
+      onBlur={commit}
+      onKeyDown={(event) => {
+        if (event.key === "Enter") commit();
+        if (event.key === "Escape") setDraft(value);
+      }}
+    />
+  );
+}
+
+function EditButton({ label, onClick }: { readonly label: string; readonly onClick: () => void }) {
+  return (
+    <Button size="icon-xs" variant="ghost-muted" aria-label={label} onClick={onClick}>
+      <PencilIcon />
+    </Button>
+  );
+}
+
+export function FactoryProjectSection({
+  environmentId,
+  projectId,
+  ...props
+}: SectionProps & { readonly environmentId: EnvironmentId; readonly projectId: ProjectId }) {
+  const gt = useGT();
+  const resolve = useMessages();
+  const apply = useApplyEdits(props);
+  const content = contentOf(props.files, FACTORY_PROJECT_PATH);
+  if (content === null) return null;
+  const project = readFactoryProject(content);
+  const agents = factoryAgentsOf(props.files).map((agent) => agent.name);
+  const set = (path: ReadonlyArray<string>, value: unknown) =>
+    void apply(FACTORY_PROJECT_PATH, [{ path, value }]);
+  const disabled = props.readOnly;
+  return (
+    <SettingsSection title={gt("Project defaults")}>
+      <SettingsRow
+        title={gt("Start Ready tasks on their own")}
+        description={gt("Off: tasks wait in Ready until someone starts them.")}
+        control={
+          <Switch
+            checked={project.autoStart}
+            disabled={disabled}
+            aria-label={gt("Start Ready tasks on their own")}
+            onCheckedChange={(on) => set(["runs", "autoStart"], on)}
+          />
+        }
+      />
+      <SettingsRow
+        title={gt("Move new tasks to Ready")}
+        description={gt("Off: new tasks wait in Backlog until someone moves them.")}
+        control={
+          <Switch
+            checked={project.backlogToReady}
+            disabled={disabled}
+            aria-label={gt("Move new tasks to Ready")}
+            onCheckedChange={(on) => set(["runs", "backlogToReady"], on)}
+          />
+        }
+      />
+      <SettingsRow
+        title={gt("Highest permission")}
+        description={gt("The most any stage may ask for. This instance may grant less.")}
+        control={
+          <Select
+            value={project.maxRuntimeMode}
+            disabled={disabled}
+            onValueChange={(value) => {
+              if (value) set(["permissions", "maxRuntimeMode"], value);
+            }}
+          >
+            <SelectTrigger size="sm" aria-label={gt("Highest permission")}>
+              <SelectValue>{modeLabel(project.maxRuntimeMode, resolve)}</SelectValue>
+            </SelectTrigger>
+            <SelectPopup align="end" alignItemWithTrigger={false}>
+              {FACTORY_RUNTIME_MODES.map((mode) => (
+                <SelectItem key={mode.id} value={mode.id}>
+                  {resolve(mode.label)}
+                </SelectItem>
+              ))}
+            </SelectPopup>
+          </Select>
+        }
+      />
+      <SettingsRow
+        title={gt("Default model")}
+        description={gt("For agents that do not pick their own.")}
+        control={
+          <FactoryModelPicker
+            environmentId={environmentId}
+            projectId={projectId}
+            value={project.model}
+            emptyLabel={gt("Not set")}
+            resetLabel={gt("Clear the default model")}
+            ariaLabel={gt("Default model")}
+            readOnly={disabled}
+            onChange={(model) =>
+              void apply(
+                FACTORY_PROJECT_PATH,
+                model === null
+                  ? [{ path: ["defaults", "model"], value: undefined }]
+                  : [
+                      { path: ["defaults", "model", "instanceId"], value: model.instanceId },
+                      { path: ["defaults", "model", "model"], value: model.model },
+                    ],
+              )
+            }
+          />
+        }
+      />
+      <SettingsRow
+        title={gt("Time limit")}
+        description={gt("How long one attempt of a stage may run, unless the agent sets its own.")}
+        control={
+          <CommitInput
+            key={project.timeout}
+            value={project.timeout}
+            ariaLabel={gt("Time limit")}
+            placeholder={gt("2 hours")}
+            disabled={disabled}
+            onCommit={(value) => set(["defaults", "timeout"], value === "" ? undefined : value)}
+          />
+        }
+      />
+      <SettingsRow
+        title={gt("Coordinator")}
+        description={gt("The agent that picks the next stage after every event.")}
+        control={
+          <Select
+            value={project.coordinator}
+            disabled={disabled}
+            onValueChange={(value) => {
+              if (value) set(["coordinator", "agent"], value);
+            }}
+          >
+            <SelectTrigger size="sm" aria-label={gt("Coordinator")}>
+              <SelectValue>{project.coordinator}</SelectValue>
+            </SelectTrigger>
+            <SelectPopup align="end" alignItemWithTrigger={false}>
+              {agents.map((agent) => (
+                <SelectItem key={agent} value={agent}>
+                  {agent}
+                </SelectItem>
+              ))}
+            </SelectPopup>
+          </Select>
+        }
+      />
+    </SettingsSection>
+  );
+}
+
+/** The stage titles a list names, in the workflow's words. */
+const titlesOf = (names: ReadonlyArray<string>, stages: ReadonlyArray<FactoryStageDraft>) =>
+  names.map((name) => stages.find((stage) => stage.name === name)?.title || name).join(", ");
+
+export function FactoryWorkflowSection(props: SectionProps) {
+  const gt = useGT();
+  const apply = useApplyEdits(props);
+  const [editing, setEditing] = useState<string | null>(null);
+  const projectContent = contentOf(props.files, FACTORY_PROJECT_PATH);
+  const workflowName = projectContent === null ? "" : readFactoryProject(projectContent).workflow;
+  const path = factoryWorkflowPath(workflowName);
+  const content = contentOf(props.files, path);
+  if (content === null) return null;
+  const workflow = readFactoryWorkflow(content);
+  const stages = workflow.stages;
+  const disabled = props.readOnly;
+  const describe = (stage: FactoryStageDraft) => {
+    const next = titlesOf(stage.next, stages);
+    switch (stage.kind) {
+      case "agent":
+        return next === ""
+          ? gt("Run by {agent}.", { agent: stage.agent })
+          : gt("Run by {agent}, then {next}.", { agent: stage.agent, next });
+      case "check":
+        return next === "" ? gt("Runs the checks.") : gt("Runs the checks, then {next}.", { next });
+      case "gate":
+        return gt("Stops for your approval, then {next}.", { next });
+      case "pr":
+        return gt("Opens the pull request and follows its review.");
+      default:
+        return gt("A stage the factory does not know.");
+    }
+  };
+  const stage = stages.find((entry) => entry.name === editing) ?? null;
+  return (
+    <SettingsSection title={gt("Workflow")}>
+      {stages.map((entry) => (
+        <SettingsRow
+          key={entry.name}
+          title={entry.title || entry.name}
+          description={describe(entry)}
+          status={
+            entry.optional ? (
+              <T>Skipped when the task does not need it</T>
+            ) : entry.name === workflow.start ? (
+              <T>The first stage</T>
+            ) : undefined
+          }
+          control={
+            <>
+              {entry.kind === "gate" ? (
+                <Switch
+                  checked={entry.enabled}
+                  disabled={disabled}
+                  aria-label={entry.title || entry.name}
+                  onCheckedChange={(on) =>
+                    void apply(path, [{ path: ["stages", entry.name, "enabled"], value: on }])
+                  }
+                />
+              ) : null}
+              <EditButton
+                label={gt("Edit {stage}", { stage: entry.title || entry.name })}
+                onClick={() => setEditing(entry.name)}
+              />
+            </>
+          }
+        />
+      ))}
+      <SettingsRow
+        title={gt("Coordinator turns per run")}
+        description={gt("A run stops for you after this many moves.")}
+        control={
+          <CommitInput
+            key={String(workflow.maxIterations)}
+            value={workflow.maxIterations === null ? "" : String(workflow.maxIterations)}
+            ariaLabel={gt("Coordinator turns per run")}
+            inputMode="numeric"
+            disabled={disabled}
+            onCommit={(value) =>
+              void apply(path, [
+                {
+                  path: ["limits", "maxIterations"],
+                  value: value === "" ? undefined : Number(value),
+                },
+              ])
+            }
+          />
+        }
+      />
+      <SettingsRow
+        title={gt("Rounds of fixes per stage")}
+        description={gt("How often a failed stage is sent back before the task stops for you.")}
+        control={
+          <CommitInput
+            key={String(workflow.retries)}
+            value={workflow.retries === null ? "" : String(workflow.retries)}
+            ariaLabel={gt("Rounds of fixes per stage")}
+            inputMode="numeric"
+            disabled={disabled}
+            onCommit={(value) =>
+              void apply(path, [
+                { path: ["limits", "retries"], value: value === "" ? undefined : Number(value) },
+              ])
+            }
+          />
+        }
+      />
+      {stage === null ? null : (
+        <StageDialog
+          key={stage.name}
+          stage={stage}
+          stages={stages}
+          agents={factoryAgentsOf(props.files).map((agent) => agent.name)}
+          checks={props.files.flatMap((file) => {
+            const name = factoryChecksNameOf(file.path);
+            return name === null ? [] : [name];
+          })}
+          readOnly={disabled}
+          apply={(edits) => apply(path, edits)}
+          onClose={() => setEditing(null)}
+        />
+      )}
+    </SettingsSection>
+  );
+}
+
+function StageDialog({
+  stage,
+  stages,
+  agents,
+  checks,
+  readOnly,
+  apply,
+  onClose,
+}: {
+  readonly stage: FactoryStageDraft;
+  readonly stages: ReadonlyArray<FactoryStageDraft>;
+  readonly agents: ReadonlyArray<string>;
+  readonly checks: ReadonlyArray<string>;
+  readonly readOnly: boolean;
+  readonly apply: (edits: ReadonlyArray<FactoryYamlEdit>) => Promise<FactorySaveOutcome>;
+  readonly onClose: () => void;
+}) {
+  const gt = useGT();
+  const [draft, setDraft] = useState(stage);
+  const [busy, setBusy] = useState(false);
+  useUnsavedChangesGuard(!busy && JSON.stringify(draft) !== JSON.stringify(stage));
+  const edit = (patch: Partial<FactoryStageDraft>) =>
+    setDraft((current) => ({ ...current, ...patch }));
+  const others = stages.filter((entry) => entry.name !== stage.name);
+  const at = (field: string) => ["stages", stage.name, field];
+  const submit = async () => {
+    setBusy(true);
+    const outcome = await apply([
+      { path: at("title"), value: draft.title.trim() === "" ? undefined : draft.title.trim() },
+      {
+        path: at("guidance"),
+        value: draft.guidance.trim() === "" ? undefined : draft.guidance.trim(),
+      },
+      { path: at("next"), value: [...draft.next] },
+      { path: at("onFail"), value: draft.onFail === "" ? undefined : draft.onFail },
+      ...(stage.kind === "agent" ? [{ path: at("agent"), value: draft.agent }] : []),
+      ...(stage.kind === "check" ? [{ path: at("check"), value: draft.check }] : []),
+      ...(stage.kind === "agent" || stage.kind === "check"
+        ? [{ path: at("optional"), value: draft.optional ? true : undefined }]
+        : []),
+      ...(stage.kind === "pr" ? [{ path: at("draft"), value: draft.draft }] : []),
+    ]);
+    setBusy(false);
+    if (outcome.kind === "written") onClose();
+  };
+  return (
+    <Dialog
+      open
+      disablePointerDismissal
+      onOpenChange={(open) => {
+        if (!open && !busy) onClose();
+      }}
+    >
+      <DialogPopup className="max-w-xl">
+        <DialogHeader>
+          <DialogTitle>{gt("Edit {stage}", { stage: stage.title || stage.name })}</DialogTitle>
+          <DialogDescription>
+            <T>A stage of the workflow every task of this project runs.</T>
+          </DialogDescription>
+        </DialogHeader>
+        <DialogPanel>
+          <form
+            id="factory-stage-form"
+            onSubmit={(event) => {
+              event.preventDefault();
+              void submit();
+            }}
+          >
+            <fieldset disabled={readOnly || busy} className="space-y-5">
+              <Field label={gt("Title")} htmlFor="stage-title">
+                <Input
+                  id="stage-title"
+                  value={draft.title}
+                  onChange={(event) => edit({ title: event.target.value })}
+                />
+              </Field>
+              {stage.kind === "agent" ? (
+                <Field label={gt("Agent")} htmlFor="stage-agent">
+                  <Select
+                    value={draft.agent}
+                    onValueChange={(value) => edit({ agent: value ?? "" })}
+                  >
+                    <SelectTrigger id="stage-agent" size="sm">
+                      <SelectValue>{draft.agent}</SelectValue>
+                    </SelectTrigger>
+                    <SelectPopup>
+                      {agents.map((agent) => (
+                        <SelectItem key={agent} value={agent}>
+                          {agent}
+                        </SelectItem>
+                      ))}
+                    </SelectPopup>
+                  </Select>
+                </Field>
+              ) : null}
+              {stage.kind === "check" && checks.length > 1 ? (
+                <Field label={gt("Checks")} htmlFor="stage-check">
+                  <Select
+                    value={draft.check}
+                    onValueChange={(value) => edit({ check: value ?? "" })}
+                  >
+                    <SelectTrigger id="stage-check" size="sm">
+                      <SelectValue>{draft.check}</SelectValue>
+                    </SelectTrigger>
+                    <SelectPopup>
+                      {checks.map((check) => (
+                        <SelectItem key={check} value={check}>
+                          {check}
+                        </SelectItem>
+                      ))}
+                    </SelectPopup>
+                  </Select>
+                </Field>
+              ) : null}
+              <fieldset className="space-y-1.5">
+                <legend className="font-medium text-sm">
+                  <T>Then</T>
+                </legend>
+                <div className="flex flex-wrap gap-x-4 gap-y-1.5">
+                  {others.map((entry) => (
+                    <label
+                      key={entry.name}
+                      className="flex cursor-pointer items-center gap-2 text-sm has-data-disabled:cursor-default"
+                    >
+                      <Checkbox
+                        checked={draft.next.includes(entry.name)}
+                        onCheckedChange={(checked) =>
+                          edit({
+                            next:
+                              checked === true
+                                ? [...draft.next, entry.name]
+                                : draft.next.filter((name) => name !== entry.name),
+                          })
+                        }
+                      />
+                      {entry.title || entry.name}
+                    </label>
+                  ))}
+                </div>
+              </fieldset>
+              {stage.kind === "agent" || stage.kind === "check" ? (
+                <Field label={gt("When it fails")} htmlFor="stage-on-fail">
+                  <Select
+                    value={draft.onFail}
+                    onValueChange={(value) => edit({ onFail: value ?? "" })}
+                  >
+                    <SelectTrigger id="stage-on-fail" size="sm">
+                      <SelectValue>
+                        {draft.onFail === ""
+                          ? gt("Stop for you")
+                          : titlesOf([draft.onFail], stages)}
+                      </SelectValue>
+                    </SelectTrigger>
+                    <SelectPopup>
+                      <SelectItem value="">{gt("Stop for you")}</SelectItem>
+                      {others.map((entry) => (
+                        <SelectItem key={entry.name} value={entry.name}>
+                          {gt("Send back to {stage}", { stage: entry.title || entry.name })}
+                        </SelectItem>
+                      ))}
+                    </SelectPopup>
+                  </Select>
+                </Field>
+              ) : null}
+              {stage.kind === "agent" || stage.kind === "check" ? (
+                <div className="flex items-center gap-2">
+                  <Switch
+                    id="stage-optional"
+                    checked={draft.optional}
+                    onCheckedChange={(optional) => edit({ optional })}
+                  />
+                  <Label htmlFor="stage-optional">
+                    <T>Skip it when the task does not need it</T>
+                  </Label>
+                </div>
+              ) : null}
+              {stage.kind === "pr" ? (
+                <div className="flex items-center gap-2">
+                  <Switch
+                    id="stage-draft"
+                    checked={draft.draft}
+                    onCheckedChange={(on) => edit({ draft: on })}
+                  />
+                  <Label htmlFor="stage-draft">
+                    <T>Open the pull request as a draft</T>
+                  </Label>
+                </div>
+              ) : null}
+              <Field
+                label={gt("Guidance")}
+                hint={gt("When the coordinator should run or skip it")}
+                htmlFor="stage-guidance"
+              >
+                <Textarea
+                  id="stage-guidance"
+                  rows={4}
+                  value={draft.guidance}
+                  onChange={(event) => edit({ guidance: event.target.value })}
+                />
+              </Field>
+            </fieldset>
+          </form>
+        </DialogPanel>
+        <DialogFooter>
+          <DialogClose render={<Button variant="outline" size="sm" disabled={busy} />}>
+            <T>Cancel</T>
+          </DialogClose>
+          <Button type="submit" form="factory-stage-form" size="sm" disabled={readOnly || busy}>
+            {busy ? <Spinner size="sm" /> : null}
+            <T>Save</T>
+          </Button>
+        </DialogFooter>
+      </DialogPopup>
+    </Dialog>
+  );
+}
+
+type CheckEditing = { readonly path: string; readonly index: number | null };
+
+export function FactoryChecksSection(props: SectionProps) {
+  const gt = useGT();
+  const apply = useApplyEdits(props);
+  const [editing, setEditing] = useState<CheckEditing | null>(null);
+  const checkFiles = props.files.filter((file) => factoryChecksNameOf(file.path) !== null);
+  if (checkFiles.length === 0) return null;
+  const disabled = props.readOnly;
+  return (
+    <>
+      {checkFiles.map((file) => {
+        const checks = readFactoryChecks(file.content);
+        const several = checkFiles.length > 1;
+        const name = factoryChecksNameOf(file.path) ?? "";
+        const editingHere = editing?.path === file.path ? editing : null;
+        return (
+          <SettingsSection
+            key={file.path}
+            title={several ? gt("Checks: {name}", { name }) : gt("Checks")}
+            headerAction={
+              <Button
+                size="xs"
+                variant="ghost-muted"
+                disabled={disabled}
+                onClick={() => setEditing({ path: file.path, index: null })}
+              >
+                <PlusIcon className="size-3" />
+                <T>New check</T>
+              </Button>
+            }
+          >
+            {checks.commands.map((command, index) => (
+              <SettingsRow
+                key={command.name}
+                title={command.name}
+                description={<span className="break-all font-mono">{command.run}</span>}
+                status={
+                  command.timeout === ""
+                    ? undefined
+                    : gt("Time limit: {timeout}", { timeout: command.timeout })
+                }
+                control={
+                  <>
+                    <Switch
+                      checked={command.required}
+                      disabled={disabled}
+                      aria-label={gt("{check} must pass", { check: command.name })}
+                      onCheckedChange={(on) =>
+                        void apply(file.path, [
+                          { path: ["commands", index, "required"], value: on ? undefined : false },
+                        ])
+                      }
+                    />
+                    <EditButton
+                      label={gt("Edit {check}", { check: command.name })}
+                      onClick={() => setEditing({ path: file.path, index })}
+                    />
+                  </>
+                }
+              />
+            ))}
+            {editingHere === null ? null : (
+              <CheckDialog
+                key={`${file.path}:${editingHere.index ?? "new"}`}
+                command={
+                  editingHere.index === null ? null : (checks.commands[editingHere.index] ?? null)
+                }
+                taken={checks.commands
+                  .filter((_, index) => index !== editingHere.index)
+                  .map((command) => command.name)}
+                readOnly={disabled}
+                apply={(value) =>
+                  apply(file.path, [
+                    {
+                      path: ["commands", editingHere.index ?? checks.commands.length],
+                      value,
+                    },
+                  ])
+                }
+                onRemove={
+                  editingHere.index === null || checks.commands.length < 2
+                    ? null
+                    : () =>
+                        apply(file.path, [
+                          { path: ["commands", editingHere.index ?? 0], value: undefined },
+                        ])
+                }
+                onClose={() => setEditing(null)}
+              />
+            )}
+          </SettingsSection>
+        );
+      })}
+    </>
+  );
+}
+
+const envText = (env: Readonly<Record<string, string>>) =>
+  Object.entries(env)
+    .map(([key, value]) => `${key}=${value}`)
+    .join("\n");
+
+const envOf = (text: string): Record<string, string> =>
+  Object.fromEntries(
+    text
+      .split("\n")
+      .map((line) => line.trim())
+      .filter((line) => line.includes("="))
+      .map((line) => [line.slice(0, line.indexOf("=")).trim(), line.slice(line.indexOf("=") + 1)]),
+  );
+
+function CheckDialog({
+  command,
+  taken,
+  readOnly,
+  apply,
+  onRemove,
+  onClose,
+}: {
+  readonly command: FactoryCheckCommand | null;
+  readonly taken: ReadonlyArray<string>;
+  readonly readOnly: boolean;
+  readonly apply: (value: Record<string, unknown>) => Promise<FactorySaveOutcome>;
+  /** Null when this is the last check, which the setup needs. */
+  readonly onRemove: (() => Promise<FactorySaveOutcome>) | null;
+  readonly onClose: () => void;
+}) {
+  const gt = useGT();
+  const [name, setName] = useState(command?.name ?? "");
+  const [run, setRun] = useState(command?.run ?? "");
+  const [timeout, setTimeoutText] = useState(command?.timeout ?? "");
+  const [required, setRequired] = useState(command?.required ?? true);
+  const [env, setEnv] = useState(envText(command?.env ?? {}));
+  const [problem, setProblem] = useState<string | null>(null);
+  const [busy, setBusy] = useState(false);
+  useUnsavedChangesGuard(
+    !busy &&
+      (name !== (command?.name ?? "") ||
+        run !== (command?.run ?? "") ||
+        timeout !== (command?.timeout ?? "") ||
+        required !== (command?.required ?? true) ||
+        env !== envText(command?.env ?? {})),
+  );
+  const submit = async () => {
+    if (!/^[a-z][a-z0-9-]{0,39}$/.test(name)) {
+      setProblem(
+        gt(
+          "Use lowercase letters, digits and hyphens, starting with a letter, up to 40 characters.",
+        ),
+      );
+      return;
+    }
+    if (taken.includes(name)) {
+      setProblem(gt("Another check is already called {name}.", { name }));
+      return;
+    }
+    if (run.trim() === "") {
+      setProblem(gt("Write the command to run."));
+      return;
+    }
+    setProblem(null);
+    const variables = envOf(env);
+    setBusy(true);
+    const outcome = await apply({
+      name,
+      run: run.trim(),
+      ...(timeout.trim() === "" ? {} : { timeout: timeout.trim() }),
+      ...(Object.keys(variables).length === 0 ? {} : { env: variables }),
+      ...(required ? {} : { required: false }),
+    });
+    setBusy(false);
+    if (outcome.kind === "written") onClose();
+  };
+  const remove = async () => {
+    if (onRemove === null || command === null) return;
+    const message = gt("Remove {check}? Tasks no longer run it.", { check: command.name });
+    const confirmed =
+      (await requestConfirmDialog(message, { variant: "destructive" })) ?? window.confirm(message);
+    if (!confirmed) return;
+    setBusy(true);
+    const outcome = await onRemove();
+    setBusy(false);
+    if (outcome.kind === "written") onClose();
+  };
+  return (
+    <Dialog
+      open
+      disablePointerDismissal
+      onOpenChange={(open) => {
+        if (!open && !busy) onClose();
+      }}
+    >
+      <DialogPopup className="max-w-xl">
+        <DialogHeader>
+          <DialogTitle>
+            {command === null ? <T>New check</T> : gt("Edit {check}", { check: command.name })}
+          </DialogTitle>
+          <DialogDescription>
+            <T>
+              A command the factory runs in every task's worktree. A changed command asks you to
+              approve it the first time it runs, except on a sealed instance.
+            </T>
+          </DialogDescription>
+        </DialogHeader>
+        <DialogPanel>
+          <form
+            id="factory-check-form"
+            onSubmit={(event) => {
+              event.preventDefault();
+              void submit();
+            }}
+          >
+            <fieldset disabled={readOnly || busy} className="space-y-5">
+              <FieldProblem problems={problem === null ? [] : [problem]} />
+              <Field label={gt("Name")} htmlFor="check-name">
+                <Input
+                  id="check-name"
+                  value={name}
+                  placeholder="tests"
+                  onChange={(event) => setName(event.target.value)}
+                />
+              </Field>
+              <Field label={gt("Command")} htmlFor="check-run">
+                <Input
+                  id="check-run"
+                  font="mono"
+                  value={run}
+                  // oxlint-disable-next-line t3code/no-untranslated-copy -- a command, which stays as typed
+                  placeholder="npm test"
+                  onChange={(event) => setRun(event.target.value)}
+                />
+              </Field>
+              <Field label={gt("Time limit")} htmlFor="check-timeout">
+                <Input
+                  id="check-timeout"
+                  value={timeout}
+                  placeholder={gt("10 minutes")}
+                  onChange={(event) => setTimeoutText(event.target.value)}
+                />
+              </Field>
+              <Field
+                label={gt("Environment variables")}
+                hint={gt("One per line, as NAME=value")}
+                htmlFor="check-env"
+              >
+                <Textarea
+                  id="check-env"
+                  rows={3}
+                  value={env}
+                  onChange={(event) => setEnv(event.target.value)}
+                />
+              </Field>
+              <div className="flex items-center gap-2">
+                <Switch id="check-required" checked={required} onCheckedChange={setRequired} />
+                <Label htmlFor="check-required">
+                  <T>It must pass. Off: its result is reported on the task only.</T>
+                </Label>
+              </div>
+            </fieldset>
+          </form>
+        </DialogPanel>
+        <DialogFooter>
+          {onRemove === null ? null : (
+            <Button
+              type="button"
+              variant="ghost-destructive"
+              size="sm"
+              className="sm:me-auto"
+              disabled={readOnly || busy}
+              onClick={() => void remove()}
+            >
+              <T>Remove check</T>
+            </Button>
+          )}
+          <DialogClose render={<Button variant="outline" size="sm" disabled={busy} />}>
+            <T>Cancel</T>
+          </DialogClose>
+          <Button type="submit" form="factory-check-form" size="sm" disabled={readOnly || busy}>
+            {busy ? <Spinner size="sm" /> : null}
+            {command === null ? <T>Add check</T> : <T>Save</T>}
+          </Button>
+        </DialogFooter>
+      </DialogPopup>
+    </Dialog>
+  );
+}
+
+const skillDescriptionOf = (content: string) =>
+  /^---\r?\n[\s\S]*?^description:\s*(.+)$/m.exec(content)?.[1]?.replace(/^["']|["']$/g, "") ?? "";
+
+export function FactorySkillsSection({
+  files,
+}: {
+  readonly files: ReadonlyArray<FactoryDefinitionFile>;
+}) {
+  const gt = useGT();
+  const skills = factorySkillNames(files);
+  if (skills.length === 0) return null;
+  const projectContent = contentOf(files, FACTORY_PROJECT_PATH);
+  const shared = projectContent === null ? [] : readFactoryProject(projectContent).skills;
+  const usedBy = (skill: string) =>
+    files.flatMap((file) => {
+      const agent = factoryAgentNameOf(file.path);
+      return agent !== null && readFactoryAgent(file.content).skills.includes(skill) ? [agent] : [];
+    });
+  return (
+    <SettingsSection title={gt("Skills")}>
+      {skills.map((skill) => {
+        const content = contentOf(files, `skills/${skill}/SKILL.md`) ?? "";
+        const agents = usedBy(skill);
+        return (
+          <SettingsRow
+            key={skill}
+            title={skill}
+            description={skillDescriptionOf(content)}
+            status={
+              shared.includes(skill)
+                ? gt("Every agent gets it")
+                : agents.length === 0
+                  ? gt("No agent uses it")
+                  : gt("Used by {agents}", { agents: agents.join(", ") })
+            }
+          />
+        );
+      })}
+    </SettingsSection>
+  );
+}

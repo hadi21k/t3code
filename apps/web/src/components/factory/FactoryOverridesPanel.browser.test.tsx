@@ -119,7 +119,6 @@ describe("FactoryOverridesPanel", () => {
     await expect.element(picker).toHaveTextContent("Same as the setup");
     await picker.click();
     await browserPage.getByRole("option", { name: /Claude Sonnet 4\.6/ }).click();
-    await screen.getByRole("button", { name: "Save on this instance" }).click();
 
     await vi.waitFor(() => expect(update).toHaveBeenCalledTimes(1));
     expect(savedOverrides()).toEqual({
@@ -137,7 +136,6 @@ describe("FactoryOverridesPanel", () => {
     await expect
       .element(screen.getByRole("button", { name: "Model for builder on this instance" }))
       .toHaveTextContent("Same as the setup");
-    await screen.getByRole("button", { name: "Save on this instance" }).click();
 
     await vi.waitFor(() => expect(update).toHaveBeenCalledTimes(1));
     expect(savedOverrides()).toEqual({});
@@ -154,9 +152,22 @@ describe("FactoryOverridesPanel", () => {
 
     await expect.element(screen.getByText("elsewhereAgent · mystery-model-9")).toBeVisible();
     await expect.element(screen.getByText("Not available here")).toBeVisible();
-    await screen.getByRole("button", { name: "Save on this instance" }).click();
+    await screen.getByRole("switch", { name: "Don't start Ready tasks on their own here" }).click();
 
     await vi.waitFor(() => expect(update).toHaveBeenCalledTimes(1));
-    expect(savedOverrides()).toEqual({ models: { reviewer: stored } });
+    expect(savedOverrides()).toEqual({ models: { reviewer: stored }, runs: { autoStart: false } });
+  });
+
+  it("applies a change when it is made, with no Save button", async () => {
+    update.mockClear();
+    await using screen = await renderPanel({});
+
+    await expect
+      .element(screen.getByRole("button", { name: "Save on this instance" }))
+      .not.toBeInTheDocument();
+    await screen.getByRole("switch", { name: "Don't start Ready tasks on their own here" }).click();
+
+    await vi.waitFor(() => expect(update).toHaveBeenCalledTimes(1));
+    expect(savedOverrides()).toEqual({ runs: { autoStart: false } });
   });
 });

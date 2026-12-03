@@ -316,7 +316,7 @@ export function FactoryTaskFilesField({
         </span>
       </div>
       {error === null ? null : (
-        <p role="alert" className="text-destructive-foreground text-xs">
+        <p role="alert" className="text-xs text-destructive">
           {error}
         </p>
       )}
@@ -381,7 +381,7 @@ export function FactoryTaskAttachments({
 
   return (
     <section className="flex flex-col gap-2" aria-label={gt("Files")}>
-      <h2 className="font-semibold">
+      <h2 className="text-sm font-medium">
         <T>Files</T>
       </h2>
       {attachments.length === 0 ? null : (

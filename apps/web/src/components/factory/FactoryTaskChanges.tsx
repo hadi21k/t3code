@@ -1,16 +1,17 @@
 import type { EnvironmentId, FactoryTaskChangesResult, ProjectId } from "@t3tools/contracts";
 import { T, useGT, useMessages, Var } from "gt-react";
-import { ExternalLinkIcon, FileDiffIcon, RefreshCwIcon } from "lucide-react";
+import { ExternalLinkIcon, FileDiffIcon } from "lucide-react";
 
 import {
   PullRequestDiffStat,
   resolvePullRequestState,
 } from "~/components/pullRequest/pullRequestPresentation";
-import { Button } from "~/components/ui/button";
 import { Skeleton } from "~/components/ui/skeleton";
 import { cn } from "~/lib/utils";
 import { factory } from "~/state/factory";
-import { useEnvironmentQuery } from "~/state/query";
+
+import { useFactoryQuery } from "./factoryFailure";
+import { FactoryWarningLine } from "./FactoryWarningLine";
 
 /** The task's branch, files and pull request, read from git and the forge each time it opens. */
 export function useFactoryTaskChanges(
@@ -19,7 +20,7 @@ export function useFactoryTaskChanges(
   number: number,
   enabled: boolean,
 ) {
-  return useEnvironmentQuery(
+  return useFactoryQuery(
     enabled ? factory.taskChanges({ environmentId, input: { projectId, number } }) : null,
   );
 }
@@ -44,35 +45,36 @@ export function FactoryTaskWork({
 }) {
   const gt = useGT();
   const data = query.data;
+  const warning =
+    query.error === null ? null : (
+      <FactoryWarningLine refreshing={query.isPending} onRetry={query.refresh}>
+        <T>Could not load the changes.</T>
+      </FactoryWarningLine>
+    );
   if (data === null) {
-    return query.error === null ? (
-      <div role="status" className="flex flex-col gap-2">
-        <span className="sr-only">
-          <T>Reading the changes…</T>
-        </span>
-        <Skeleton className="h-9 w-full" />
-      </div>
-    ) : (
-      <section className="flex items-center gap-2 rounded-lg border bg-card px-3 py-2">
-        <span className="min-w-0 flex-1 text-destructive-foreground">
-          <T>The changes could not be read.</T>
-        </span>
-        <Button size="xs" variant="outline" onClick={() => query.refresh()}>
-          <RefreshCwIcon aria-hidden />
-          <T>Try again</T>
-        </Button>
-      </section>
+    return (
+      warning ?? (
+        <div role="status" className="flex flex-col gap-2">
+          <span className="sr-only">
+            <T>Reading the changes…</T>
+          </span>
+          <Skeleton className="h-9 w-full" />
+        </div>
+      )
     );
   }
-  if (data.branch === null) return null;
+  if (data.branch === null) return warning;
   return (
-    <section
-      aria-label={gt("Changes and pull request")}
-      className="flex flex-col rounded-lg border bg-card"
-    >
-      <ChangesLine data={data} onOpen={onOpenChanges} />
-      <PullRequestLine data={data} onOpen={onOpenPullRequest} />
-    </section>
+    <div className="flex flex-col gap-2">
+      {warning}
+      <section
+        aria-label={gt("Changes and pull request")}
+        className="flex flex-col rounded-lg border bg-card"
+      >
+        <ChangesLine data={data} onOpen={onOpenChanges} />
+        <PullRequestLine data={data} onOpen={onOpenPullRequest} />
+      </section>
+    </div>
   );
 }
 

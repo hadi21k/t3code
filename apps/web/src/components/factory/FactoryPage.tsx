@@ -1,6 +1,6 @@
 import { type EnvironmentId, type ProjectId } from "@t3tools/contracts";
 import { Link, Navigate, useParams, useSearch } from "@tanstack/react-router";
-import { FactoryIcon, WifiOffIcon } from "lucide-react";
+import { SquareKanbanIcon, WifiOffIcon } from "lucide-react";
 import { T, useGT, Var } from "gt-react";
 import { createContext, type ReactNode, useState } from "react";
 
@@ -27,7 +27,13 @@ import {
   ComboboxSearchInput,
   ComboboxTrigger,
 } from "~/components/ui/combobox";
-import { Empty, EmptyHeader, EmptyMedia, EmptyTitle } from "~/components/ui/empty";
+import {
+  Empty,
+  EmptyDescription,
+  EmptyHeader,
+  EmptyMedia,
+  EmptyTitle,
+} from "~/components/ui/empty";
 import { InlineButton } from "~/components/ui/button";
 import { SidebarInset } from "~/components/ui/sidebar";
 import { isElectron } from "~/env";
@@ -184,6 +190,7 @@ export function FactoryPage({
   page,
   width,
   toolbar,
+  headerActions,
   onPickProject,
   children,
   panel,
@@ -194,6 +201,8 @@ export function FactoryPage({
   /** A reading page's width; the board leaves it out and takes the full width. */
   readonly width?: WorkspacePageWidth;
   readonly toolbar?: ReactNode;
+  /** The header's right side, where T3 Code's pages put their page actions and panel toggle. */
+  readonly headerActions?: ReactNode;
   readonly onPickProject?: (project: FactoryProjectChoice) => void;
   readonly children?: ReactNode;
   /** T3 Code's right panel beside the page, as the issues page places its own. */
@@ -218,11 +227,14 @@ export function FactoryPage({
         <Empty>
           <EmptyHeader>
             <EmptyMedia variant="icon">
-              <FactoryIcon />
+              <SquareKanbanIcon />
             </EmptyMedia>
             <EmptyTitle>
-              <T>This project is not on any connected environment.</T>
+              <T>Project not found</T>
             </EmptyTitle>
+            <EmptyDescription>
+              <T>Connect the environment this project is on to see its factory.</T>
+            </EmptyDescription>
           </EmptyHeader>
         </Empty>
       ) : (
@@ -278,6 +290,17 @@ export function FactoryPage({
                 </>
               )}
             </WorkspaceBreadcrumb>
+            {headerActions === undefined ? null : (
+              <>
+                <div className="min-w-0 flex-1" />
+                <div
+                  className="flex items-center gap-1 [-webkit-app-region:no-drag]"
+                  data-workspace-titlebar-controls
+                >
+                  {headerActions}
+                </div>
+              </>
+            )}
           </WorkspacePageHeader>
           {target.kind === "ready" && target.offline ? (
             <FileSurfaceNotice>

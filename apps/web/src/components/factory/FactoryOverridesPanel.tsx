@@ -10,8 +10,6 @@ import { T, useGT, useMessages } from "gt-react";
 import { useState } from "react";
 
 import { SettingsRow, SettingsSection } from "~/components/settings/settingsLayout";
-import { Alert, AlertDescription } from "~/components/ui/alert";
-import { Button } from "~/components/ui/button";
 import {
   Select,
   SelectItem,
@@ -19,17 +17,16 @@ import {
   SelectTrigger,
   SelectValue,
 } from "~/components/ui/select";
-import { Spinner } from "~/components/ui/spinner";
 import { Switch } from "~/components/ui/switch";
-import { toastManager } from "~/components/ui/toast";
 import { factory } from "~/state/factory";
 import { useAtomCommand } from "~/state/use-atom-command";
 
-import { factoryFailureMessage, newFactoryRequestId } from "./factoryBoard.logic";
+import { newFactoryRequestId } from "./factoryBoard.logic";
 import { FactoryModelPicker } from "./FactoryModelPicker";
 import { FACTORY_RUNTIME_MODES, factoryAgentsOf, modeLabel } from "./factorySetup.logic";
+import { factoryFailureToast } from "./factoryToast";
 
-/** The two fields the form edits, over whatever else a stored override holds (its options). */
+/** The two fields the row edits, over whatever else a stored override holds (its options). */
 type ModelDraft = {
   readonly instanceId: string;
   readonly model: string;
@@ -38,6 +35,13 @@ type ModelDraft = {
   readonly restInstance: string;
 };
 
+interface OverridesDraft {
+  readonly models: ReadonlyMap<string, ModelDraft>;
+  readonly gates: ReadonlySet<string>;
+  readonly maxMode: RuntimeMode | "";
+  readonly noAutoStart: boolean;
+}
+
 const modelOf = (value: unknown): ModelDraft | null => {
   if (typeof value !== "object" || value === null || Array.isArray(value)) return null;
   const { instanceId, model, ...rest } = value as Record<string, unknown>;
@@ -45,9 +49,12 @@ const modelOf = (value: unknown): ModelDraft | null => {
   return { instanceId: instance, model: String(model ?? ""), rest, restInstance: instance };
 };
 
+const NO_MODEL: ModelDraft = { instanceId: "", model: "", rest: {}, restInstance: "" };
+
 /**
  * Personal overrides: kept in this instance's project settings, never in the project's setup or
- * its exports. They change models and only make the factory stricter.
+ * its exports. They change models and only make the factory stricter. Each change applies when
+ * made, as Settings does.
  */
 export function FactoryOverridesPanel({
   environmentId,
@@ -68,30 +75,21 @@ export function FactoryOverridesPanel({
     label: "factory save overrides",
     reportFailure: false,
   });
-  const [models, setModels] = useState<ReadonlyMap<string, ModelDraft>>(
-    () =>
-      new Map(
-        Object.entries(data.overrides.models ?? {}).flatMap(([agent, value]) => {
-          const model = modelOf(value);
-          return model === null ? [] : [[agent, model] as const];
-        }),
-      ),
-  );
-  const [gates, setGates] = useState<ReadonlySet<string>>(
-    () => new Set(data.overrides.gates?.enable ?? []),
-  );
-  const [maxMode, setMaxMode] = useState<RuntimeMode | "">(data.overrides.maxRuntimeMode ?? "");
-  const [noAutoStart, setNoAutoStart] = useState(data.overrides.runs?.autoStart === false);
-  const [refusal, setRefusal] = useState<string | null>(null);
+  const [draft, setDraft] = useState<OverridesDraft>(() => ({
+    models: new Map(
+      Object.entries(data.overrides.models ?? {}).flatMap(([agent, value]) => {
+        const model = modelOf(value);
+        return model === null ? [] : [[agent, model] as const];
+      }),
+    ),
+    gates: new Set(data.overrides.gates?.enable ?? []),
+    maxMode: data.overrides.maxRuntimeMode ?? "",
+    noAutoStart: data.overrides.runs?.autoStart === false,
+  }));
   const [busy, setBusy] = useState(false);
   const effective = data.effective;
 
-  if (effective === null)
-    return (
-      <p className="text-muted-foreground text-sm">
-        <T>Overrides apply over a working setup. Set one up first.</T>
-      </p>
-    );
+  if (effective === null) return null;
 
   // Rows and names come from the version new tasks start with, as the server checks them.
   const agents = effective.agents;
@@ -107,10 +105,13 @@ export function FactoryOverridesPanel({
     ...(effective.ignored.includes("models.coordinator") ? [] : ["coordinator"]),
   ]);
   const gateNames = new Set(effective.gates.map((gate) => gate.stage));
+  const locked = readOnly || busy;
 
-  const submit = async () => {
-    // Overrides naming what the setup no longer has do nothing, so a save drops them.
-    const keptModels = [...models.entries()]
+  const apply = async (next: OverridesDraft) => {
+    const previous = draft;
+    setDraft(next);
+    // Overrides naming what the setup no longer has do nothing, so a change drops them.
+    const keptModels = [...next.models.entries()]
       .filter(
         ([agent, model]) =>
           agentNames.has(agent) && (model.instanceId !== "" || model.model !== ""),
@@ -123,13 +124,13 @@ export function FactoryOverridesPanel({
           model: model.model,
         },
       ]);
-    const keptGates = [...gates].filter((stage) => gateNames.has(stage));
-    const keptMode = lowerModes.some((mode) => mode.id === maxMode) ? maxMode : "";
+    const keptGates = [...next.gates].filter((stage) => gateNames.has(stage));
+    const keptMode = lowerModes.some((mode) => mode.id === next.maxMode) ? next.maxMode : "";
     const overrides: FactoryOverrides = {
       ...(keptModels.length === 0 ? {} : { models: Object.fromEntries(keptModels) }),
       ...(keptGates.length === 0 ? {} : { gates: { enable: keptGates } }),
       ...(keptMode === "" ? {} : { maxRuntimeMode: keptMode }),
-      ...(noAutoStart ? { runs: { autoStart: false } } : {}),
+      ...(next.noAutoStart ? { runs: { autoStart: false } } : {}),
     };
     setBusy(true);
     const result = await updateProject({
@@ -143,71 +144,28 @@ export function FactoryOverridesPanel({
     });
     setBusy(false);
     if (result._tag === "Failure") {
-      setRefusal(factoryFailureMessage(result));
+      setDraft(previous);
+      factoryFailureToast(gt("Could not change this setting"), result);
       return;
     }
-    setRefusal(null);
-    toastManager.add({
-      type: "success",
-      title: gt("Saved on this instance only. New tasks here start with it."),
-    });
     onSaved();
   };
 
   return (
-    <form
-      aria-label={gt("Only on this instance")}
-      className="flex max-w-4xl flex-col gap-5 text-sm"
-      onSubmit={(event) => {
-        event.preventDefault();
-        void submit();
-      }}
-    >
-      <p className="text-muted-foreground">
-        <T>
-          These settings stay on this instance and are never part of the setup or its exports, so
-          colleagues never get them. They may change models and make the factory stricter, never
-          looser. New tasks start with them; running tasks keep what they started with.
-        </T>
-      </p>
-      {refusal === null ? null : (
-        <Alert variant="error">
-          <AlertDescription>{refusal}</AlertDescription>
-        </Alert>
-      )}
-      {effective.ignored.length === 0 ? null : (
-        <Alert variant="warning">
-          <AlertDescription>
-            {gt(
-              "These overrides name something the setup no longer has, so they do nothing: {names}",
-              {
-                names: effective.ignored.join(", "),
-              },
-            )}
-          </AlertDescription>
-        </Alert>
-      )}
-
-      <SettingsSection title={gt("Model per agent")}>
+    <>
+      <SettingsSection title={gt("Model per agent on this instance")}>
         {agents.map((agent) => {
           const file = filesByAgent.get(agent.name);
           const repository = file === undefined ? null : readFactoryAgent(file.content).model;
-          const override = models.get(agent.name) ?? {
-            instanceId: "",
-            model: "",
-            rest: {},
-            restInstance: "",
-          };
-          const set = (patch: Partial<ModelDraft>) =>
-            setModels(new Map(models).set(agent.name, { ...override, ...patch }));
+          const override = draft.models.get(agent.name) ?? NO_MODEL;
           return (
             <SettingsRow
               key={agent.name}
-              title={<span className="font-mono">{agent.name}</span>}
+              title={agent.name}
               description={
                 repository?.model
-                  ? gt("Setup: {model}", { model: repository.model })
-                  : gt("Setup: project default")
+                  ? gt("The setup uses {model}.", { model: repository.model })
+                  : gt("The setup uses the project's default model.")
               }
               control={
                 <FactoryModelPicker
@@ -219,8 +177,16 @@ export function FactoryOverridesPanel({
                     agent: agent.name,
                   })}
                   ariaLabel={gt("Model for {agent} on this instance", { agent: agent.name })}
-                  readOnly={readOnly}
-                  onChange={(model) => set(model ?? { instanceId: "", model: "" })}
+                  readOnly={locked}
+                  onChange={(model) =>
+                    void apply({
+                      ...draft,
+                      models: new Map(draft.models).set(agent.name, {
+                        ...override,
+                        ...(model ?? { instanceId: "", model: "" }),
+                      }),
+                    })
+                  }
                 />
               }
             />
@@ -228,9 +194,12 @@ export function FactoryOverridesPanel({
         })}
       </SettingsSection>
 
-      <SettingsSection title={gt("Gates")}>
+      <SettingsSection title={gt("Gates on this instance")}>
         {effective.gates.length === 0 ? (
-          <SettingsRow title={gt("This workflow has no gates.")} />
+          <SettingsRow
+            title={gt("No gates")}
+            description={gt("This workflow never stops for your approval.")}
+          />
         ) : (
           effective.gates.map((gate) =>
             gate.by === "repository" ? (
@@ -247,14 +216,14 @@ export function FactoryOverridesPanel({
                 description={gt("Off in the setup. Switch it on for tasks here.")}
                 control={
                   <Switch
-                    checked={gates.has(gate.stage)}
-                    disabled={readOnly}
+                    checked={draft.gates.has(gate.stage)}
+                    disabled={locked}
                     aria-label={gate.title}
                     onCheckedChange={(on) => {
-                      const next = new Set(gates);
-                      if (on) next.add(gate.stage);
-                      else next.delete(gate.stage);
-                      setGates(next);
+                      const gates = new Set(draft.gates);
+                      if (on) gates.add(gate.stage);
+                      else gates.delete(gate.stage);
+                      void apply({ ...draft, gates });
                     }}
                   />
                 }
@@ -264,19 +233,25 @@ export function FactoryOverridesPanel({
         )}
       </SettingsSection>
 
-      <SettingsSection title={gt("Runs")}>
+      <SettingsSection title={gt("Runs on this instance")}>
         <SettingsRow
           title={gt("Permission cap")}
-          description={gt("only lower than {mode}", { mode: modeLabel(repositoryCap, resolve) })}
+          description={gt("Lower than {mode}, for tasks started here.", {
+            mode: modeLabel(repositoryCap, resolve),
+          })}
           control={
             <Select
-              value={maxMode}
-              disabled={readOnly || (lowerModes.length === 0 && maxMode === "")}
-              onValueChange={(value) => setMaxMode((value ?? "") as RuntimeMode | "")}
+              value={draft.maxMode}
+              disabled={locked || (lowerModes.length === 0 && draft.maxMode === "")}
+              onValueChange={(value) =>
+                void apply({ ...draft, maxMode: (value ?? "") as RuntimeMode | "" })
+              }
             >
               <SelectTrigger size="sm" aria-label={gt("Permission cap")}>
                 <SelectValue>
-                  {maxMode === "" ? gt("Same as the setup") : modeLabel(maxMode, resolve)}
+                  {draft.maxMode === ""
+                    ? gt("Same as the setup")
+                    : modeLabel(draft.maxMode, resolve)}
                 </SelectValue>
               </SelectTrigger>
               <SelectPopup align="end" alignItemWithTrigger={false}>
@@ -292,23 +267,28 @@ export function FactoryOverridesPanel({
         />
         <SettingsRow
           title={gt("Don't start Ready tasks on their own here")}
+          description={gt("Tasks wait in Ready until you start them.")}
           control={
             <Switch
-              checked={noAutoStart}
-              disabled={readOnly}
+              checked={draft.noAutoStart}
+              disabled={locked}
               aria-label={gt("Don't start Ready tasks on their own here")}
-              onCheckedChange={setNoAutoStart}
+              onCheckedChange={(noAutoStart) => void apply({ ...draft, noAutoStart })}
             />
           }
         />
+        {effective.ignored.length === 0 ? null : (
+          <SettingsRow
+            title={gt("Settings that do nothing")}
+            description={
+              <T>
+                Some of these name an agent or a gate the setup no longer has. The next change here
+                drops them.
+              </T>
+            }
+          />
+        )}
       </SettingsSection>
-
-      <div className="flex justify-end">
-        <Button type="submit" size="sm" disabled={readOnly || busy}>
-          {busy ? <Spinner size="sm" /> : null}
-          <T>Save on this instance</T>
-        </Button>
-      </div>
-    </form>
+    </>
   );
 }
