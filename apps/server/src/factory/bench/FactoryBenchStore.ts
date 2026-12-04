@@ -428,7 +428,7 @@ const make = Effect.gen(function* () {
 
   const summaryOf = Effect.fn("FactoryBenchStore.summary")(function* (row: BenchRow) {
     const [counts] = yield* sql<{ readonly done: number; readonly total: number }>`
-      SELECT coalesce(sum(status IN ('graded', 'failed', 'skipped')), 0) AS done, count(*) AS total
+      SELECT coalesce(sum(status IN ('graded', 'failed')), 0) AS done, count(*) AS total
       FROM factory_bench_attempts WHERE bench_id = ${row.bench_id}
     `;
     const spent = yield* spentOf(row.bench_id);

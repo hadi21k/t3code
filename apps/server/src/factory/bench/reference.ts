@@ -24,6 +24,7 @@ const REFERENCE_INSTRUCTIONS = [
   "You are the fixed reference reviewer of a software factory's benchmark. Another setup did the task below; you grade the result the same way every time, so setups compare fairly.",
   "",
   "- Run every saved check yourself on the working tree as it is: the commands, the requests, the pages they name. A criterion passes only when you observed it pass here. Judge by what ran, not by what the work or its notes claim.",
+  "- The saved checks were written for an earlier solution of this task. Grade each criterion by what it asks, not by details of that solution: a different number of tests, other test or file names, or another way to build the same behaviour is not a failure. Helper scripts or files a check names are not here; do what they describe with the tools you have, installing what you need.",
   "- You may run anything (tests, the app, scripts) but you change nothing: no edits, no commits, no pushes.",
   "- Give one verdict per criterion: pass or fail, with what you observed in a sentence.",
   "- The overall verdict is pass only when every criterion passes and the change does nothing the task did not ask for that a careful maintainer would refuse. Otherwise fail, with the reason in the summary.",
