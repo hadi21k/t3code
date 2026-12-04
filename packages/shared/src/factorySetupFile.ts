@@ -160,6 +160,24 @@ export function readFactoryChecks(content: string): FactoryChecksDraft {
   };
 }
 
+export const FACTORY_EVIDENCE_PATH = "evidence.yaml";
+
+/** One rule of a project's evidence policy (D41): what proof a kind of change needs. */
+export interface FactoryEvidenceRule {
+  readonly name: string;
+  readonly when: string;
+  readonly needs: ReadonlyArray<string>;
+}
+
+export function readFactoryEvidence(content: string | null): ReadonlyArray<FactoryEvidenceRule> {
+  const fields = content === null ? {} : fieldsOf(content);
+  const rules = Array.isArray(fields.rules) ? fields.rules : [];
+  return rules.map((value) => {
+    const rule = isObj(value) ? value : {};
+    return { name: text(rule.name), when: text(rule.when), needs: names(rule.needs) };
+  });
+}
+
 /** One change to a YAML file: the value at a path, or `undefined` to remove it. */
 export interface FactoryYamlEdit {
   readonly path: ReadonlyArray<string | number>;

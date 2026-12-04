@@ -338,6 +338,53 @@ it.live("keeps criterion ids the task's own, never reused, and archives only a t
   }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
 );
 
+it.live(
+  "the owner changes a running task's type, which no stage replaces, while its brief stays fixed",
+  () =>
+    Effect.gen(function* () {
+      const { services, checkout } = yield* setup();
+      yield* Effect.gen(function* () {
+        const tasks = yield* FactoryTasks.FactoryTasks;
+        const sql = yield* SqlClient.SqlClient;
+        const project = yield* checkout("shop", VALID);
+        yield* enable(tasks, project);
+        const task = yield* create(tasks, project, "Export");
+        // A stage classified it as the run began (D41).
+        yield* sql`
+        UPDATE factory_tasks SET state = 'started', attempt = 1,
+          definition_hash = (SELECT hash FROM factory_definition_versions LIMIT 1),
+          run_id = 'run-1', started_at = '2026-01-01T00:00:00Z',
+          task_type = 'feature', task_type_by = 'agent', task_type_reason = 'New behaviour.',
+          risk = 'low'
+        WHERE task_id = ${task.taskId}
+      `;
+        const update = (revision: number, patch: Record<string, unknown>) =>
+          tasks
+            .update(
+              { requestId: requestId(), taskId: task.taskId, expectedRevision: revision, patch },
+              session,
+            )
+            .pipe(
+              Effect.as("ok"),
+              Effect.catchTags({ FactoryRequestError: (error) => Effect.succeed(error.reason) }),
+            );
+        const typed = yield* update(0, { taskType: "bug" });
+        const described = yield* update(1, { description: "changed" });
+        const [row] = yield* sql<{ readonly task_type: string; readonly task_type_by: string }>`
+        SELECT task_type, task_type_by FROM factory_tasks WHERE task_id = ${task.taskId}
+      `;
+        assert.deepStrictEqual(
+          { typed, described, row },
+          {
+            typed: "ok",
+            described: "move-refused",
+            row: { task_type: "bug", task_type_by: "owner" },
+          },
+        );
+      }).pipe(Effect.provide(services));
+    }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
+);
+
 it.live("archives a task whose run ended, and restores each task where it was archived from", () =>
   Effect.gen(function* () {
     const { services, checkout } = yield* setup();

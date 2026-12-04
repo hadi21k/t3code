@@ -50,6 +50,7 @@ it.effect(
             "factory_command_receipts",
             "factory_definition_files",
             "factory_definition_versions",
+            "factory_evidence",
             "factory_findings",
             "factory_knowledge",
             "factory_outbound",

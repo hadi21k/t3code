@@ -641,6 +641,7 @@ const make = Effect.gen(function* () {
     }
     const project = {
       packageJson,
+      rootNames: names,
       rootFiles: new Set(STARTER_PROBED_FILES.filter((file) => names.has(file))),
       texts,
       services: options?.services === true,

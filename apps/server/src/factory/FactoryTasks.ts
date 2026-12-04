@@ -280,6 +280,7 @@ const make = Effect.gen(function* () {
             ...(patch.labels === undefined ? {} : { labels: patch.labels }),
             ...(attachments === undefined ? {} : { attachments }),
             ...(patch.baseBranch === undefined ? {} : { baseBranch: patch.baseBranch }),
+            ...(patch.taskType === undefined ? {} : { taskType: patch.taskType }),
           },
           {
             kind: "task.updated",

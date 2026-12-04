@@ -40,6 +40,7 @@ import {
   FactorySkillsSection,
   FactoryWorkflowSection,
 } from "./FactorySetupSections";
+import { FactoryEvidenceSection } from "./FactoryEvidenceSection";
 import { FactoryToolRoomSection } from "./FactoryToolRoom";
 import { FactorySetupTextButton } from "./FactorySetupTextDialog";
 import { factoryAgentsOf, factoryProblemArea, factoryProblemText } from "./factorySetup.logic";
@@ -448,6 +449,7 @@ function FactorySetup({
                 data.starter?.state === "done" && (data.starter.failed ?? []).length === 0
               }
             />
+            <FactoryEvidenceSection files={data.files} readOnly={readOnly} save={save} />
             <FactoryAgentsPanel
               environmentId={environmentId}
               projectId={projectId}

@@ -55,6 +55,8 @@ const FAILURE_WORDS: Record<FactoryFailureReason, string> = {
   rejected: msg("You rejected it"),
   "pr-closed": msg("The pull request was closed"),
   cancelled: msg("You cancelled it"),
+  "cannot-reproduce": msg("The bug could not be reproduced"),
+  "wrong-premise": msg("It already worked before the change"),
   other: msg("The workflow stopped itself"),
 };
 

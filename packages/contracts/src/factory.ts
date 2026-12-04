@@ -217,6 +217,9 @@ export const FACTORY_FAILURE_REASONS = [
   "rejected",
   "pr-closed",
   "cancelled",
+  /** The verifier's run before the change ended the task (D41). */
+  "cannot-reproduce",
+  "wrong-premise",
   /** The run stopped itself for a reason of the workflow, such as no stage to go to next. */
   "other",
 ] as const;
@@ -290,6 +293,10 @@ export const FactoryAttentionKind = Schema.Literals([
   "run-missing",
   "rejected",
   "pr-closed",
+  /** The verifier could not reproduce the bug before any fix (D41). */
+  "cannot-reproduce",
+  /** The verifier found the feature's check passing before the change (D41). */
+  "wrong-premise",
 ]);
 
 export const FactoryAttention = Schema.Struct({
@@ -592,6 +599,10 @@ export const FactoryTaskDetail = Schema.Struct({
   preExistingChecks: Schema.optionalKey(Schema.Array(FactoryPreExistingCheck)),
   /** Every address the task reached from its container, across its runs. Absent from older servers. */
   outbound: Schema.optionalKey(Schema.Array(FactoryOutboundAddress)),
+  /** The task's type and initial risk (D41); null before a stage or the owner set it. */
+  taskClass: Schema.optionalKey(Schema.NullOr(FactoryTaskClass)),
+  /** Every piece of evidence across the task's runs, oldest first. Absent from older servers. */
+  evidence: Schema.optionalKey(Schema.Array(FactoryEvidence)),
 });
 export type FactoryTaskDetail = typeof FactoryTaskDetail.Type;
 
@@ -712,6 +723,8 @@ export const FactoryTaskUpdateInput = Command({
     /** The whole list: kept files by their id, new uploads by theirs. */
     attachments: Schema.optionalKey(TaskAttachments),
     baseBranch: Schema.optionalKey(TrimmedNonEmptyString),
+    /** The owner's type for the task (D41), which no stage replaces; allowed while it runs. */
+    taskType: Schema.optionalKey(FactoryTaskType),
   }),
 });
 export type FactoryTaskUpdateInput = typeof FactoryTaskUpdateInput.Type;

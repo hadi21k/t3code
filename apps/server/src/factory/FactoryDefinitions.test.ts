@@ -596,7 +596,7 @@ it.live("a starter is stored for a project with no setup, writes nothing, and ne
           written: true,
           problems: [],
           current: 1,
-          files: 11,
+          files: 13,
           fitted: true,
           history: ["starter"],
           again: "save-conflict",

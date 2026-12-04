@@ -391,7 +391,12 @@ const make = Effect.gen(function* () {
     }
     const runId = task.value.runId;
     const run = runId === null ? Option.none() : yield* runOf(runId);
-    if (runId === null || Option.isNone(run)) {
+    // A task the verifier ended before any change (D41) starts again, under the type it has now.
+    const endedByPremise =
+      Option.isSome(run) &&
+      run.value.status === "stopped" &&
+      (run.value.detail === "cannot-reproduce" || run.value.detail === "wrong-premise");
+    if (runId === null || Option.isNone(run) || endedByPremise) {
       // The run is gone (run-missing): a new attempt from Ready.
       yield* runs
         .returnToBacklog(

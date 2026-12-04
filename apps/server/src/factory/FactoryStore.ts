@@ -8,6 +8,7 @@ import {
   FactoryKnowledgeSource,
   type FactoryPriority,
   FactoryTaskId,
+  type FactoryTaskType,
   MAX_FACTORY_KNOWLEDGE,
   type ProjectId,
 } from "@t3tools/contracts";
@@ -185,7 +186,10 @@ export type FactoryTaskChange = Partial<
     | "baseBranch"
     | "state"
   >
->;
+> & {
+  /** The owner's type for the task (D41); it replaces a stage's and none replaces it. */
+  readonly taskType?: FactoryTaskType;
+};
 
 type Write<A> = Effect.Effect<A, FactoryStoreError | SqlError.SqlError, SqlClient.SqlClient>;
 
@@ -1193,6 +1197,9 @@ const make = Effect.gen(function* () {
                 ? null
                 : set("attachments_json", jsonText(change.attachments)),
               change.baseBranch === undefined ? null : set("base_branch", change.baseBranch),
+              change.taskType === undefined ? null : set("task_type", change.taskType),
+              change.taskType === undefined ? null : set("task_type_by", "owner"),
+              change.taskType === undefined ? null : set("task_type_reason", ""),
               change.state === undefined ? null : set("state", change.state),
               change.state === undefined
                 ? null

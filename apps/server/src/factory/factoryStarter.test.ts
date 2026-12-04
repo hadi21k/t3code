@@ -26,8 +26,41 @@ describe("factory starter", () => {
     expect(files.map((file) => file.path)).not.toContain("checks/project.yaml");
     const workflow = files.find((file) => file.path === "workflows/default.yaml")!.content;
     expect(workflow).not.toContain("kind: check");
-    expect(workflow).toContain("next: [review]");
+    expect(workflow).toContain("    verify: before\n    next: [build]");
+    expect(workflow).toContain("    criteria: optional\n    next: [verify]");
     expect(files.map((file) => file.content).join("\n")).not.toContain("git show");
+  });
+
+  it.each([
+    {
+      kind: "a site with pages",
+      project: { packageJson: manifest({ dependencies: { react: "19" } }), names: [] },
+      rules: ["bug-fix", "page-change", "behaviour-change"],
+      bug: "[recording, screenshot]",
+    },
+    {
+      kind: "a service with endpoints",
+      project: { packageJson: null, names: ["go.mod", "openapi.yaml"] },
+      rules: ["bug-fix", "endpoint-change", "behaviour-change"],
+      bug: "[request, log]",
+    },
+    {
+      kind: "a command or library",
+      project: { packageJson: null, names: ["Cargo.toml"] },
+      rules: ["bug-fix", "behaviour-change"],
+      bug: "[command-output, test-report]",
+    },
+  ])("offers an evidence policy fitted to $kind", ({ project, rules, bug }) => {
+    const files = factoryStarterFiles({
+      packageJson: project.packageJson,
+      rootFiles: new Set(),
+      rootNames: new Set(project.names),
+    });
+    const evidence = freezeDefinition(
+      files.map((file) => ({ path: file.path, bytes: encoder.encode(file.content) })),
+    ).evidence;
+    expect(evidence?.map((rule) => rule.name)).toEqual(rules);
+    expect(`[${evidence?.[0]?.needs.join(", ")}]`).toBe(bug);
   });
 
   it("offers the checks it was given with their sources, and lists the ones that failed", () => {
