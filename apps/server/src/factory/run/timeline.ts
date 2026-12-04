@@ -37,10 +37,19 @@ export function factoryRunEntryOf(
       const skipped = Array.isArray(data.skippedTitles)
         ? data.skippedTitles.filter((title) => typeof title === "string")
         : [];
+      const who = data.foreman === true ? "Foreman" : "Coordinator";
+      const how =
+        data.foreman !== true
+          ? ""
+          : data.again === true
+            ? " again"
+            : data.outOfOrder === true
+              ? " out of the default order"
+              : "";
       const chose =
         str(data.stage).length === 0
-          ? "Coordinator stopped to ask you"
-          : `Coordinator ${skipped.length === 0 ? "" : `skipped ${skipped.join(" and ")} and `}chose ${str(data.title, str(data.stage))}`;
+          ? `${who} stopped to ask you`
+          : `${who} ${skipped.length === 0 ? "" : `skipped ${skipped.join(" and ")} and `}${data.foreman === true ? "ran" : "chose"} ${str(data.title, str(data.stage))}${how}`;
       return {
         ...base,
         tone: "muted",
@@ -52,11 +61,45 @@ export function factoryRunEntryOf(
       const move = record(data.move);
       return {
         ...base,
-        tone: "muted",
-        text: `Coordinator's choice of ${str(move.stage, str(move.kind, "a move"))} was refused: ${str(data.detail)}`,
+        tone: data.rule === "proof-missing" || data.rule === "gate-skipped" ? "warn" : "muted",
+        text: `${data.foreman === true || data.rule === "proof-missing" ? "Foreman" : "Coordinator"}'s choice of ${str(move.stage, str(move.kind, "a move"))} was refused: ${str(data.detail)}`,
         link: linkThread,
       };
     }
+    case "review.finished": {
+      const findings = num(data.findings) ?? 0;
+      const missing = num(data.missing) ?? 0;
+      const route = str(data.route);
+      return {
+        ...base,
+        tone: route === "pass" ? "ok" : route === "not-verified" ? "warn" : "muted",
+        text: `Review rated the risk ${str(data.risk, "unknown")}, with ${findings} ${findings === 1 ? "finding" : "findings"} and ${missing} missing ${missing === 1 ? "piece" : "pieces"} of evidence${str(data.model).length === 0 ? "" : `, on ${str(data.model)}`}`,
+        link: linkThread,
+      };
+    }
+    case "review.sent-back": {
+      const items = Array.isArray(data.items)
+        ? data.items.filter((item): item is string => typeof item === "string")
+        : [];
+      return {
+        ...base,
+        tone: "warn",
+        text: `Review sent the work back to ${str(data.toTitle, str(data.to))}: ${data.cause === "evidence" ? "evidence is missing" : "a defect to fix"}${items.length === 0 ? "" : ` (${items[0]!.slice(0, 160)}${items.length > 1 ? `, and ${items.length - 1} more` : ""})`}`,
+      };
+    }
+    case "review.wrote":
+      return {
+        ...base,
+        tone: "warn",
+        text: `The review tried to change the work (${str(data.changed)}); its changes were undone and it reviews again`,
+        link: linkThread,
+      };
+    case "pr.refused":
+      return {
+        ...base,
+        tone: "warn",
+        text: `The pull request waits until ${(Array.isArray(data.titles) ? data.titles.map((title) => str(title)) : []).join(", ")} ${Array.isArray(data.titles) && data.titles.length === 1 ? "passes" : "pass"} on ${str(data.commit).slice(0, 12)}; ${titleOf(data)} runs first`,
+      };
     case "coordinator.defaulted":
       return {
         ...base,

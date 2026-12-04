@@ -4,7 +4,14 @@ import * as NodeFS from "node:fs";
 
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
-import { FactoryTaskId, ProjectId } from "@t3tools/contracts";
+import {
+  type FactoryMissingEvidence,
+  type FactoryProcessFinding,
+  type FactoryReviewFinding,
+  type FactoryRisk,
+  FactoryTaskId,
+  ProjectId,
+} from "@t3tools/contracts";
 import * as NodeSqliteClient from "@t3tools/shared/nodeSqliteClient";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
@@ -39,7 +46,11 @@ import {
   FactoryStepPort,
   type PullRequestOpened,
   type ReviewComment,
+  type ReviewRecordInput,
+  type RunRecordSnapshot,
   type StageLaunch,
+  type WorktreeDiff,
+  type WorktreeHead,
 } from "./FactoryStepPort.ts";
 import { commitIdentityCommands, identityToSet } from "./commitIdentity.ts";
 import { factoryTask } from "./factoryTask.ts";
@@ -100,8 +111,19 @@ export interface Turn {
   readonly files?: ReadonlyArray<string>;
   /** The task's type the stage gives (D41). */
   readonly classify?: "bug" | "feature" | "refactor" | "docs" | "config";
+  /** The risk given with `classify`; low when absent. */
+  readonly classifyRisk?: FactoryRisk;
   /** The turn leaves changes in the worktree it does not commit. */
   readonly uncommitted?: true;
+  /** The turn commits a change, whatever its stage (a reviewer that must not, for one). */
+  readonly commits?: true;
+  /** A review of the whole run (D42): what it found; it passes clean when absent. */
+  readonly review?: {
+    readonly findings?: ReadonlyArray<FactoryReviewFinding>;
+    readonly process?: ReadonlyArray<FactoryProcessFinding>;
+    readonly missing?: ReadonlyArray<FactoryMissingEvidence>;
+    readonly risk?: FactoryRisk;
+  };
   /** The turn dies under the agent with this detail, as a killed provider process does. */
   readonly dies?: string;
   /** The server cancels the turn, as a restart does. */
@@ -136,13 +158,17 @@ export interface Script {
   /** The coordinator's moves in order; past the end, the default next stage its brief names. */
   readonly coordinator?: Array<CoordinatorMove>;
   /** The workflow version the engine runs; the newest by default. */
-  readonly version?: 1 | 2 | 3 | 4 | 5 | 6;
+  readonly version?: 1 | 2 | 3 | 4 | 5 | 6 | 7;
   /** A sealed instance (D37): its cap is full access. */
   readonly sealed?: boolean;
   /** The fixer's results in order; past the end, it could not fix it. */
   readonly fixer?: Array<FixerResult>;
   /** The task's files as each stage launch gets them. */
   readonly files?: Pick<StageLaunch, "attachments" | "files">;
+  /** What the run record holds when a reviewer reads it; empty when absent. */
+  readonly runRecord?: RunRecordSnapshot;
+  /** The change as a reviewer reads it; a one-file change when absent. */
+  readonly diff?: WorktreeDiff;
   /** The type the owner gave the task before it started (D41). */
   readonly ownerType?: "bug" | "feature" | "refactor" | "docs" | "config";
 }
@@ -164,6 +190,27 @@ export const VERIFIED_SETUP: Record<string, string> = {
   "agents/verifier.md": AGENT("Runs the change as its user does."),
   "evidence.yaml":
     "rules:\n  - name: page\n    when: A change a person sees on a page\n    needs: [recording, screenshot]\n",
+};
+
+/** The verified workflow whose review reviews the whole run (D42), with models by risk. */
+export const REVIEWED_SETUP: Record<string, string> = {
+  ...VERIFIED_SETUP,
+  "factory.yaml": [
+    "format: 1",
+    "workflow: default",
+    "coordinator:\n  agent: coordinator",
+    "review:",
+    "  models:",
+    "    low:\n      instanceId: claudeAgent\n      model: claude-sonnet-5-5\n      options:\n        effort: medium",
+    "    medium:\n      instanceId: claudeAgent\n      model: claude-opus-5-5\n      options:\n        effort: high",
+    "    high:\n      instanceId: claudeAgent\n      model: claude-opus-5-5\n      options:\n        effort: high",
+    "",
+  ].join("\n"),
+  "workflows/default.yaml": VERIFIED_SETUP["workflows/default.yaml"]!.replace(
+    "agent: reviewer\n    interactionMode: plan\n    criteria: required\n    inputs: [verify]",
+    "agent: reviewer\n    review: true\n    criteria: required",
+  ),
+  "agents/reviewer.md": AGENT("Reviews the whole run."),
 };
 
 /** A provider instance that does not apply agent profiles, for a launch that must be refused. */
@@ -272,16 +319,48 @@ const scriptedAgents = (script: Script, heads: Heads) => {
             heads.dirty = false;
           }
         }
+        if (scripted.commits === true && stage !== "build") {
+          heads.count += 1;
+          heads.dirty = false;
+        }
         const classification =
           scripted.classify === undefined
             ? {}
             : {
                 classification: {
                   type: scripted.classify,
-                  risk: "low",
+                  risk: scripted.classifyRisk ?? "low",
                   reason: `It is a ${scripted.classify}.`,
                 },
               };
+        const reviewFolder = /that bears on your verdict as files in (\S+) and/.exec(prompt)?.[1];
+        if (reviewFolder !== undefined) {
+          const verdicts = scripted.verdicts ?? { AC1: outcome === "pass" ? "pass" : "fail" };
+          NodeFS.writeFileSync(`${reviewFolder}/tests.txt`, "12 passed");
+          return Effect.succeed<AgentResult>({
+            ending: "completed",
+            detail: "",
+            reply: "",
+            output: {
+              outcome,
+              summary: scripted.summary ?? `${stage} ${outcome}`,
+              criteria: Object.entries(verdicts).map(([id, verdict]) => ({
+                id,
+                verdict,
+                evidence: `the review saw ${verdict}`,
+              })),
+              findings: scripted.review?.findings ?? [],
+              process: scripted.review?.process ?? [],
+              missingEvidence: scripted.review?.missing ?? [],
+              risk: { rating: scripted.review?.risk ?? "low", reasons: ["A small change."] },
+              evidence: [
+                { file: "tests.txt", kind: "test-report", criterion: "AC1", note: "12 passed" },
+              ],
+              question: outcome === "blocked" ? (scripted.question ?? "Which currency?") : null,
+              ...(scripted.decisions === undefined ? {} : { decisions: scripted.decisions }),
+            } as never,
+          });
+        }
         const folder = /Save every piece of evidence as a file in (\S+) and/.exec(prompt)?.[1];
         if (folder !== undefined) {
           const verdicts = scripted.verdicts ?? {
@@ -447,6 +526,16 @@ export const setup = Effect.fn("setup")(function* (files: Record<string, string>
   const followUps: Array<{ name: string; baseCommit: string; tail: string }> = [];
   /** What the run asked of the task's container: `enter:<stage>`, `pause`, `remove`. */
   const containerCalls: Array<string> = [];
+  /** Each launch's stage, role and the task risk the model was chosen for. */
+  const launches: Array<{
+    readonly stage: string;
+    readonly role: string;
+    readonly risk: string | null;
+  }> = [];
+  /** The heads a stage that may not change the worktree was put back to. */
+  const restored: Array<WorktreeHead> = [];
+  /** The reviews kept, as the port was given them. */
+  const reviews: Array<ReviewRecordInput & { readonly step: string }> = [];
 
   const port = Layer.effect(
     FactoryStepPort,
@@ -486,8 +575,9 @@ export const setup = Effect.fn("setup")(function* (files: Record<string, string>
               dedupeKey: `run:${runId}:${step}`,
             })
             .pipe(Effect.asVoid, Effect.orDie),
-        launch: (p, frozen, stage, _setup, role = "stage") =>
+        launch: (p, frozen, stage, _setup, role = "stage", options) =>
           Effect.gen(function* () {
+            launches.push({ stage, role, risk: options?.risk ?? null });
             const knowledge =
               role === "coordinator"
                 ? null
@@ -510,6 +600,7 @@ export const setup = Effect.fn("setup")(function* (files: Record<string, string>
                       : frozen.stages.find((entry) => entry.name === stage)!,
                 pluginDir: null,
                 role,
+                risk: options?.risk ?? null,
                 instance: {
                   cap: script.sealed === true ? "full-access" : "auto",
                   mcpServers: ["docs"],
@@ -726,6 +817,40 @@ export const setup = Effect.fn("setup")(function* (files: Record<string, string>
           }),
         markStale: (p, runId, commit) =>
           runs.markStale(FactoryTaskId.make(p.taskId), runId, commit).pipe(Effect.orDie),
+        runRecord: () =>
+          Effect.succeed(script.runRecord ?? { stages: [], checks: [], evidence: [], waits: [] }),
+        diff: () =>
+          Effect.succeed(
+            script.diff ?? {
+              base: "base",
+              stat: "1 file changed",
+              patch: "diff --git a/x b/x",
+              truncated: false,
+            },
+          ),
+        restoreHead: (_p, _worktree, head) =>
+          Effect.sync(() => {
+            restored.push(head);
+            heads.count = Number(head.commit.slice(1));
+            heads.dirty = head.dirty;
+          }),
+        recordReview: (p, runId, step, review) =>
+          runs
+            .insertReview(
+              FactoryTaskId.make(p.taskId),
+              runId,
+              { ...review, step },
+              {
+                kind: "review.finished",
+                actor: "agent",
+                data: { stage: review.stage, route: review.route, risk: review.risk },
+                dedupeKey: `run:${runId}:${step}`,
+              },
+            )
+            .pipe(
+              Effect.tap(() => Effect.sync(() => void reviews.push({ ...review, step }))),
+              Effect.orDie,
+            ),
         describePullRequest: (_p, pullRequest, body, images) =>
           Effect.sync(() => {
             const found = forge.pullRequests.find((pr) => pr.url === pullRequest.url);
@@ -751,7 +876,7 @@ export const setup = Effect.fn("setup")(function* (files: Record<string, string>
     Effect.gen(function* () {
       const built = yield* Layer.build(port);
       const engine = WorkflowEngine.layer([
-        factoryTask(Context.get(built, FactoryStepPort), script.version ?? 6),
+        factoryTask(Context.get(built, FactoryStepPort), script.version ?? 7),
       ]).pipe(
         Layer.provide(Layer.succeed(WorkflowAgents, agents.service)),
         Layer.provide(Layer.succeed(WorkflowForge, unavailable)),
@@ -877,6 +1002,9 @@ export const setup = Effect.fn("setup")(function* (files: Record<string, string>
     baselineRuns,
     followUps,
     containerCalls,
+    launches,
+    restored,
+    reviews,
     home,
   };
 });

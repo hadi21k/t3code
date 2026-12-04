@@ -2,6 +2,10 @@ import {
   type AgentProfile,
   type ChatAttachment,
   type FactoryEvidenceKind,
+  type FactoryMissingEvidence,
+  type FactoryProcessFinding,
+  type FactoryReviewFinding,
+  type FactoryReviewRoute,
   type FactoryRisk,
   type FactoryTaskClass,
   type FactoryTaskType,
@@ -219,7 +223,8 @@ export interface EvidenceInput {
   readonly commit: string;
   readonly folder: string;
   readonly threadId: string | null;
-  readonly check: string;
+  /** The saved check, kept with the evidence; null for a review, which saves none. */
+  readonly check: string | null;
   readonly items: ReadonlyArray<{
     readonly file: string;
     readonly kind: FactoryEvidenceKind;
@@ -240,6 +245,86 @@ export interface KeptEvidence {
   /** Where the data volume keeps it. */
   readonly path: string;
   readonly name: string;
+}
+
+/** The run as the record keeps it, for the reviewer and the Foreman (D40, D42, D43). */
+export interface RunRecordSnapshot {
+  readonly stages: ReadonlyArray<{
+    readonly step: string;
+    readonly stage: string;
+    readonly kind: string;
+    readonly iteration: number;
+    readonly model: string | null;
+    readonly startCommit: string | null;
+    readonly endCommit: string | null;
+    readonly durationMs: number | null;
+    readonly outcome: string | null;
+    /** Tool calls by tool: how many ran and how many failed. */
+    readonly tools: ReadonlyArray<{
+      readonly tool: string;
+      readonly calls: number;
+      readonly failed: number;
+    }>;
+  }>;
+  readonly checks: ReadonlyArray<{
+    readonly step: string;
+    readonly name: string;
+    readonly commit: string | null;
+    readonly exitCode: number | null;
+    readonly onBase: boolean;
+    /** Where the full output is kept, for an agent that reads it. */
+    readonly logPath: string | null;
+  }>;
+  readonly evidence: ReadonlyArray<{
+    readonly stage: string;
+    readonly phase: "before" | "after";
+    readonly commit: string | null;
+    readonly kind: string;
+    readonly criterion: string | null;
+    readonly verdict: string | null;
+    readonly note: string | null;
+    readonly path: string | null;
+    readonly stale: boolean;
+  }>;
+  readonly waits: ReadonlyArray<{
+    readonly kind: string;
+    readonly cause: string | null;
+    readonly step: string | null;
+    readonly ms: number | null;
+  }>;
+}
+
+/** The change against the base, as a reviewer reads it first (D42). */
+export interface WorktreeDiff {
+  /** The commit the task's branch started from. */
+  readonly base: string;
+  readonly stat: string;
+  readonly patch: string;
+  /** The patch was cut to fit a brief; the command in the brief shows all of it. */
+  readonly truncated: boolean;
+}
+
+/** One review of the whole run as the record keeps it (D42). */
+export interface ReviewRecordInput {
+  readonly stage: string;
+  readonly commit: string;
+  readonly route: FactoryReviewRoute;
+  readonly outcome: string;
+  readonly summary: string;
+  readonly risk: FactoryRisk;
+  readonly reasons: ReadonlyArray<string>;
+  readonly taskRisk: FactoryRisk | null;
+  readonly model: string | null;
+  readonly effort: string | null;
+  readonly criteria: ReadonlyArray<{
+    readonly id: string;
+    readonly verdict: "pass" | "fail" | "not-verified";
+    readonly evidence: string;
+  }>;
+  readonly findings: ReadonlyArray<FactoryReviewFinding>;
+  readonly process: ReadonlyArray<FactoryProcessFinding>;
+  readonly missing: ReadonlyArray<FactoryMissingEvidence>;
+  readonly threadId: string | null;
 }
 
 type Op<A> = Effect.Effect<A, FactoryStepError>;
@@ -270,6 +355,8 @@ export class FactoryStepPort extends Context.Service<
       stage: string,
       setup: RunSetup,
       role?: "stage" | "coordinator" | "fixer",
+      /** The task's risk, which picks a review stage's model (D42). */
+      options?: { readonly risk?: FactoryRisk | null },
     ) => Op<StageLaunch>;
     /**
      * The task's worktree on its branch, made from the base branch the first time and found
@@ -390,6 +477,27 @@ export class FactoryStepPort extends Context.Service<
       pullRequest: PullRequestOpened,
       body: string,
       images: ReadonlyArray<{ readonly path: string; readonly name: string }>,
+    ) => Op<void>;
+    /** What the run record holds so far for this run (D40). */
+    readonly runRecord: (p: FactoryRunPayload, runId: string) => Op<RunRecordSnapshot>;
+    /** The change against the base branch, committed or not, with its patch cut to `limit`. */
+    readonly diff: (
+      p: FactoryRunPayload,
+      worktree: string,
+      baseBranch: string,
+      limit: number,
+    ) => Op<WorktreeDiff>;
+    /**
+     * Puts the worktree back to `head` after a stage that may not change it did (D42): its
+     * commits are dropped and, when `head` was clean, its changes are discarded.
+     */
+    readonly restoreHead: (p: FactoryRunPayload, worktree: string, head: WorktreeHead) => Op<void>;
+    /** Keeps one review of the whole run with its risk rating (D42). */
+    readonly recordReview: (
+      p: FactoryRunPayload,
+      runId: string,
+      step: string,
+      review: ReviewRecordInput,
     ) => Op<void>;
   }
 >()("t3/factory/run/FactoryStepPort") {}

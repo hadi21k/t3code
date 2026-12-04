@@ -68,6 +68,15 @@ export interface FrozenStage {
   readonly watch: boolean;
   /** A verifier stage's run (D41). Absent in definitions frozen before it. */
   readonly verify?: "before" | "after" | null;
+  /** The review of the whole run (D42). Absent in definitions frozen before it. */
+  readonly review?: boolean;
+}
+
+/** The review's model for each risk of the task (D42); a risk left out keeps the agent's. */
+export interface ReviewModels {
+  readonly low?: FrozenModel;
+  readonly medium?: FrozenModel;
+  readonly high?: FrozenModel;
 }
 
 /** One rule of a project's evidence policy (D41). */
@@ -103,6 +112,8 @@ export interface FrozenDefinition {
   readonly checks: { readonly [name: string]: ReadonlyArray<FrozenCommand> };
   /** The project's evidence policy. Absent in definitions frozen before it. */
   readonly evidence?: ReadonlyArray<EvidenceRule>;
+  /** Absent in definitions frozen before it, and when the project sets none. */
+  readonly reviewModels?: ReviewModels;
 }
 
 type Obj = { readonly [key: string]: unknown };
@@ -250,8 +261,17 @@ export function freezeDefinition(files: ReadonlyArray<FactoryFile>): FrozenDefin
       draft: stage.draft === true,
       watch: stage.watch !== false,
       verify: stage.verify === "before" || stage.verify === "after" ? stage.verify : null,
+      review: stage.review === true,
     };
   });
+  const reviewSection = isObj(factory.review) ? factory.review : {};
+  const byRisk = isObj(reviewSection.models) ? reviewSection.models : {};
+  const reviewModels: ReviewModels = Object.fromEntries(
+    (["low", "medium", "high"] as const).flatMap((risk) => {
+      const model = modelOf(byRisk[risk]);
+      return model === null ? [] : [[risk, model]];
+    }),
+  );
   const evidenceFile = (parseYaml(text("evidence.yaml")) ?? {}) as Obj;
   const evidence: ReadonlyArray<EvidenceRule> = (
     Array.isArray(evidenceFile.rules) ? evidenceFile.rules : []
@@ -286,6 +306,7 @@ export function freezeDefinition(files: ReadonlyArray<FactoryFile>): FrozenDefin
     agents,
     checks,
     evidence,
+    ...(Object.keys(reviewModels).length === 0 ? {} : { reviewModels }),
   };
 }
 
@@ -318,8 +339,14 @@ export function applyRunOverrides(
       return [name, replaced === null ? agent : { ...agent, model: replaced }];
     }),
   );
+  // The owner's own model for a reviewer wins over the project's choice by risk.
+  const reviewerOverridden = definition.stages.some(
+    (stage) =>
+      stage.review === true && stage.agent !== null && overrides.models[stage.agent] !== undefined,
+  );
+  const { reviewModels: _byRisk, ...rest } = definition;
   return {
-    ...definition,
+    ...(reviewerOverridden ? rest : definition),
     agents,
     maxRuntimeMode: overrides.maxRuntimeMode,
     stages: definition.stages.map((stage) =>

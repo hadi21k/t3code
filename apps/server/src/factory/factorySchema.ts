@@ -557,6 +557,45 @@ const step008FactoryEvidence = Effect.gen(function* () {
   `;
 });
 
+const step009FactoryReviews = Effect.gen(function* () {
+  const sql = yield* SqlClient.SqlClient;
+  // One review of the whole run per reviewer step (D42), valid for its commit only: a later
+  // commit marks it stale. `risk` is the reviewer's rating; `task_risk` the one the task had.
+  yield* sql`
+    CREATE TABLE factory_reviews (
+      review_key TEXT PRIMARY KEY,
+      task_id TEXT NOT NULL REFERENCES factory_tasks(task_id) ON DELETE CASCADE,
+      run_id TEXT NOT NULL,
+      step_name TEXT NOT NULL,
+      stage TEXT NOT NULL,
+      commit_sha TEXT,
+      route TEXT NOT NULL CHECK (route IN ('pass', 'builder', 'verifier', 'not-verified')),
+      outcome TEXT NOT NULL,
+      summary TEXT NOT NULL,
+      risk TEXT NOT NULL CHECK (risk IN ('low', 'medium', 'high')),
+      reasons_json TEXT NOT NULL CHECK (json_valid(reasons_json)),
+      task_risk TEXT CHECK (task_risk IS NULL OR task_risk IN ('low', 'medium', 'high')),
+      model TEXT,
+      effort TEXT,
+      criteria_json TEXT NOT NULL CHECK (json_valid(criteria_json)),
+      findings_json TEXT NOT NULL CHECK (json_valid(findings_json)),
+      process_json TEXT NOT NULL CHECK (json_valid(process_json)),
+      missing_json TEXT NOT NULL CHECK (json_valid(missing_json)),
+      thread_id TEXT,
+      stale_at TEXT,
+      actor TEXT NOT NULL CHECK (actor IN ('owner', 'factory', 'coordinator', 'agent', 'engine')),
+      created_at TEXT NOT NULL
+    ) WITHOUT ROWID
+  `;
+  yield* sql`CREATE INDEX factory_reviews_task ON factory_reviews (task_id, created_at)`;
+  yield* sql`
+    CREATE VIEW factory_view_reviews AS
+    SELECT r.*, t.number AS task_number, t.title AS task_title, t.task_type,
+      r.stale_at IS NOT NULL AS stale
+    FROM factory_reviews r JOIN factory_tasks t ON t.task_id = r.task_id
+  `;
+});
+
 /** Applied in order, each in its own transaction; a name is never reused or renamed. */
 const factorySchemaSteps = [
   ["001_Factory", step001Factory],
@@ -567,6 +606,7 @@ const factorySchemaSteps = [
   ["006_FactoryOutbound", step006FactoryOutbound],
   ["007_FactoryAnyProject", step007FactoryAnyProject],
   ["008_FactoryEvidence", step008FactoryEvidence],
+  ["009_FactoryReviews", step009FactoryReviews],
 ] as const;
 
 /** Creates and fills the factory's ledger, applying the steps a database has not recorded. */

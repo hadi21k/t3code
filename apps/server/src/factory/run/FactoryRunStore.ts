@@ -1,5 +1,6 @@
 import {
   type FactoryEvidence,
+  type FactoryReview,
   type FactoryRisk,
   type FactoryTaskClass,
   FactoryTaskId,
@@ -22,7 +23,7 @@ import {
   type FactoryWakeUp,
 } from "../FactoryStore.ts";
 import type { StoredFiles } from "./frozen.ts";
-import type { StageRecord } from "./FactoryStepPort.ts";
+import type { ReviewRecordInput, RunRecordSnapshot, StageRecord } from "./FactoryStepPort.ts";
 
 export interface ReadyCandidate {
   readonly taskId: FactoryTaskId;
@@ -103,6 +104,14 @@ export interface EvidenceRow {
   readonly note: string | null;
   readonly threadId: string | null;
 }
+
+/** A review as written: one per reviewer step of a run (D42). */
+export type ReviewRow = ReviewRecordInput & { readonly step: string };
+
+const STAGE_ROWS_LIMIT = 200;
+const EVIDENCE_ROWS_LIMIT = 300;
+const CHECK_ROWS_LIMIT = 300;
+const WAIT_ROWS_LIMIT = 200;
 
 const isFactoryStoreError = Schema.is(FactoryStoreError);
 
@@ -245,6 +254,22 @@ export class FactoryRunStore extends Context.Service<
     readonly evidence: (
       taskId: FactoryTaskId,
     ) => Effect.Effect<ReadonlyArray<FactoryEvidence>, FactoryStoreError>;
+    /** Writes one review of the run once, with its event. */
+    readonly insertReview: (
+      taskId: FactoryTaskId,
+      runId: string,
+      row: ReviewRow,
+      event: FactoryEventInput,
+    ) => Effect.Effect<void, FactoryStoreError>;
+    /** The task's latest review, if it has one. */
+    readonly review: (
+      taskId: FactoryTaskId,
+    ) => Effect.Effect<Option.Option<FactoryReview>, FactoryStoreError>;
+    /** What the run record holds for the task so far, bounded for a brief (D40). */
+    readonly runRecordOf: (
+      taskId: FactoryTaskId,
+      runId: string,
+    ) => Effect.Effect<RunRecordSnapshot, FactoryStoreError>;
     /** The task's last event of these kinds since its latest start. */
     readonly lastRunEvent: (
       taskId: FactoryTaskId,
@@ -816,8 +841,12 @@ const make = Effect.gen(function* () {
     markStale: Effect.fn("FactoryRunStore.markStale")(function* (taskId, runId, commitSha) {
       return yield* commit(
         "mark evidence stale",
-        (marked: { readonly projectId: ProjectId | undefined; readonly count: number }) =>
-          marked.projectId === undefined || marked.count === 0
+        (marked: {
+          readonly projectId: ProjectId | undefined;
+          readonly count: number;
+          readonly marked: number;
+        }) =>
+          marked.projectId === undefined || marked.marked === 0
             ? null
             : { projectId: marked.projectId, taskId },
         Effect.gen(function* () {
@@ -828,7 +857,18 @@ const make = Effect.gen(function* () {
               AND (commit_sha IS NULL OR commit_sha <> ${commitSha})
             RETURNING evidence_id
           `;
-          return { projectId: yield* projectOf(taskId), count: rows.length, runId };
+          const reviews = yield* sql<{ readonly review_key: string }>`
+            UPDATE factory_reviews SET stale_at = ${at}
+            WHERE task_id = ${taskId} AND stale_at IS NULL
+              AND (commit_sha IS NULL OR commit_sha <> ${commitSha})
+            RETURNING review_key
+          `;
+          return {
+            projectId: yield* projectOf(taskId),
+            count: rows.length,
+            marked: rows.length + reviews.length,
+            runId,
+          };
         }),
       ).pipe(Effect.map((marked) => marked.count));
     }),
@@ -873,6 +913,193 @@ const make = Effect.gen(function* () {
             })),
           ),
         ),
+      );
+    }),
+    insertReview: Effect.fn("FactoryRunStore.insertReview")(function* (taskId, runId, row, event) {
+      yield* commit(
+        "keep a review",
+        (projectId: ProjectId | undefined) =>
+          projectId === undefined ? null : { projectId, taskId },
+        Effect.gen(function* () {
+          const at = yield* nowIso;
+          const projectId = yield* projectOf(taskId);
+          yield* sql`
+            INSERT INTO factory_reviews (review_key, task_id, run_id, step_name, stage, commit_sha,
+              route, outcome, summary, risk, reasons_json, task_risk, model, effort, criteria_json,
+              findings_json, process_json, missing_json, thread_id, actor, created_at)
+            VALUES (${`${runId}:${row.step}`}, ${taskId}, ${runId}, ${row.step}, ${row.stage},
+              ${row.commit}, ${row.route}, ${row.outcome}, ${row.summary}, ${row.risk},
+              ${jsonText(row.reasons)}, ${row.taskRisk}, ${row.model}, ${row.effort},
+              ${jsonText(row.criteria)}, ${jsonText(row.findings)}, ${jsonText(row.process)},
+              ${jsonText(row.missing)}, ${row.threadId}, 'agent', ${at})
+            ON CONFLICT (review_key) DO NOTHING
+          `;
+          if (projectId !== undefined) yield* insertEvent(projectId, taskId, runId, event, at);
+          return projectId;
+        }),
+      );
+    }),
+    review: Effect.fn("FactoryRunStore.review")(function* (taskId) {
+      return yield* read(
+        "read a task's review",
+        sql<{
+          readonly commit_sha: string | null;
+          readonly route: FactoryReview["route"];
+          readonly summary: string;
+          readonly risk: FactoryRisk;
+          readonly reasons_json: string;
+          readonly task_risk: FactoryRisk | null;
+          readonly model: string | null;
+          readonly effort: string | null;
+          readonly criteria_json: string;
+          readonly findings_json: string;
+          readonly process_json: string;
+          readonly missing_json: string;
+          readonly thread_id: string | null;
+          readonly stale_at: string | null;
+          readonly created_at: string;
+        }>`
+          SELECT * FROM factory_reviews WHERE task_id = ${taskId}
+          ORDER BY created_at DESC, review_key DESC LIMIT 1
+        `.pipe(
+          Effect.map((rows) =>
+            Option.map(Option.fromNullishOr(rows[0]), (row): FactoryReview => ({
+              commit: row.commit_sha,
+              route: row.route,
+              summary: row.summary,
+              risk: row.risk,
+              reasons: parseJson<FactoryReview["reasons"]>(row.reasons_json, []),
+              taskRisk: row.task_risk,
+              model: row.model,
+              effort: row.effort,
+              criteria: parseJson<FactoryReview["criteria"]>(row.criteria_json, []),
+              findings: parseJson<FactoryReview["findings"]>(row.findings_json, []),
+              process: parseJson<FactoryReview["process"]>(row.process_json, []),
+              missing: parseJson<FactoryReview["missing"]>(row.missing_json, []),
+              stale: row.stale_at !== null,
+              threadId: row.thread_id,
+              at: row.created_at,
+            })),
+          ),
+        ),
+      );
+    }),
+    runRecordOf: Effect.fn("FactoryRunStore.runRecordOf")(function* (taskId, runId) {
+      return yield* read(
+        "read the run record",
+        Effect.gen(function* () {
+          const stages = yield* sql<{
+            readonly step_name: string;
+            readonly stage: string;
+            readonly kind: string;
+            readonly iteration: number;
+            readonly model: string | null;
+            readonly start_commit: string | null;
+            readonly end_commit: string | null;
+            readonly duration_ms: number | null;
+            readonly outcome: string | null;
+          }>`
+            SELECT step_name, stage, kind, iteration, model, start_commit, end_commit, outcome,
+              CAST(round((julianday(ended_at) - julianday(started_at)) * 86400000) AS INTEGER)
+                AS duration_ms
+            FROM (
+              SELECT * FROM factory_stage_runs WHERE task_id = ${taskId} AND run_id = ${runId}
+              ORDER BY started_at DESC, step_name DESC LIMIT ${STAGE_ROWS_LIMIT}
+            ) ORDER BY started_at, step_name
+          `;
+          const tools = yield* sql<{
+            readonly step_name: string;
+            readonly tool: string;
+            readonly calls: number;
+            readonly failed: number;
+          }>`
+            SELECT step_name, tool, count(*) AS calls, coalesce(sum(failed), 0) AS failed
+            FROM factory_tool_calls WHERE task_id = ${taskId} AND run_id = ${runId}
+            GROUP BY step_name, tool ORDER BY step_name, tool
+          `;
+          const checks = yield* sql<{
+            readonly step_name: string;
+            readonly name: string;
+            readonly commit_sha: string | null;
+            readonly exit_code: number | null;
+            readonly on_base: number;
+            readonly log_path: string | null;
+          }>`
+            SELECT step_name, name, commit_sha, exit_code, on_base, log_path
+            FROM factory_check_runs WHERE task_id = ${taskId} AND run_id = ${runId}
+            ORDER BY ran_at, step_name, name LIMIT ${CHECK_ROWS_LIMIT}
+          `;
+          const evidence = yield* sql<{
+            readonly stage: string;
+            readonly phase: "before" | "after";
+            readonly commit_sha: string | null;
+            readonly kind: string;
+            readonly criterion: string | null;
+            readonly verdict: string | null;
+            readonly note: string | null;
+            readonly file: string | null;
+            readonly stale_at: string | null;
+          }>`
+            SELECT stage, phase, commit_sha, kind, criterion, verdict, note, file, stale_at
+            FROM factory_evidence WHERE task_id = ${taskId}
+            ORDER BY created_at, evidence_id LIMIT ${EVIDENCE_ROWS_LIMIT}
+          `;
+          const waits = yield* sql<{
+            readonly kind: string;
+            readonly cause: string | null;
+            readonly step_name: string | null;
+            readonly ms: number | null;
+          }>`
+            SELECT kind, cause, step_name,
+              CASE WHEN ended_at IS NULL THEN NULL ELSE
+                CAST(round((julianday(ended_at) - julianday(started_at)) * 86400000) AS INTEGER)
+              END AS ms
+            FROM factory_waits WHERE task_id = ${taskId} AND run_id = ${runId}
+            ORDER BY started_at LIMIT ${WAIT_ROWS_LIMIT}
+          `;
+          const snapshot: RunRecordSnapshot = {
+            stages: stages.map((row) => ({
+              step: row.step_name,
+              stage: row.stage,
+              kind: row.kind,
+              iteration: row.iteration,
+              model: row.model,
+              startCommit: row.start_commit,
+              endCommit: row.end_commit,
+              durationMs: row.duration_ms,
+              outcome: row.outcome,
+              tools: tools
+                .filter((tool) => tool.step_name === row.step_name)
+                .map((tool) => ({ tool: tool.tool, calls: tool.calls, failed: tool.failed })),
+            })),
+            checks: checks.map((row) => ({
+              step: row.step_name,
+              name: row.name,
+              commit: row.commit_sha,
+              exitCode: row.exit_code,
+              onBase: row.on_base === 1,
+              logPath: row.log_path,
+            })),
+            evidence: evidence.map((row) => ({
+              stage: row.stage,
+              phase: row.phase,
+              commit: row.commit_sha,
+              kind: row.kind,
+              criterion: row.criterion,
+              verdict: row.verdict,
+              note: row.note,
+              path: row.file,
+              stale: row.stale_at !== null,
+            })),
+            waits: waits.map((row) => ({
+              kind: row.kind,
+              cause: row.cause,
+              step: row.step_name,
+              ms: row.ms,
+            })),
+          };
+          return snapshot;
+        }),
       );
     }),
     lastRunEvent: Effect.fn("FactoryRunStore.lastRunEvent")(function* (taskId, kinds) {
