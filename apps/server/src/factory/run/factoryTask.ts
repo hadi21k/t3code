@@ -631,6 +631,7 @@ export const factoryTask = (
             move: proposal,
             stage: checked.stage,
             title: stageOf(definition, checked.stage)?.title ?? checked.stage,
+            stageKind: stageOf(definition, checked.stage)?.kind,
             skipped,
             skippedTitles: skipped.map((name) => stageOf(definition, name)?.title ?? name),
             reason: move?.reason ?? "",
@@ -677,6 +678,7 @@ export const factoryTask = (
           rule: checked.rule,
           detail: checked.detail,
           inARow: refused.length,
+          title: proposal.stage === null ? undefined : stageOf(definition, proposal.stage)?.title,
           threadId,
           ...(free === null ? {} : { foreman: true }),
         },
@@ -2156,6 +2158,11 @@ export const factoryTask = (
           outcome: record.outcome,
           summary: record.summary.split("\n")[0],
           threadId: record.threadId,
+          ...(foreman && stage.review === true
+            ? {
+                routed: (record.output as { readonly route?: FactoryReviewRoute } | null)?.route,
+              }
+            : {}),
         },
       });
 

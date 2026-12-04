@@ -311,6 +311,82 @@ it("the review's history line names its model, never the model's id", () => {
   assert.notInclude(line?.text, "claude-sonnet-5-5");
 });
 
+const lineOf = (kind: string, data: Record<string, unknown>) =>
+  factoryRunEntryOf(
+    {
+      sequence: 1,
+      at: "2026-01-01T00:00:00.000Z",
+      kind,
+      actor: "agent",
+      link: null,
+      data: null,
+    },
+    kind,
+    data,
+  );
+
+it("a refused move names the stage by its title, and by its id only without one", () => {
+  const titled = lineOf("coordinator.refused", {
+    foreman: true,
+    detail: "it already ran",
+    title: "Pull request",
+    move: { kind: "run", stage: "pull-request" },
+  });
+  assert.include(titled?.text, "choice of Pull request was refused");
+  assert.notInclude(titled?.text, "pull-request");
+  const untitled = lineOf("coordinator.refused", {
+    foreman: true,
+    detail: "x",
+    move: { kind: "run", stage: "pull-request" },
+  });
+  assert.include(untitled?.text, "choice of pull-request was refused");
+});
+
+it("the Foreman's move to the pull request reads as moving on", () => {
+  const line = lineOf("coordinator.decided", {
+    foreman: true,
+    stage: "pr",
+    title: "Pull request",
+    stageKind: "pr",
+    reason: "All proof passed.",
+  });
+  assert.equal(line?.text, "Foreman moved on to the pull request: All proof passed.");
+});
+
+it("the review's finish line is short when nothing was found, and counts otherwise", () => {
+  const quiet = lineOf("review.finished", { route: "pass", risk: "low", findings: 0, missing: 0 });
+  assert.equal(quiet?.text, "Review rated the risk low; nothing found");
+  const some = lineOf("review.finished", {
+    route: "builder",
+    risk: "high",
+    findings: 1,
+    missing: 2,
+    model: "claude-sonnet-5-5",
+  });
+  assert.equal(
+    some?.text,
+    "Review rated the risk high: 1 finding, 2 missing evidence, on Claude Sonnet 5.5",
+  );
+});
+
+it("a sent-back line cuts its first item at a word, never in the middle of one", () => {
+  const long = `${"word ".repeat(60)}end`;
+  const line = lineOf("review.sent-back", { to: "build", cause: "defect", items: [long, "b"] });
+  const first = /\((.*)…, and 1 more\)/.exec(line?.text ?? "")?.[1] ?? "";
+  assert.isAtMost(first.length, 140);
+  assert.isTrue(first.endsWith("word"));
+});
+
+it("a stage the review sent back leaves one line, the review's", () => {
+  assert.isNull(lineOf("stage.finished", { stage: "review", outcome: "pass", routed: "builder" }));
+  assert.isNull(lineOf("stage.finished", { stage: "review", outcome: "pass", routed: "verifier" }));
+  assert.include(
+    lineOf("stage.finished", { stage: "review", title: "Review", outcome: "pass", routed: "pass" })
+      ?.text,
+    "Review finished",
+  );
+});
+
 it.effect("the review's model follows the task's risk", () =>
   Effect.gen(function* () {
     const reviewModelOf = (risk: "low" | "high") =>

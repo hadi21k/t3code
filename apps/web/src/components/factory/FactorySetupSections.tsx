@@ -1128,7 +1128,7 @@ export function FactoryReviewSection(
   const content = contentOf(props.files, FACTORY_PROJECT_PATH);
   if (content === null) return null;
   const models = readFactoryReviewModels(content);
-  const emptyLabel = gt("The reviewer's own model");
+  const emptyLabel = gt("Default model");
   const rows: ReadonlyArray<{ readonly risk: FactoryReviewRisk; readonly title: string }> = [
     { risk: "low", title: gt("Low risk") },
     { risk: "medium", title: gt("Medium risk") },
@@ -1156,20 +1156,16 @@ export function FactoryReviewSection(
     }
   };
   return (
-    <SettingsSection title={gt("Review")}>
-      {rows.map((row, index) => {
+    <SettingsSection title={gt("Review model by risk")}>
+      {rows.map((row) => {
         const value = models[row.risk];
-        const resetLabel = gt("Use the reviewer's own model for {risk}", { risk: row.title });
+        const resetLabel = gt("Use the default model for {risk}", { risk: row.title });
         return (
           <SettingsRow
             key={row.risk}
             title={row.title}
-            {...(index === 0
-              ? {
-                  description: gt(
-                    "The review of the whole run uses the model for the task's risk. A task not rated yet is reviewed as high risk.",
-                  ),
-                }
+            {...(row.risk === "high"
+              ? { description: gt("Also used for a task not rated yet.") }
               : {})}
             resetAction={
               <FactoryModelReset

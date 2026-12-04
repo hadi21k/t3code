@@ -15,9 +15,9 @@ export const REVIEW_OUTCOME_LABEL: Record<FactoryReviewRoute, string> = {
 };
 
 export const reviewRiskLabel: Record<FactoryRisk, string> = {
-  low: msg("Low risk"),
-  medium: msg("Medium risk"),
-  high: msg("High risk"),
+  low: msg("Rated low risk"),
+  medium: msg("Rated medium risk"),
+  high: msg("Rated high risk"),
 };
 
 /** The risk as a word inside a sentence ("for a medium risk task"). */
@@ -51,5 +51,5 @@ export const PROCESS_FINDING_LABEL: Record<FactoryProcessFindingKind, string> = 
   "tests-not-run": msg("Tests claimed, not run"),
   "evidence-mismatch": msg("Evidence does not match the claim"),
   "evidence-stale": msg("Evidence from an older commit"),
-  other: msg("Other", { $context: "how a run went wrong" }),
+  other: msg("Run problem", { $context: "how a run went wrong" }),
 };

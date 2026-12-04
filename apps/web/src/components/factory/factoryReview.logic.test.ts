@@ -24,7 +24,9 @@ describe("review labels", () => {
   });
 
   it("labels risk and severity", () => {
-    expect(m(reviewRiskLabel.high)).toBe("High risk");
+    expect(m(reviewRiskLabel.high)).toBe("Rated high risk");
+    expect(m(reviewRiskLabel.low)).toBe("Rated low risk");
+    expect(m(PROCESS_FINDING_LABEL.other)).toBe("Run problem");
     expect(m(reviewSeverityLabel.medium)).toBe("Medium");
   });
 });

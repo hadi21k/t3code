@@ -2,7 +2,10 @@ import type { FactoryReview } from "@t3tools/contracts";
 import { factoryModelName } from "@t3tools/shared/factoryModelName";
 import { T, useGT, useMessages } from "gt-react";
 
+import { ChevronDownIcon } from "lucide-react";
+
 import { Badge } from "~/components/ui/badge";
+import { Collapsible, CollapsiblePanel, CollapsibleTrigger } from "~/components/ui/collapsible";
 import { Tooltip, TooltipPopup, TooltipTrigger } from "~/components/ui/tooltip";
 import { cn } from "~/lib/utils";
 
@@ -18,18 +21,26 @@ import {
 const RISK_VARIANT = { low: "success", medium: "warning", high: "error" } as const;
 const SEVERITY_VARIANT = { low: "secondary", medium: "warning", high: "error" } as const;
 
-/** One line that shows its whole text on hover, as the evidence rows do for a note. */
-function OneLine(props: { readonly text: string; readonly detail?: string | undefined }) {
+/** One line that shows its whole text on hover or focus, as the evidence rows do for a note. */
+function OneLine(props: { readonly text: string }) {
   return (
     <Tooltip>
-      <TooltipTrigger render={<span className="min-w-0 flex-1 truncate" />}>
+      <TooltipTrigger render={<span tabIndex={0} className="min-w-0 flex-1 truncate" />}>
         {props.text}
       </TooltipTrigger>
-      <TooltipPopup className="max-w-96">
-        <p>{props.text}</p>
-        {props.detail === undefined ? null : <p className="mt-1">{props.detail}</p>}
-      </TooltipPopup>
+      <TooltipPopup className="max-w-96">{props.text}</TooltipPopup>
     </Tooltip>
+  );
+}
+
+const ROW = "flex min-w-0 items-start gap-2 py-1.5 text-xs";
+
+function Group(props: { readonly title: string; readonly children: React.ReactNode }) {
+  return (
+    <div className="flex flex-col gap-1">
+      <h3 className="font-medium">{props.title}</h3>
+      <ul className="divide-y divide-border/60">{props.children}</ul>
+    </div>
   );
 }
 
@@ -45,17 +56,21 @@ export function FactoryTaskReview(props: { readonly review: FactoryReview | null
     model === null
       ? null
       : review.effort !== null && review.effort !== "" && review.taskRisk !== null
-        ? gt("Reviewed on {model}, {effort} effort, for a {risk} risk task", {
+        ? gt("Reviewed on {model}, {effort} effort, chosen for a {risk} risk task", {
             model,
             effort: review.effort,
             risk: resolve(reviewRiskWord[review.taskRisk]),
           })
         : gt("Reviewed on {model}", { model });
+  const [firstReason, ...otherReasons] = review.reasons;
   return (
     <section className="flex flex-col gap-1">
       <h2 className="text-sm font-medium">
         <T>Review</T>
       </h2>
+      <p className="text-muted-foreground text-xs">
+        <T>A review of the whole run: what each stage did, its evidence and the change.</T>
+      </p>
       <div className="flex flex-wrap items-center gap-2 text-xs">
         <Badge variant={RISK_VARIANT[review.risk]}>{resolve(reviewRiskLabel[review.risk])}</Badge>
         <span>{resolve(REVIEW_OUTCOME_LABEL[review.route])}</span>
@@ -67,73 +82,88 @@ export function FactoryTaskReview(props: { readonly review: FactoryReview | null
       </div>
       {modelLine === null ? null : <p className="text-muted-foreground text-xs">{modelLine}</p>}
       <div className={cn("flex flex-col gap-3", review.stale && "opacity-60")}>
-        {review.reasons.length === 0 ? null : (
-          <ul className="flex flex-col gap-0.5 pt-1 text-muted-foreground text-xs">
-            {review.reasons.map((reason) => (
-              <li key={reason}>{reason}</li>
-            ))}
-          </ul>
+        {firstReason === undefined ? null : (
+          <div className="flex flex-col gap-0.5 pt-1 text-muted-foreground text-xs">
+            <p>{firstReason}</p>
+            {otherReasons.length === 0 ? null : (
+              <Collapsible>
+                <CollapsibleTrigger className="flex items-center gap-1 text-xs text-muted-foreground hover:text-foreground">
+                  <ChevronDownIcon className="size-3.5" aria-hidden />
+                  <T>Show all reasons</T>
+                </CollapsibleTrigger>
+                <CollapsiblePanel>
+                  <ul className="mt-1 flex flex-col gap-0.5">
+                    {otherReasons.map((reason) => (
+                      <li key={reason}>{reason}</li>
+                    ))}
+                  </ul>
+                </CollapsiblePanel>
+              </Collapsible>
+            )}
+          </div>
         )}
         {review.findings.length === 0 ? null : (
-          <ul className="divide-y divide-border/60">
+          <Group title={gt("Findings")}>
             {review.findings.map((finding) => (
               <li
                 key={`${finding.severity}:${finding.file}:${finding.line}:${finding.text}`}
-                className="flex min-w-0 items-center gap-2 py-1.5 text-xs"
+                className={ROW}
               >
-                <span className="flex w-16 shrink-0">
+                <span className="w-10 shrink-0" />
+                <span className="flex w-32 shrink-0">
                   <Badge variant={SEVERITY_VARIANT[finding.severity]}>
                     {resolve(reviewSeverityLabel[finding.severity])}
                   </Badge>
                 </span>
-                <span className="w-28 shrink-0 text-muted-foreground">
-                  {resolve(FINDING_CATEGORY_LABEL[finding.category])}
-                </span>
-                {finding.file === null ? null : (
-                  <span className="max-w-64 shrink-0 truncate font-mono text-muted-foreground">
-                    {finding.line === null ? finding.file : `${finding.file}:${finding.line}`}
+                <span className="flex min-w-0 flex-1 flex-col gap-0.5">
+                  <span>{finding.text}</span>
+                  <span className="text-muted-foreground">
+                    {resolve(FINDING_CATEGORY_LABEL[finding.category])}
+                    {finding.file === null ? null : (
+                      <span className="font-mono">
+                        {" · "}
+                        {finding.line === null ? finding.file : `${finding.file}:${finding.line}`}
+                      </span>
+                    )}
                   </span>
-                )}
-                <OneLine
-                  text={finding.text}
-                  detail={finding.fix === "" ? undefined : gt("Fix: {fix}", { fix: finding.fix })}
-                />
+                  {finding.fix === "" ? null : (
+                    <span className="text-muted-foreground">
+                      {gt("Fix: {fix}", { fix: finding.fix })}
+                    </span>
+                  )}
+                </span>
               </li>
             ))}
-          </ul>
+          </Group>
         )}
         {review.process.length === 0 ? null : (
-          <ul className="divide-y divide-border/60">
+          <Group title={gt("How the run went")}>
             {review.process.map((item) => (
               <li
                 key={`${item.kind}:${item.stage}:${item.text}`}
-                className="flex min-w-0 items-center gap-2 py-1.5 text-xs"
+                className={cn(ROW, "items-center")}
               >
-                <span className="w-56 shrink-0 font-medium">
+                <span className="w-10 shrink-0" />
+                <span className="w-32 shrink-0 text-muted-foreground">
                   {resolve(PROCESS_FINDING_LABEL[item.kind])}
                 </span>
-                {item.stage === null ? null : (
-                  <span className="w-32 shrink-0 truncate text-muted-foreground">{item.stage}</span>
-                )}
-                <OneLine text={item.text} />
+                <OneLine text={item.stage === null ? item.text : `${item.stage}: ${item.text}`} />
               </li>
             ))}
-          </ul>
+          </Group>
         )}
         {review.missing.length === 0 ? null : (
-          <ul className="divide-y divide-border/60">
+          <Group title={gt("Missing evidence")}>
             {review.missing.map((item) => (
-              <li
-                key={`${item.criterion}:${item.what}`}
-                className="flex min-w-0 items-center gap-2 py-1.5 text-xs"
-              >
+              <li key={`${item.criterion}:${item.what}`} className={cn(ROW, "items-center")}>
                 <span className="w-10 shrink-0 font-mono text-muted-foreground">
                   {item.criterion ?? ""}
                 </span>
+                <span className="w-32 shrink-0" />
                 <OneLine text={item.what} />
               </li>
             ))}
-          </ul>
+          </Group>
         )}
       </div>
     </section>

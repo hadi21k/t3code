@@ -18,6 +18,14 @@ const titleOf = (data: Record<string, unknown>) => str(data.title, str(data.stag
 const by = (data: Record<string, unknown>) =>
   str(data.by, "you") === "you" ? "you" : str(data.by);
 
+/** The text cut at a word boundary within `max` characters, with an ellipsis when cut. */
+const cutAtWord = (text: string, max: number) => {
+  if (text.length <= max) return text;
+  const room = text.slice(0, max);
+  const space = room.lastIndexOf(" ");
+  return `${(space > 0 ? room.slice(0, space) : room).trimEnd()}…`;
+};
+
 /** Timeline lines of a run's events (events.md section 9), in the server's English. */
 export function factoryRunEntryOf(
   base: Base,
@@ -50,7 +58,9 @@ export function factoryRunEntryOf(
       const chose =
         str(data.stage).length === 0
           ? `${who} stopped to ask you`
-          : `${who} ${skipped.length === 0 ? "" : `skipped ${skipped.join(" and ")} and `}${data.foreman === true ? "ran" : "chose"} ${str(data.title, str(data.stage))}${how}`;
+          : data.foreman === true && data.stageKind === "pr"
+            ? `${who} moved on to the pull request`
+            : `${who} ${skipped.length === 0 ? "" : `skipped ${skipped.join(" and ")} and `}${data.foreman === true ? "ran" : "chose"} ${str(data.title, str(data.stage))}${how}`;
       return {
         ...base,
         tone: "muted",
@@ -63,7 +73,7 @@ export function factoryRunEntryOf(
       return {
         ...base,
         tone: data.rule === "proof-missing" || data.rule === "gate-skipped" ? "warn" : "muted",
-        text: `${data.foreman === true || data.rule === "proof-missing" ? "Foreman" : "Coordinator"}'s choice of ${str(move.stage, str(move.kind, "a move"))} was refused: ${str(data.detail)}`,
+        text: `${data.foreman === true || data.rule === "proof-missing" ? "Foreman" : "Coordinator"}'s choice of ${str(data.title, str(move.stage, str(move.kind, "a move")))} was refused: ${str(data.detail)}`,
         link: linkThread,
       };
     }
@@ -74,7 +84,11 @@ export function factoryRunEntryOf(
       return {
         ...base,
         tone: route === "pass" ? "ok" : route === "not-verified" ? "warn" : "muted",
-        text: `Review rated the risk ${str(data.risk, "unknown")}, with ${findings} ${findings === 1 ? "finding" : "findings"} and ${missing} missing ${missing === 1 ? "piece" : "pieces"} of evidence${str(data.model).length === 0 ? "" : `, on ${factoryModelName(str(data.model))}`}`,
+        text: `Review rated the risk ${str(data.risk, "unknown")}${
+          findings === 0 && missing === 0
+            ? "; nothing found"
+            : `: ${findings} ${findings === 1 ? "finding" : "findings"}, ${missing} missing evidence`
+        }${str(data.model).length === 0 ? "" : `, on ${factoryModelName(str(data.model))}`}`,
         link: linkThread,
       };
     }
@@ -85,7 +99,7 @@ export function factoryRunEntryOf(
       return {
         ...base,
         tone: "warn",
-        text: `Review sent the work back to ${str(data.toTitle, str(data.to))}: ${data.cause === "evidence" ? "evidence is missing" : "a defect to fix"}${items.length === 0 ? "" : ` (${items[0]!.slice(0, 160)}${items.length > 1 ? `, and ${items.length - 1} more` : ""})`}`,
+        text: `Review sent the work back to ${str(data.toTitle, str(data.to))}: ${data.cause === "evidence" ? "evidence is missing" : "a defect to fix"}${items.length === 0 ? "" : ` (${cutAtWord(items[0]!, 140)}${items.length > 1 ? `, and ${items.length - 1} more` : ""})`}`,
       };
     }
     case "review.wrote":
@@ -125,6 +139,8 @@ export function factoryRunEntryOf(
         text: `${titleOf(data)} asked for ${MODE_WORDS[str(data.requested)] ?? str(data.requested)} and runs with ${MODE_WORDS[str(data.granted)] ?? str(data.granted)}, the cap on this instance`,
       };
     case "stage.finished": {
+      // The review's own line follows when it sends the work back.
+      if (data.routed === "builder" || data.routed === "verifier") return null;
       const outcome = str(data.outcome);
       const summary = str(data.summary);
       return {

@@ -746,7 +746,7 @@ it.effect(
             );
             assert.equal(
               historyLine("coordinator.refused", refused[0]!.data),
-              "Coordinator's choice of build was refused: Approve the specification is a gate and cannot be skipped",
+              "Coordinator's choice of Build was refused: Approve the specification is a gate and cannot be skipped",
             );
             const [defaulted] = yield* eventsOf("coordinator.defaulted");
             assert.deepInclude(defaulted!.data, { stage: "approve" });

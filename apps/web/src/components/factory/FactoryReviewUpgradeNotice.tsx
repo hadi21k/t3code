@@ -48,8 +48,8 @@ export function FactoryReviewUpgradeNotice(props: {
       </AlertTitle>
       <AlertDescription>
         <T>
-          The review can now check how the whole task was done, not only the change, run the project
-          to test its doubts, and rate the risk. Its model follows the task's risk.
+          The review can now check the whole run, run the project to test its doubts, and rate the
+          risk.
         </T>
       </AlertDescription>
       <AlertAction>
@@ -60,7 +60,7 @@ export function FactoryReviewUpgradeNotice(props: {
           onClick={() => void add()}
         >
           {busy ? <Spinner size="sm" /> : null}
-          <T>Add the review</T>
+          <T>Turn on</T>
         </Button>
       </AlertAction>
     </Alert>
