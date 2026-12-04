@@ -42,6 +42,7 @@ import {
   FactoryWorkflowSection,
 } from "./FactorySetupSections";
 import { FactoryEvidenceSection } from "./FactoryEvidenceSection";
+import { FactoryReviewUpgradeNotice } from "./FactoryReviewUpgradeNotice";
 import { FactoryToolRoomSection } from "./FactoryToolRoom";
 import { FactorySetupTextButton } from "./FactorySetupTextDialog";
 import { factoryAgentsOf, factoryProblemArea, factoryProblemText } from "./factorySetup.logic";
@@ -425,6 +426,7 @@ function FactorySetup({
           </Empty>
         ) : working ? (
           <>
+            <FactoryReviewUpgradeNotice files={data.files} readOnly={readOnly} save={save} />
             <FactoryProjectSection
               environmentId={environmentId}
               projectId={projectId}
