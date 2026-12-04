@@ -52,6 +52,7 @@ import {
   FactoryRunPayload,
   type FactoryStepPort,
   type KeptEvidence,
+  type WorktreeHead,
   type PullRequestLook,
   type PullRequestOpened,
   type RunSetup,
@@ -1225,9 +1226,10 @@ export const factoryTask = (
   });
 
   /**
-   * Nothing reaches the pull request on stale proof (D41): work left uncommitted is committed
-   * first, then every proof stage must have passed on that head. Otherwise the task's older
-   * evidence is marked stale and the run goes back to the first proof stage to run again.
+   * Nothing reaches the pull request on stale proof (D41). Changes no commit holds go back to
+   * the stage that answers the pull request, which commits what belongs to the task; a workflow
+   * with none has them committed here. Then every proof stage must have passed on the head, or
+   * the task's older evidence is marked stale and the first stale proof stage runs again.
    */
   const freshProof = Effect.fn("factory.freshProof")(function* (
     p: FactoryRunPayload,
@@ -1235,14 +1237,28 @@ export const factoryTask = (
     definition: FrozenDefinition,
     setup: RunSetup,
     pos: Position,
+    stage: FrozenStage,
     n: number,
   ) {
     const worktree = pos.worktree ?? "";
     const head = yield* step(
       `head:pr:${n}`,
-      { returns: json<{ readonly commit: string; readonly dirty: boolean }>() },
+      { returns: json<WorktreeHead>() },
       port.head(worktree),
     );
+    const builder = stage.next[0];
+    if (head.dirty && builder !== undefined) {
+      const files = head.changes ?? [];
+      yield* event(p, runId, `ev:uncommitted:pr:${n}`, {
+        kind: "pr.held",
+        actor: "factory",
+        data: { files, stage: builder, title: stageOf(definition, builder)?.title ?? builder },
+      });
+      return {
+        stage: builder,
+        sendBack: { kind: "uncommitted", files } satisfies SendBack,
+      };
+    }
     const commit = head.dirty
       ? yield* step(
           `commit-work:pr:${n}`,
@@ -1261,7 +1277,7 @@ export const factoryTask = (
       return proved !== undefined && proved !== commit;
     });
     if (stale.length === 0) return null;
-    for (const stage of stale) pos.proof.delete(stage.name);
+    for (const proved of stale) pos.proof.delete(proved.name);
     const first = stale[0]!;
     yield* event(p, runId, `ev:stale:pr:${n}`, {
       kind: "evidence.stale",
@@ -1275,7 +1291,7 @@ export const factoryTask = (
         title: first.title,
       },
     });
-    return first.name;
+    return { stage: first.name, sendBack: null };
   });
 
   /** The pull request's table: the latest after-change verdicts, with their commit (D41). */
@@ -1421,10 +1437,10 @@ export const factoryTask = (
         }
         case "pr": {
           if (verifies && pos.worktree !== null) {
-            const back = yield* freshProof(p, run.id, definition, setup, pos, n);
+            const back = yield* freshProof(p, run.id, definition, setup, pos, stage, n);
             if (back !== null) {
-              pos.sendBack = null;
-              pos.stage = back;
+              pos.sendBack = back.sendBack;
+              pos.stage = back.stage;
               continue;
             }
           }

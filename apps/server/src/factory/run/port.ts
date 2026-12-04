@@ -903,7 +903,8 @@ export const layer = Layer.effect(
         const status = yield* runner
           .run({ command: "git", args: ["status", "--porcelain"], cwd: worktree })
           .pipe(Effect.mapError(failed("read the task's changes")));
-        return { commit, dirty: status.stdout.trim().length > 0 };
+        const changes = status.stdout.split("\n").filter((line) => line.trim().length > 0);
+        return { commit, dirty: changes.length > 0, changes: changes.slice(0, 30) };
       }),
       commitWork: Effect.fn("FactoryStepPort.commitWork")(function* (worktree, message) {
         const git = (args: ReadonlyArray<string>) =>

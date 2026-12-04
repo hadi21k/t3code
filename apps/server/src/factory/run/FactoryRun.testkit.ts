@@ -267,7 +267,10 @@ const scriptedAgents = (script: Script, heads: Heads) => {
         // The engine's own record of commits: a Build turn commits, unless it leaves its changes.
         if (stage === "build" && outcome === "pass") {
           if (scripted.uncommitted === true) heads.dirty = true;
-          else heads.count += 1;
+          else {
+            heads.count += 1;
+            heads.dirty = false;
+          }
         }
         const classification =
           scripted.classify === undefined
@@ -659,7 +662,12 @@ export const setup = Effect.fn("setup")(function* (files: Record<string, string>
           runs
             .classify(FactoryTaskId.make(p.taskId), runId, input, `run:${runId}:${step}`)
             .pipe(Effect.orDie),
-        head: () => Effect.sync(() => ({ commit: `c${heads.count}`, dirty: heads.dirty })),
+        head: () =>
+          Effect.sync(() => ({
+            commit: `c${heads.count}`,
+            dirty: heads.dirty,
+            changes: heads.dirty ? ["?? export.csv"] : [],
+          })),
         commitWork: () =>
           Effect.sync(() => {
             heads.count += 1;

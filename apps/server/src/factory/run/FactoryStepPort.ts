@@ -207,6 +207,8 @@ export interface RunEnd {
 export interface WorktreeHead {
   readonly commit: string;
   readonly dirty: boolean;
+  /** The first changes no commit holds, as git lists them. Absent in heads journaled before it. */
+  readonly changes?: ReadonlyArray<string>;
 }
 
 /** What a verifier run hands over to be kept as evidence (D41). */

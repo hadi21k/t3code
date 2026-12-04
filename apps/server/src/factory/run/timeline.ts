@@ -167,6 +167,43 @@ export function factoryRunEntryOf(
     }
     case "decision.recorded":
       return { ...base, tone: "info", text: `${titleOf(data)} decided: ${str(data.text)}` };
+    // The verifier and its evidence (D41).
+    case "task.classified":
+      return {
+        ...base,
+        tone: "info",
+        text: `${str(data.stage, "A stage")} classified the task as ${str(data.type)}, ${str(data.risk)} risk: ${str(data.reason)}`,
+      };
+    case "evidence.kept":
+      return {
+        ...base,
+        tone: "info",
+        text: `${str(data.phase) === "before" ? "Before the change" : "After the change"}, the verifier kept ${num(data.files) ?? 0} ${num(data.files) === 1 ? "file" : "files"} as evidence on ${str(data.commit).slice(0, 12)}`,
+      };
+    case "verify.premise":
+      return {
+        ...base,
+        tone: "warn",
+        text:
+          str(data.reason) === "cannot-reproduce"
+            ? "The verifier could not reproduce the bug before any fix, so the task ends here"
+            : "The check already passed before any change, so the task ends here",
+        link: linkThread,
+      };
+    case "evidence.stale":
+      return {
+        ...base,
+        tone: "warn",
+        text: `A commit came after the proof, so ${(Array.isArray(data.titles) ? data.titles.map((title) => str(title)) : []).join(", ")} run again on ${str(data.commit).slice(0, 12)}`,
+      };
+    case "pr.held": {
+      const files = Array.isArray(data.files) ? data.files.length : 0;
+      return {
+        ...base,
+        tone: "warn",
+        text: `The pull request waits: ${files} ${files === 1 ? "change has" : "changes have"} no commit, so ${titleOf(data)} commits what belongs to the task first`,
+      };
+    }
     case "check.pre-existing":
       return {
         ...base,

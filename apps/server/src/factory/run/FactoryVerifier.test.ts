@@ -149,15 +149,14 @@ it.effect("a docs task the owner typed gets no run before the change and one che
 );
 
 it.effect(
-  "a commit after verification marks its evidence stale, and checks, verifier and review run again first",
+  "work left uncommitted goes back to Build, and its commit makes checks, verifier and review run again",
   () =>
     run(
       Effect.gen(function* () {
         const harness = yield* setup(VERIFIED_SETUP, {
           agents: {
             reproduce: [{ classify: "bug", verdicts: { AC1: "fail" } }],
-            // Build leaves its work uncommitted, so the pull request's own commit comes after
-            // every proof.
+            // Build leaves its work uncommitted the first time, so no proof covers it.
             build: [{ uncommitted: true }],
           },
           checks: [],
@@ -168,7 +167,12 @@ it.effect(
             const runId = yield* harness.startTask;
             yield* harness.waiting(runId, "sleep pr:wait:2:1");
             const kinds = yield* harness.eventKinds;
-            assert.include(kinds, "evidence.stale");
+            assert.include(kinds, "pr.held");
+            const builds = promptsOf(harness.agents.started).filter((entry) =>
+              entry.step.startsWith("stage:build"),
+            );
+            assert.include(builds[1]?.prompt ?? "", "holds changes no commit has");
+            assert.include(builds[1]?.prompt ?? "", "- ?? export.csv");
             const steps = promptsOf(harness.agents.started).map((entry) => entry.step);
             assert.deepStrictEqual(
               steps.filter((step) => /^stage:(verify|review)/.test(step)),
@@ -184,6 +188,64 @@ it.effect(
               ],
             );
             assert.include(harness.forge.pullRequests[0]!.body, "| Pass | browser walk | `c2` |");
+          }),
+        );
+      }),
+    ),
+);
+
+it.effect(
+  "a move to the pull request past the proof stages after a new commit is sent back through them",
+  () =>
+    run(
+      Effect.gen(function* () {
+        const move = (stage: string) => ({ kind: "run" as const, stage, brief: "", reason: "" });
+        const harness = yield* setup(
+          {
+            ...VERIFIED_SETUP,
+            // A workflow that lets Build go straight to the pull request.
+            "workflows/default.yaml": VERIFIED_SETUP["workflows/default.yaml"]!.replace(
+              "inputs: [reproduce, checks, verify, review]\n    next: [checks]",
+              "inputs: [reproduce, checks, verify, review]\n    next: [checks, pr]",
+            ),
+          },
+          {
+            agents: { reproduce: [{ classify: "bug", verdicts: { AC1: "fail" } }] },
+            checks: [],
+            coordinator: [
+              "reproduce",
+              "build",
+              "checks",
+              "verify",
+              "review",
+              "pr",
+              "build",
+              "pr",
+            ].map(move),
+          },
+        );
+        harness.approvedCommands.hash = harness.definition.commandsHash;
+        yield* harness.boot(
+          Effect.gen(function* () {
+            const runId = yield* harness.startTask;
+            yield* harness.waiting(runId, "sleep pr:wait:1:1");
+            harness.forge.pullRequests[0]!.comments.push({
+              id: "c-1",
+              author: "owner",
+              body: "Round the total to cents",
+              path: null,
+              line: null,
+              url: "https://forge.invalid/pull/7#c-1",
+            });
+            yield* harness.waiting(runId, "sleep pr:wait:3:1");
+            const kinds = yield* harness.eventKinds;
+            assert.include(kinds, "evidence.stale");
+            const steps = promptsOf(harness.agents.started).map((entry) => entry.step);
+            assert.deepStrictEqual(
+              steps.filter((step) => /^stage:(verify|review)/.test(step)),
+              ["stage:verify:1", "stage:review:1", "stage:verify:2", "stage:review:2"],
+            );
+            assert.include(harness.forge.pullRequests[0]!.body, "`c3` |");
           }),
         );
       }),

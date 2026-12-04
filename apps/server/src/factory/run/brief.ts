@@ -145,7 +145,8 @@ export function verifierBrief(input: {
     );
   }
   if (input.savedCheck !== null) parts.push(section("The saved check", input.savedCheck));
-  if (input.sendBack !== null && input.sendBack.kind !== "result") {
+  // Only the verifier's own questions come back to it: never another stage's work or reasoning.
+  if (input.sendBack?.kind === "answer" || input.sendBack?.kind === "decide") {
     parts.push(section("Sent back", sendBackText(input.sendBack)));
   }
   const goal =
@@ -218,7 +219,9 @@ export type SendBack =
       readonly kind: "review";
       readonly round: number;
       readonly comments: ReadonlyArray<ReviewComment>;
-    };
+    }
+  /** Changes no commit held when the pull request was due (D41), as git lists them. */
+  | { readonly kind: "uncommitted"; readonly files: ReadonlyArray<string> };
 
 const lastLines = (text: string, count: number) => text.trimEnd().split("\n").slice(-count);
 
@@ -254,6 +257,12 @@ const sendBackText = (sendBack: SendBack) => {
           ? []
           : [`The fixer looked into it and found: ${sendBack.found}`]),
       ].join("\n\n");
+    case "uncommitted":
+      return [
+        "The pull request was due, but the task's worktree holds changes no commit has, and nothing reaches the pull request unproven:",
+        ...sendBack.files.map((file) => `- ${file}`),
+        "Commit what belongs to the task. Remove what does not, and add build output (caches, compiled files, test reports) to the project's ignore file so it is never committed. Checks, verifier and review then run again on your commit.",
+      ].join("\n");
     case "review":
       return [
         `New review comments on the pull request (round ${sendBack.round}). Fix what they ask; the fix is pushed to the same pull request.`,
