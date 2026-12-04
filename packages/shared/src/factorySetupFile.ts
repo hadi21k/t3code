@@ -124,6 +124,8 @@ export interface FactoryCheckCommand {
   readonly name: string;
   readonly run: string;
   readonly timeout: string;
+  /** Where the check came from, in words (D55); empty when it does not say. */
+  readonly source: string;
   /** False: reported on the task, never fails the stage. */
   readonly required: boolean;
   readonly env: Readonly<Record<string, string>>;
@@ -146,6 +148,7 @@ export function readFactoryChecks(content: string): FactoryChecksDraft {
         name: text(command.name),
         run: text(command.run),
         timeout: text(command.timeout),
+        source: text(command.source),
         required: command.required !== false,
         env: Object.fromEntries(
           Object.entries(env).flatMap(([key, entry]) =>
@@ -208,4 +211,37 @@ function applyEdits(
     changed = true;
   }
   return changed;
+}
+
+const DOCKER_PREFIX =
+  'docker run --rm --init -e FACTORY_OWNER="$(id -u):$(id -g)" -v "$PWD:$PWD" -w "$PWD" ';
+const DOCKER_SUFFIX = '\nstatus=$?\nchown -R "$FACTORY_OWNER" "$PWD"\nexit $status';
+
+/**
+ * A check command run in a tool's Docker image, in the same folder, its files given back to the
+ * instance's user when it ends: how an instance without the tool runs a project's own command
+ * (D37, D55). Nothing is installed into the project or onto the instance. `--init` lets the
+ * container stop when the check is stopped, as an attached `docker run` passes the signal on.
+ */
+export function factoryDockerRun(image: string, run: string): string {
+  if (!isFactoryDockerImage(image)) throw new Error(`Not a Docker image name: ${image}`);
+  const script = `${run}${DOCKER_SUFFIX}`;
+  return `${DOCKER_PREFIX}'${image}' sh -c '${script.replaceAll("'", `'\\''`)}'`;
+}
+
+/** An image reference a check may run in: a name, tag or digest, never a shell word or option. */
+export const isFactoryDockerImage = (text: string) =>
+  /^[a-z0-9][a-z0-9._/:@-]{0,199}$/i.test(text) && !text.includes("..");
+
+/** The image and the project's own command of a check `factoryDockerRun` wrote; null otherwise. */
+export function factoryDockerRunOf(
+  text: string,
+): { readonly image: string; readonly run: string } | null {
+  if (!text.startsWith(DOCKER_PREFIX)) return null;
+  const rest = text.slice(DOCKER_PREFIX.length);
+  const match = /^'([^']+)' sh -c '([\s\S]*)'$/.exec(rest);
+  if (match === null) return null;
+  const script = match[2]!.replaceAll(`'\\''`, "'");
+  if (!script.endsWith(DOCKER_SUFFIX)) return null;
+  return { image: match[1]!, run: script.slice(0, -DOCKER_SUFFIX.length) };
 }

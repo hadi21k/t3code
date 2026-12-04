@@ -86,6 +86,11 @@ export interface StageLaunch {
   readonly toolOverrides: ThreadToolOverrides;
   /** What the instance offers this stage, read at launch (D37). Absent in older journals. */
   readonly instanceNote?: string | null;
+  /**
+   * The project's knowledge as the stage received it (D55), already shaped for its brief. Absent
+   * in older journals and for the coordinator.
+   */
+  readonly knowledge?: string | null;
   /** The Tool Room's lines for that note: the project's tools, by name and one line (D46). */
   readonly toolNote?: string | null;
   /** The task's images for the stage's first message, as copies its thread claims. */
@@ -231,6 +236,17 @@ export class FactoryStepPort extends Context.Service<
     readonly prepareWorktree: (p: FactoryRunPayload, setup: RunSetup) => Op<string>;
     /** Makes the worktree's commits by `identity`, or by a fallback when git has none (D39). */
     readonly identify: (worktree: string, identity: CommitIdentity | null) => Op<void>;
+    /** Keeps what a stage or fixer saved for the project's next agents, with its source (D55). */
+    readonly saveKnowledge: (
+      p: FactoryRunPayload,
+      runId: string,
+      step: string,
+      input: {
+        readonly task: string;
+        readonly stage: string;
+        readonly entries: ReadonlyArray<{ readonly topic: string; readonly text: string }>;
+      },
+    ) => Op<void>;
     readonly recordStage: (
       p: FactoryRunPayload,
       runId: string,

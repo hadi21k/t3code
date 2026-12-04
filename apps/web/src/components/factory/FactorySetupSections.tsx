@@ -10,6 +10,7 @@ import {
   type FactoryYamlEdit,
   FACTORY_PROJECT_PATH,
   editFactoryYaml,
+  factoryDockerRunOf,
   factoryChecksNameOf,
   factoryWorkflowPath,
   readFactoryChecks,
@@ -655,12 +656,70 @@ function StageDialog({
 
 type CheckEditing = { readonly path: string; readonly index: number | null };
 
-export function FactoryChecksSection(props: SectionProps) {
+export function FactoryChecksSection(
+  props: SectionProps & {
+    /** Checks the project names that failed on its base branch when the starter tried them. */
+    readonly failedOnBase?: ReadonlyArray<{
+      readonly name: string;
+      readonly source: string;
+      readonly ran?: boolean;
+      readonly tooLong?: boolean;
+    }>;
+    /** The starter read the project and found nothing to take checks from. */
+    readonly foundNothing?: boolean;
+  },
+) {
   const gt = useGT();
   const apply = useApplyEdits(props);
   const [editing, setEditing] = useState<CheckEditing | null>(null);
+  const checkStatusOf = (command: FactoryCheckCommand) => {
+    const docker = factoryDockerRunOf(command.run);
+    const time =
+      command.timeout === "" ? null : gt("Time limit: {timeout}", { timeout: command.timeout });
+    const where = docker === null ? null : gt("Runs in Docker: {image}", { image: docker.image });
+    return time === null && where === null ? undefined : [where, time].filter(Boolean).join(" · ");
+  };
   const checkFiles = props.files.filter((file) => factoryChecksNameOf(file.path) !== null);
-  if (checkFiles.length === 0) return null;
+  const failedOnBase = props.failedOnBase ?? [];
+  if (checkFiles.length === 0)
+    return (
+      <SettingsSection title={gt("Checks")}>
+        <SettingsRow
+          title={gt("No checks yet")}
+          description={
+            failedOnBase.length === 0
+              ? props.foundNothing === true
+                ? gt(
+                    "The project has no CI workflow and no build or test files to take checks from, so tasks build, review and open a pull request without running any. Add a check stage and its commands with Edit the setup as text.",
+                  )
+                : gt(
+                    "This setup runs no checks, so tasks build, review and open a pull request without running any. Add a check stage and its commands with Edit the setup as text.",
+                  )
+              : failedOnBase.every((check) => check.ran === false && check.tooLong !== true)
+                ? gt(
+                    "The project names the checks below, but this server could not run them: it lacks their tools and has no Docker image for them. Install the tools or Docker here, or add a check stage and its commands with Edit the setup as text.",
+                  )
+                : gt(
+                    "The project names the checks below, but each one failed on its base branch when the starter tried it, so none is offered. Fix them in the project, then add a check stage and its commands with Edit the setup as text.",
+                  )
+          }
+        />
+        {failedOnBase.map((check) => (
+          <SettingsRow
+            key={check.name}
+            title={check.name}
+            description={check.source}
+            status={
+              check.tooLong === true
+                ? gt("Too long for a check")
+                : check.ran === false
+                  ? gt("Could not run on this server")
+                  : gt("Failed on the base branch")
+            }
+          />
+        ))}
+      </SettingsSection>
+    );
   const disabled = props.readOnly;
   const removeCheck = async (path: string, index: number, name: string) => {
     const message = gt("Remove {check}? Tasks no longer run it.", { check: name });
@@ -695,12 +754,17 @@ export function FactoryChecksSection(props: SectionProps) {
               <SettingsRow
                 key={command.name}
                 title={command.name}
-                description={<span className="break-all font-mono">{command.run}</span>}
-                status={
-                  command.timeout === ""
-                    ? undefined
-                    : gt("Time limit: {timeout}", { timeout: command.timeout })
+                description={
+                  <>
+                    <span className="break-all font-mono">
+                      {factoryDockerRunOf(command.run)?.run ?? command.run}
+                    </span>
+                    {command.source === "" ? null : (
+                      <span className="mt-0.5 block">{command.source}</span>
+                    )}
+                  </>
                 }
+                status={checkStatusOf(command)}
                 control={
                   <>
                     <Switch
@@ -838,6 +902,8 @@ function CheckDialog({
       timeout: timeout.trim() === "" ? undefined : timeout.trim(),
       env: Object.keys(variables).length === 0 ? undefined : variables,
       required: required ? undefined : false,
+      // Where a command came from no longer holds once its text changes.
+      ...(command !== null && run.trim() !== command.run ? { source: undefined } : {}),
     });
     setBusy(false);
     if (outcome.kind === "written") onClose();
@@ -885,8 +951,7 @@ function CheckDialog({
                   id="check-run"
                   font="mono"
                   value={run}
-                  // oxlint-disable-next-line t3code/no-untranslated-copy -- a command, which stays as typed
-                  placeholder="npm test"
+                  placeholder={gt("The command that builds or tests the project")}
                   onChange={(event) => setRun(event.target.value)}
                 />
               </Field>

@@ -215,5 +215,9 @@ export function createFactoryAtoms<R, E>(
       label: "environment-data:factory:create-starter",
       tag: FACTORY_WS_METHODS.definitionStarter,
     }),
+    updateKnowledge: createEnvironmentRpcCommand(runtime, {
+      label: "environment-data:factory:update-knowledge",
+      tag: FACTORY_WS_METHODS.knowledgeUpdate,
+    }),
   };
 }

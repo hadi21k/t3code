@@ -2,6 +2,8 @@ import { describe, expect, it } from "vite-plus/test";
 
 import {
   editFactoryYaml,
+  factoryDockerRun,
+  factoryDockerRunOf,
   readFactoryChecks,
   readFactoryProject,
   readFactoryWorkflow,
@@ -80,8 +82,22 @@ describe("factorySetupFile", () => {
       ["approve", "gate", false],
     ]);
     expect(readFactoryChecks(CHECKS).commands).toEqual([
-      { name: "tests", run: "npm test", timeout: "20 minutes", required: true, env: {} },
-      { name: "lint", run: "npm run lint", timeout: "", required: false, env: { CI: "1" } },
+      {
+        name: "tests",
+        run: "npm test",
+        timeout: "20 minutes",
+        source: "",
+        required: true,
+        env: {},
+      },
+      {
+        name: "lint",
+        run: "npm run lint",
+        timeout: "",
+        source: "",
+        required: false,
+        env: { CI: "1" },
+      },
     ]);
   });
 
@@ -144,5 +160,20 @@ describe("factorySetupFile", () => {
     ]);
     expect(edited).toContain("cwd: packages/app # sub");
     expect(edited).toContain("timeout: 5 minutes");
+  });
+});
+
+describe("a check run in a tool's Docker image", () => {
+  it("reads back the image and the project's own command, quotes included", () => {
+    const run = `pip install -e ".[test]" && pytest -q -k 'not slow'`;
+    const wrapped = factoryDockerRun("python:3.12", run);
+    expect(wrapped.startsWith('docker run --rm --init -e FACTORY_OWNER="$(id -u):$(id -g)"')).toBe(
+      true,
+    );
+    expect(factoryDockerRunOf(wrapped)).toEqual({ image: "python:3.12", run });
+    expect(factoryDockerRunOf("go test ./...")).toBeNull();
+    expect(factoryDockerRunOf(`${wrapped} && rm -rf /`)).toBeNull();
+    expect(() => factoryDockerRun("alpine; id > /tmp/x #", "true")).toThrow();
+    expect(() => factoryDockerRun("--privileged", "true")).toThrow();
   });
 });

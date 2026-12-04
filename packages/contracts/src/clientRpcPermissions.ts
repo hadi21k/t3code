@@ -125,6 +125,8 @@ export const CLIENT_GUARDED_RPC_SCOPES = {
   [FACTORY_WS_METHODS.definitionStarter]: AuthTerminalOperateScope,
   [FACTORY_WS_METHODS.definitionRestore]: AuthTerminalOperateScope,
   [FACTORY_WS_METHODS.definitionImport]: AuthTerminalOperateScope,
+  // Every stage receives the knowledge as part of its brief, as it does the setup.
+  [FACTORY_WS_METHODS.knowledgeUpdate]: AuthTerminalOperateScope,
 } as const;
 export type ClientGuardedRpcTag = keyof typeof CLIENT_GUARDED_RPC_SCOPES;
 

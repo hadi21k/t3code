@@ -1281,3 +1281,88 @@ it.effect("version 1 runs started before the coordinator keep the fixed path", (
     }),
   ),
 );
+
+it.effect(
+  "a stage's saved knowledge reaches the next stages, and a failed stage's correction replaces it",
+  () =>
+    run(
+      Effect.gen(function* () {
+        const harness = yield* setup(DEFAULT_SETUP, {
+          agents: {
+            specification: [
+              {
+                outcome: "pass",
+                knowledge: [{ topic: "Running the tests", text: "Run npm test from the root." }],
+              },
+            ],
+            review: [
+              {
+                outcome: "fail",
+                knowledge: [
+                  {
+                    topic: "running  the TESTS",
+                    text: "Start the database first, then run npm test from the root.",
+                  },
+                ],
+              },
+            ],
+          },
+          checks: [],
+        });
+        harness.approvedCommands.hash = harness.definition.commandsHash;
+        yield* harness.boot(
+          Effect.gen(function* () {
+            const runId = yield* harness.startTask;
+            yield* harness.waiting(runId, "sleep pr:wait:1:1");
+            const prompts = harness.agents.started
+              .filter((start) => start.key.includes("/stage:"))
+              .map((start) => [start.key.split("/")[1], start.prompt] as const);
+            const promptOf = (step: string) => prompts.find(([name]) => name === step)?.[1] ?? "";
+            assert.notInclude(promptOf("stage:specification:1"), "agents learned");
+            assert.include(promptOf("stage:specification:1"), "put in `knowledge`");
+            assert.include(promptOf("stage:build:1"), "## What this project's agents learned");
+            assert.include(
+              promptOf("stage:build:1"),
+              "- Running the tests (from SF-1, Specification): Run npm test from the root.",
+            );
+            // The review failed, and its correction is what the build gets the second time.
+            assert.include(promptOf("stage:build:2"), "Start the database first");
+            assert.notInclude(promptOf("stage:build:2"), "Run npm test from the root.");
+            const sql = yield* SqlClient.SqlClient;
+            const rows = yield* sql<{
+              readonly topic: string;
+              readonly source_json: string;
+            }>`SELECT topic, source_json FROM factory_knowledge WHERE project_id = 'project-1'`;
+            assert.deepStrictEqual(
+              rows.map((row) => [row.topic, JSON.parse(row.source_json)]),
+              [["running the TESTS", { kind: "agent", task: "SF-1", stage: "Review" }]],
+            );
+          }),
+        );
+      }),
+    ),
+);
+
+it.effect("version 4 runs neither receive nor save knowledge instructions", () =>
+  run(
+    Effect.gen(function* () {
+      const harness = yield* setup(DEFAULT_SETUP, {
+        agents: { specification: [{ outcome: "pass", knowledge: [{ topic: "A", text: "B" }] }] },
+        checks: [],
+        version: 4,
+      });
+      harness.approvedCommands.hash = harness.definition.commandsHash;
+      yield* harness.boot(
+        Effect.gen(function* () {
+          const runId = yield* harness.startTask;
+          yield* harness.waiting(runId, "sleep pr:wait:1:1");
+          const sql = yield* SqlClient.SqlClient;
+          const rows = yield* sql`SELECT entry_id FROM factory_knowledge`;
+          assert.deepStrictEqual(rows, []);
+          for (const start of harness.agents.started)
+            assert.notInclude(start.prompt, "put in `knowledge`");
+        }),
+      );
+    }),
+  ),
+);

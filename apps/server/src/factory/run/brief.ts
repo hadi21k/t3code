@@ -1,8 +1,14 @@
 import { FactoryOwnerReason } from "@t3tools/contracts";
 import * as Schema from "effect/Schema";
 
+import { KNOWLEDGE_SAVE_TEXT } from "../knowledge.ts";
 import type { FrozenDefinition, FrozenStage } from "./frozen.ts";
 import type { ReviewComment, RunSetup, StageRecord } from "./FactoryStepPort.ts";
+
+/** What a stage or fixer keeps for the project's next agents (D55); its topic replaces an entry. */
+const KnowledgeSaved = Schema.optional(
+  Schema.Array(Schema.Struct({ topic: Schema.String, text: Schema.String })),
+);
 
 /** What every agent stage returns (factory-format 4.2). */
 export const AgentStageResult = Schema.Struct({
@@ -21,6 +27,7 @@ export const AgentStageResult = Schema.Struct({
   ownerReason: Schema.optional(Schema.NullOr(FactoryOwnerReason)),
   /** Judgement calls the agent made on its own, for the pull request (D39). */
   decisions: Schema.optional(Schema.Array(Schema.String)),
+  knowledge: KnowledgeSaved,
 });
 export type AgentStageResult = typeof AgentStageResult.Type;
 
@@ -33,6 +40,7 @@ export const FixerResult = Schema.Struct({
   ownerReason: Schema.NullOr(FactoryOwnerReason),
   question: Schema.NullOr(Schema.String),
   decisions: Schema.optional(Schema.Array(Schema.String)),
+  knowledge: KnowledgeSaved,
 });
 export type FixerResult = typeof FixerResult.Type;
 
@@ -68,6 +76,8 @@ export type SendBack =
 const lastLines = (text: string, count: number) => text.trimEnd().split("\n").slice(-count);
 
 const section = (heading: string, body: string) => `## ${heading}\n\n${body.trim()}\n`;
+
+const KNOWLEDGE_HEADING = "What this project's agents learned";
 
 const recordText = (record: StageRecord) =>
   [
@@ -133,11 +143,18 @@ export function buildBrief(input: {
     readonly mimeType: string;
     readonly path: string;
   }>;
+  /** The project's knowledge as the stage received it at launch (D55). */
+  readonly knowledge?: string | null;
+  /** The stage may save knowledge with its result (D55). */
+  readonly learns?: boolean;
 }): string {
   const { setup, stage } = input;
   const parts: Array<string> = [];
   if (input.instanceNote !== undefined && input.instanceNote !== null) {
     parts.push(section("What this instance offers you", input.instanceNote));
+  }
+  if (input.knowledge !== undefined && input.knowledge !== null) {
+    parts.push(section(KNOWLEDGE_HEADING, input.knowledge));
   }
   if (!input.continuing) {
     for (const file of setup.context) parts.push(section(file.path, file.text));
@@ -186,6 +203,7 @@ export function buildBrief(input: {
           : []),
         OWNER_REASON_TEXT,
         ...(input.ownerGate === true ? [GATE_TEXT, DECISIONS_TEXT] : []),
+        ...(input.learns === true ? [KNOWLEDGE_SAVE_TEXT] : []),
         stage.criteria === "required"
           ? `Give a verdict with evidence for every acceptance criterion (${setup.criteria.map((c) => c.id).join(", ") || "none"}).`
           : "Give verdicts for the acceptance criteria you checked.",
@@ -212,12 +230,17 @@ export function fixerBrief(input: {
     readonly mimeType: string;
     readonly path: string;
   }>;
+  readonly knowledge?: string | null;
+  readonly learns?: boolean;
 }): string {
   const { setup, stage } = input;
   return [
     ...(input.instanceNote === null
       ? []
       : [section("What this instance offers you", input.instanceNote)]),
+    ...(input.knowledge === undefined || input.knowledge === null
+      ? []
+      : [section(KNOWLEDGE_HEADING, input.knowledge)]),
     section(
       `Task ${setup.key}: ${setup.title}`,
       setup.description.length === 0 ? "(no description)" : setup.description,
@@ -255,6 +278,7 @@ export function fixerBrief(input: {
         OWNER_REASON_TEXT,
         ...(input.ownerGate === true ? [GATE_TEXT, DECISIONS_TEXT] : []),
         `Return outcome "failed" when you could not find or fix the cause, and say what you tried.`,
+        ...(input.learns === true ? [KNOWLEDGE_SAVE_TEXT] : []),
         "Never merge a pull request and never push to a main branch.",
       ].join("\n"),
     ),

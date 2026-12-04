@@ -4,7 +4,7 @@ import { squashAtomCommandFailure } from "@t3tools/client-runtime/state/runtime"
 import { Navigate } from "@tanstack/react-router";
 import { T, useGT, useMessages, Var } from "gt-react";
 import { RotateCwIcon, SquareKanbanIcon } from "lucide-react";
-import { useState } from "react";
+import { useEffect, useState } from "react";
 
 import { SettingsPageContainer } from "~/components/settings/settingsLayout";
 import { useSettingsScope } from "~/components/settings/SettingsScopeContext";
@@ -21,11 +21,13 @@ import {
 } from "~/components/ui/empty";
 import { RefreshIcon } from "~/components/ui/refresh-icon";
 import { Skeleton } from "~/components/ui/skeleton";
+import { Spinner } from "~/components/ui/spinner";
 import { useEnvironment } from "~/state/environments";
 import { factory } from "~/state/factory";
 import { useAtomCommand } from "~/state/use-atom-command";
 
 import { FactoryAgentsPanel } from "./FactoryAgentsPanel";
+import { FactoryKnowledgeSection } from "./FactoryKnowledgeSection";
 import { newFactoryRequestId } from "./factoryBoard.logic";
 import { useFactoryQuery } from "./factoryFailure";
 import { FactoryOverridesPanel } from "./FactoryOverridesPanel";
@@ -41,12 +43,15 @@ import {
 import { FactoryToolRoomSection } from "./FactoryToolRoom";
 import { FactorySetupTextButton } from "./FactorySetupTextDialog";
 import { factoryAgentsOf, factoryProblemArea, factoryProblemText } from "./factorySetup.logic";
-import { FactoryStarterButton } from "./FactoryStarterButton";
+import { FactoryStarterApproval, FactoryStarterButton } from "./FactoryStarterButton";
 import { factoryFailureToast } from "./factoryToast";
 import { FactoryWarningLine } from "./FactoryWarningLine";
 import { useFactoryEnvironmentIds } from "./useFactoryEnvironmentIds";
 
 /** The setup's former address under the board, kept so old links open Settings > Factory. */
+/** How often a page waiting on a starter's draft reads the setup again. */
+const DRAFT_POLL_MS = 5000;
+
 export function FactorySetupRedirect() {
   const target = useFactoryPageTarget();
   const search = useFactorySetupSearch(
@@ -180,6 +185,15 @@ function FactorySetup({
   const [savedAt, setSavedAt] = useState<number | null>(null);
 
   const data = definition.data;
+  const drafting = data?.starter?.state === "drafting" || data?.starter?.state === "approval";
+  const refreshDefinition = definition.refresh;
+  // The draft runs on the server for minutes and ends with a stored setup, which nothing pushes.
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- a timer that reads the setup again while the server drafts it
+  useEffect(() => {
+    if (!drafting) return;
+    const timer = window.setInterval(refreshDefinition, DRAFT_POLL_MS);
+    return () => window.clearInterval(timer);
+  }, [drafting, refreshDefinition]);
   const failure = definition.failure as { readonly _tag?: string; readonly reason?: string } | null;
   if (data === null) {
     const notEnabled =
@@ -345,7 +359,33 @@ function FactorySetup({
             )}
           </div>
         )}
-        {!working && setupMissing ? (
+        {!working && setupMissing && data.starter?.state === "approval" ? (
+          <FactoryStarterApproval
+            environmentId={environmentId}
+            projectId={projectId}
+            offline={offline}
+            commands={data.starter.commands ?? []}
+            onAnswered={definition.refresh}
+          />
+        ) : !working && setupMissing && data.starter?.state === "drafting" ? (
+          <Empty>
+            <EmptyMedia variant="icon">
+              <Spinner />
+            </EmptyMedia>
+            <EmptyHeader>
+              <EmptyTitle>
+                <T>Drafting a setup from the project's own files</T>
+              </EmptyTitle>
+              <EmptyDescription>
+                <T>
+                  An agent reads its CI workflows, build files and guides, then each check it finds
+                  is tried once on the base branch. Only the checks that pass are offered. This
+                  takes a few minutes.
+                </T>
+              </EmptyDescription>
+            </EmptyHeader>
+          </Empty>
+        ) : !working && setupMissing ? (
           <Empty>
             <EmptyMedia variant="icon">
               <SquareKanbanIcon />
@@ -355,10 +395,14 @@ function FactorySetup({
                 <T>No factory setup yet</T>
               </EmptyTitle>
               <EmptyDescription>
-                <T>
-                  Start from the default workflow with checks fitted to this project, or import a
-                  setup.
-                </T>
+                {data.starter?.state === "failed" ? (
+                  <T>The last draft did not finish. Try again, or import a setup.</T>
+                ) : (
+                  <T>
+                    Start from the default workflow with checks taken from this project's own CI and
+                    build files, or import a setup.
+                  </T>
+                )}
               </EmptyDescription>
             </EmptyHeader>
             <EmptyContent className="flex-row flex-wrap justify-center">
@@ -395,7 +439,15 @@ function FactorySetup({
               }
             />
             <FactoryWorkflowSection files={data.files} readOnly={readOnly} save={save} />
-            <FactoryChecksSection files={data.files} readOnly={readOnly} save={save} />
+            <FactoryChecksSection
+              files={data.files}
+              readOnly={readOnly}
+              save={save}
+              failedOnBase={data.starter?.failed ?? []}
+              foundNothing={
+                data.starter?.state === "done" && (data.starter.failed ?? []).length === 0
+              }
+            />
             <FactoryAgentsPanel
               environmentId={environmentId}
               projectId={projectId}
@@ -410,6 +462,13 @@ function FactorySetup({
               agents={factoryAgentsOf(data.files).map((agent) => agent.name)}
               readOnly={offline}
             />
+            <FactoryKnowledgeSection
+              environmentId={environmentId}
+              projectId={projectId}
+              entries={data.knowledge ?? []}
+              readOnly={readOnly}
+              onChanged={definition.refresh}
+            />
             <FactoryOverridesPanel
               key={`${data.revision}:${data.setupHash}`}
               environmentId={environmentId}
@@ -423,6 +482,7 @@ function FactorySetup({
               projectId={projectId}
               title={title}
               files={data.files}
+              knowledge={data.knowledge ?? []}
               setupHash={data.setupHash}
               readOnly={readOnly}
               onChanged={reload}

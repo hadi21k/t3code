@@ -16,11 +16,24 @@ describe("factory setup file", () => {
     expect(readFactorySetupExport(factorySetupExportOf(files))).toEqual({
       files: [files[1], files[0]],
       tools: undefined,
+      knowledge: [],
     });
     expect(readFactorySetupExport('{"kind":"something-else","formatVersion":1,"files":[]}')).toBe(
       null,
     );
     expect(readFactorySetupExport("not json")).toBe(null);
+  });
+
+  it("carries the project's knowledge beside the files and tools, and reads files exported without it", () => {
+    const knowledge = [{ topic: "Running the tests", text: "Start the database first." }];
+    expect(
+      readFactorySetupExport(factorySetupExportOf(files, undefined, knowledge))?.knowledge,
+    ).toEqual(knowledge);
+    expect(
+      readFactorySetupExport(
+        JSON.stringify({ kind: "t3code-factory-setup", formatVersion: 1, files }),
+      ),
+    ).toEqual({ files, tools: undefined, knowledge: [] });
   });
 
   it("carries the project's Tool Room without any key's value", () => {

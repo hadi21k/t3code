@@ -1,5 +1,6 @@
 import {
   type FactoryDefinitionFile,
+  type FactoryKnowledgeExport,
   FactorySetupExport,
   type FactoryTool,
   type FactoryTools,
@@ -31,11 +32,12 @@ const withoutKeyValues = (tool: FactoryTool): FactoryTool => {
 
 /**
  * A whole setup as one file, in the app's own format rather than the repository layout, with
- * the project's Tool Room but none of its keys' values.
+ * the project's Tool Room but none of its keys' values, and its knowledge (D55).
  */
 export function factorySetupExportOf(
   files: ReadonlyArray<FactoryDefinitionFile>,
   tools?: FactoryTools,
+  knowledge: ReadonlyArray<FactoryKnowledgeExport> = [],
 ): string {
   const exported: FactorySetupExport = {
     kind: "t3code-factory-setup",
@@ -48,6 +50,9 @@ export function factorySetupExportOf(
             Object.entries(tools).map(([name, tool]) => [name, withoutKeyValues(tool)]),
           ),
         }),
+    ...(knowledge.length === 0
+      ? {}
+      : { knowledge: knowledge.map((entry) => ({ topic: entry.topic, text: entry.text })) }),
   };
   return `${JSON.stringify(exported, null, 2)}\n`;
 }
@@ -61,15 +66,17 @@ export function factorySetupExportFileName(projectTitle: string): string {
   return `${slug || "project"}-factory-setup.json`;
 }
 
-/** The files and Tool Room of an exported setup, or null when the text is not one. */
+/** The files, Tool Room and knowledge of an exported setup, or null when the text is not one. */
 export function readFactorySetupExport(text: string): {
   readonly files: ReadonlyArray<FactoryDefinitionFile>;
   readonly tools: FactoryTools | undefined;
+  readonly knowledge: ReadonlyArray<FactoryKnowledgeExport>;
 } | null {
   return Option.match(decodeExport(text), {
     onNone: () => null,
     onSome: (exported) => ({
       files: exported.files,
+      knowledge: exported.knowledge ?? [],
       // Values are dropped again, should a hand-edited file carry one.
       tools:
         exported.tools === undefined

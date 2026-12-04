@@ -23,6 +23,7 @@ import * as FactoryTasks from "./FactoryTasks.ts";
 import * as FactoryRunRecord from "./record/FactoryRunRecord.ts";
 import * as FactoryChanges from "./run/FactoryChanges.ts";
 import * as FactoryRuns from "./run/FactoryRuns.ts";
+import * as Workflows from "../workflows/Workflows.ts";
 
 const AT = "2026-01-01T00:00:00.000Z";
 const session = { sessionId: "session-1" };
@@ -43,6 +44,7 @@ const setup = Effect.fn("setup")(function* () {
     Layer.succeed(FactoryBoard.FactoryBoard, {} as never),
     Layer.succeed(FactoryChanges.FactoryChanges, {} as never),
     Layer.succeed(FactoryRunRecord.FactoryRunRecord, {} as never),
+    Layer.succeed(Workflows.Workflows, {} as never),
     Layer.succeed(FactoryRuns.FactoryRuns, {
       // A task already off its run refuses, as the real cancel does.
       cancel: (_taskId: string, _session: unknown, requestId: string) =>

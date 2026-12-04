@@ -33,13 +33,38 @@ import {
   type FactoryFile,
 } from "./FactoryDefinition.ts";
 import { layerFactoryOverrides, storedFactoryOverrides } from "./FactoryOverrides.ts";
-import { factoryStarterFiles, STARTER_PROBED_FILES, STARTER_READ_FILES } from "./factoryStarter.ts";
+import {
+  factoryStarterFiles,
+  STARTER_PROBED_FILES,
+  STARTER_READ_FILES,
+  type StarterChecks,
+} from "./factoryStarter.ts";
 import * as FactoryStore from "./FactoryStore.ts";
 
 export interface StarterOptions {
   /** The instance can start services in its own Docker: a sealed instance (D37). */
   readonly services?: boolean;
+  /** The checks drafted and tried on the base branch (D55); absent, package.json's, untried. */
+  readonly checks?: StarterChecks;
+  /** Repository files every brief carries; absent, the agent guides at the root. */
+  readonly context?: ReadonlyArray<string>;
 }
+
+/**
+ * A short name for a project's own services: the folder's name for people, a hash of its path so
+ * two folders named alike differ.
+ */
+export const starterKeyOf = (workspaceRoot: string) =>
+  `${
+    workspaceRoot
+      .split(/[\\/]/)
+      .filter((part) => part.length > 0)
+      .pop()
+      ?.toLowerCase()
+      .replace(/[^a-z0-9]+/g, "-")
+      .replace(/^-+|-+$/g, "")
+      .slice(0, 32) || "project"
+  }-${NodeCrypto.createHash("sha256").update(workspaceRoot).digest("hex").slice(0, 6)}`;
 
 /** Bounds what one setup holds, so a stray large folder or file cannot stall the server. */
 const MAX_FILES = 400;
@@ -619,15 +644,9 @@ const make = Effect.gen(function* () {
       rootFiles: new Set(STARTER_PROBED_FILES.filter((file) => names.has(file))),
       texts,
       services: options?.services === true,
-      // The folder's name for people, a hash of its path so two folders named alike differ.
-      key: `${
-        path
-          .basename(location.workspaceRoot)
-          .toLowerCase()
-          .replace(/[^a-z0-9]+/g, "-")
-          .replace(/^-+|-+$/g, "")
-          .slice(0, 32) || "project"
-      }-${NodeCrypto.createHash("sha256").update(location.workspaceRoot).digest("hex").slice(0, 6)}`,
+      ...(options?.checks === undefined ? {} : { checks: options.checks }),
+      ...(options?.context === undefined ? {} : { context: options.context }),
+      key: starterKeyOf(location.workspaceRoot),
     };
     const files = sorted(
       factoryStarterFiles(project).flatMap((change) =>
