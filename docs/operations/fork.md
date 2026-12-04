@@ -48,6 +48,8 @@ A verifier turn (a stage with `verify: before` or `verify: after`) writes one ou
 
 A coordinator turn takes the default next stage its brief names. In the task's description, `[replay:skip]` skips an optional stage, `[replay:question:<text>]` asks the owner that question at the first decision, and `[replay:wrong-move]` names a stage that does not exist at the first decision, so the run refuses it three times and takes the default.
 
+A dev server restarts its server when a source file changes, and a running factory task then resumes on the new code: finish a proof run before changing the run engine, or the run mixes both.
+
 To prove a stage killed mid-turn on a dev server, kill the provider process the server recorded when it spawned it: `userdata/provider-processes/*.json` lists each process with its owner, so take only entries whose `owner.pid` is your server's (the owner of your port) and whose working folder is the task's worktree. Never kill a provider process found by its name.
 
 Every way a task has stopped for its owner is a scenario in [`FactoryReplay.test.ts`](../../apps/server/src/factory/run/FactoryReplay.test.ts), run from Ready to an open pull request; the suite fails when a scenario reaches the owner without an owner-only reason. A new kind of stop found on a live task gets a scenario there before its fix.
