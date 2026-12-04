@@ -9,7 +9,7 @@ import type {
   ThreadId,
 } from "@t3tools/contracts";
 import { T, useGT, Var } from "gt-react";
-import { ClockIcon, TriangleAlertIcon } from "lucide-react";
+import { ClockIcon, InfoIcon, TriangleAlertIcon } from "lucide-react";
 import { useRef, useState } from "react";
 
 import { ApprovalText } from "~/components/chat/ApprovalText";
@@ -120,9 +120,11 @@ export function FactoryRunStopped({
 }) {
   const showResume = attention.canResume;
   const showCancel = attention.canCancel && controls.cancelState === "allowed";
+  // The verifier ending a task before any change is an outcome to decide on, not a failure (D41).
+  const outcome = attention.kind === "cannot-reproduce" || attention.kind === "wrong-premise";
   return (
-    <Alert variant="error" aria-label={attention.title}>
-      <TriangleAlertIcon aria-hidden />
+    <Alert variant={outcome ? "warning" : "error"} aria-label={attention.title}>
+      {outcome ? <InfoIcon aria-hidden /> : <TriangleAlertIcon aria-hidden />}
       <AlertTitle>{attention.title}</AlertTitle>
       {attention.detail === "" ? null : (
         <AlertDescription className="whitespace-pre-line">{attention.detail}</AlertDescription>

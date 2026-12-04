@@ -290,12 +290,12 @@ export function runOverlayOf(input: RunOverlayInput): CardOverlay {
         attention: attention("rejected", "Rejected", reason.replace(/^rejected:\s*/, "")),
       };
     }
-    // The verifier's run before the change ended the task (D41); its evidence is on the page.
+    // The verifier's run before the change ended the task (D41): an outcome, not a failure.
     if (reason === "cannot-reproduce") {
       return {
         ...base,
         column: "done",
-        failed: true,
+        failed: false,
         stageLabel: "Could not reproduce",
         attention: attention(
           "cannot-reproduce",
@@ -309,7 +309,7 @@ export function runOverlayOf(input: RunOverlayInput): CardOverlay {
       return {
         ...base,
         column: "done",
-        failed: true,
+        failed: false,
         stageLabel: "Already works",
         attention: attention(
           "wrong-premise",

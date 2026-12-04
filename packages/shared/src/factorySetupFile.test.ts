@@ -7,6 +7,7 @@ import {
   readFactoryChecks,
   readFactoryProject,
   readFactoryWorkflow,
+  withFactoryCheckStage,
 } from "./factorySetupFile.ts";
 
 const PROJECT = `# Software Factory definition.
@@ -137,6 +138,33 @@ describe("factorySetupFile", () => {
     ]);
     expect(edited).toContain("next: [checks, approve]");
     expect(editFactoryYaml(WORKFLOW, [{ path: ["start"], value: "build" }])).toBe(WORKFLOW);
+  });
+
+  it("adds a check stage after the building stage of a workflow that runs none", () => {
+    const withoutChecks = `start: build
+stages:
+  build:
+    kind: agent
+    agent: builder
+    next: [verify]
+  verify:
+    kind: agent
+    agent: verifier
+    next: [pr]
+  pr:
+    kind: pr
+    next: [build]
+`;
+    const added = readFactoryWorkflow(withFactoryCheckStage(withoutChecks, "project") ?? "");
+    expect(added.stages.map((stage) => [stage.name, stage.next, stage.onFail])).toEqual([
+      ["build", ["checks"], ""],
+      ["checks", ["verify", "build"], "build"],
+      ["verify", ["pr"], ""],
+      ["pr", ["build"], ""],
+    ]);
+    expect(added.stages.find((stage) => stage.name === "checks")?.check).toBe("project");
+    expect(withFactoryCheckStage(WORKFLOW, "project")).toBe(WORKFLOW);
+    expect(withFactoryCheckStage("stages:\n  pr:\n    kind: pr\n", "project")).toBeNull();
   });
 
   it("refuses text that is not a YAML map", () => {

@@ -1480,7 +1480,8 @@ export const factoryTask = (
             // Every push gets the table of the commit it carries, with its images uploaded. The pull
             // request is open already, so a forge that refuses the upload never stops the task.
             const described = yield* step(
-              `pr:describe:${n}`,
+              // Named apart from an earlier form of this step that recorded no result.
+              `pr:described:${n}`,
               { returns: Schema.Boolean },
               port_
                 .describePullRequest(

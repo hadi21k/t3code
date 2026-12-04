@@ -79,6 +79,10 @@ export const VerifierResult = Schema.Struct({
 });
 export type VerifierResult = typeof VerifierResult.Type;
 
+/** Verdicts and notes are read on the task page and in the pull request by people. */
+const EVIDENCE_WORDS =
+  "Write each verdict's evidence and each file's note in plain words people read: what you saw (\"the page shows Total: $10.00\"), never file names, folders or paths. The task page links every file itself.";
+
 const CLASSIFY_TEXT = [
   "This task has no type yet. Classify it in `classification`:",
   '- type: "bug" (something that worked or should work is broken), "feature" (new behaviour), "refactor" (same behaviour, better code), "docs" (documentation only) or "config" (settings, build or deploy files only).',
@@ -167,6 +171,7 @@ export function verifierBrief(input: {
         `Save every piece of evidence as a file in ${input.folder} and list each one in \`evidence\` by its file name there, with its kind, the criterion it bears on and one line on what it shows. A screenshot of a loading screen or an empty page is not evidence.`,
         'For each acceptance criterion give a verdict: "pass" when you saw it hold on this commit, "fail" when you saw it not hold, "not-verified" when you could not check it. Each "pass" or "fail" needs a file in `evidence` for that criterion; without one it counts as not verified. Say in `method` how you checked it, in a few words.',
         "Put the check in `check`: the steps to run it and, per criterion, what passing looks like, so the same check can run again on a later commit.",
+        EVIDENCE_WORDS,
         'Return outcome "pass" when the check ran, whatever it observed, and "fail" only when you could not run it at all, saying why. Never change the project\'s files and never commit.',
         policyText(input.definition.evidence ?? []),
         OWNER_REASON_TEXT,
@@ -367,6 +372,7 @@ export function buildBrief(input: {
         ...(stage.criteria === "required" && input.definition.evidence !== undefined
           ? [policyText(input.definition.evidence)]
           : []),
+        ...(stage.criteria === "required" ? [EVIDENCE_WORDS] : []),
         stage.criteria === "required"
           ? `Give a verdict with evidence for every acceptance criterion (${setup.criteria.map((c) => c.id).join(", ") || "none"}).`
           : "Give verdicts for the acceptance criteria you checked.",

@@ -16,6 +16,7 @@ import {
   readFactoryChecks,
   readFactoryProject,
   readFactoryWorkflow,
+  withFactoryCheckStage,
 } from "@t3tools/shared/factorySetupFile";
 import { T, useGT, useLocale, useMessages } from "gt-react";
 import { PlusIcon } from "lucide-react";
@@ -670,6 +671,7 @@ export function FactoryChecksSection(
   },
 ) {
   const gt = useGT();
+  const resolve = useMessages();
   const apply = useApplyEdits(props);
   const [editing, setEditing] = useState<CheckEditing | null>(null);
   const checkStatusOf = (command: FactoryCheckCommand) => {
@@ -681,29 +683,92 @@ export function FactoryChecksSection(
   };
   const checkFiles = props.files.filter((file) => factoryChecksNameOf(file.path) !== null);
   const failedOnBase = props.failedOnBase ?? [];
+  /** The first check of a setup with none: its commands, and a stage after Build that runs them. */
+  const addFirstCheck = async (fields: Record<string, unknown>): Promise<FactorySaveOutcome> => {
+    const projectContent = contentOf(props.files, FACTORY_PROJECT_PATH);
+    const workflowPath = factoryWorkflowPath(
+      projectContent === null ? "" : readFactoryProject(projectContent).workflow,
+    );
+    const workflowContent = contentOf(props.files, workflowPath);
+    const workflow =
+      workflowContent === null ? null : withFactoryCheckStage(workflowContent, "project");
+    const commands = editFactoryYaml("commands: []\n", [
+      {
+        path: ["commands", 0],
+        value: Object.fromEntries(
+          Object.entries(fields).filter(([, value]) => value !== undefined),
+        ),
+      },
+    ]);
+    if (workflow === null || commands === null) {
+      factoryFailureToast(
+        gt("Could not add the check"),
+        gt(
+          "The workflow has no Build stage to run checks after. Open the setup as text to add one.",
+        ),
+      );
+      return { kind: "failed" };
+    }
+    const outcome = await props.save([
+      { path: "checks/project.yaml", content: commands },
+      { path: workflowPath, content: workflow },
+    ]);
+    if (outcome.kind === "invalid") {
+      const first = outcome.problems.find((problem) => problem.severity === "error");
+      factoryFailureToast(
+        gt("Could not add the check"),
+        first === undefined
+          ? gt("The setup would not work with this change.")
+          : `${factoryProblemArea(first, resolve)}: ${factoryProblemText(first, resolve)}`,
+      );
+    }
+    return outcome;
+  };
   if (checkFiles.length === 0)
     return (
-      <SettingsSection title={gt("Checks")}>
+      <SettingsSection
+        title={gt("Checks")}
+        headerAction={
+          <Button
+            size="xs"
+            variant="ghost-muted"
+            disabled={props.readOnly}
+            onClick={() => setEditing({ path: "checks/project.yaml", index: null })}
+          >
+            <PlusIcon className="size-3" />
+            <T>New check</T>
+          </Button>
+        }
+      >
         <SettingsRow
           title={gt("No checks yet")}
           description={
             failedOnBase.length === 0
               ? props.foundNothing === true
                 ? gt(
-                    "The project has no CI workflow and no build or test files to take checks from, so tasks build, review and open a pull request without running any. Add a check stage and its commands with Edit the setup as text.",
+                    "The project has no CI workflow and no build or test files to take checks from, so tasks build, review and open a pull request without running any. Add the command that builds or tests it with New check.",
                   )
                 : gt(
-                    "This setup runs no checks, so tasks build, review and open a pull request without running any. Add a check stage and its commands with Edit the setup as text.",
+                    "This setup runs no checks, so tasks build, review and open a pull request without running any. Add the command that builds or tests the project with New check.",
                   )
               : failedOnBase.every((check) => check.ran === false && check.tooLong !== true)
                 ? gt(
-                    "The project names the checks below, but this server could not run them: it lacks their tools and has no Docker image for them. Install the tools or Docker here, or add a check stage and its commands with Edit the setup as text.",
+                    "The project names the checks below, but this server could not run them: it lacks their tools and has no Docker image for them. Install the tools or Docker here, or add a command this server can run with New check.",
                   )
                 : gt(
-                    "The project names the checks below, but each one failed on its base branch when the starter tried it, so none is offered. Fix them in the project, then add a check stage and its commands with Edit the setup as text.",
+                    "The project names the checks below, but each one failed on its base branch when the starter tried it, so none is offered. Fix them in the project, or add a command that passes with New check.",
                   )
           }
         />
+        {editing === null ? null : (
+          <CheckDialog
+            command={null}
+            taken={[]}
+            readOnly={props.readOnly}
+            apply={addFirstCheck}
+            onClose={() => setEditing(null)}
+          />
+        )}
         {failedOnBase.map((check) => (
           <SettingsRow
             key={check.name}

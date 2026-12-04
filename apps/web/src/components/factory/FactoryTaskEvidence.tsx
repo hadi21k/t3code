@@ -99,14 +99,20 @@ export function factoryRiskLabel(
     : resolve(RISK_LABEL[taskClass.risk]);
 }
 
-/** A file the verifier kept, opened in a new tab through the server's signed link. */
-function EvidenceFile(props: {
+/**
+ * Opens a file the verifier kept, in a new tab through the server's signed link, as T3 Code
+ * opens an attachment: by what it is, never by its file name.
+ */
+function EvidenceOpen(props: {
   readonly environmentId: EnvironmentId;
   readonly item: FactoryEvidence;
+  readonly label: string;
 }) {
+  const gt = useGT();
   const { item } = props;
   // Images, video and PDF open in the browser; logs, requests and reports download.
   const opens = /\.(png|jpe?g|gif|webp|svg|webm|mp4|mov|pdf)$/i.test(item.path ?? "");
+  const plays = /\.(webm|mp4|mov)$/i.test(item.path ?? "");
   const resource =
     item.path === null || item.threadId === null
       ? null
@@ -117,20 +123,32 @@ function EvidenceFile(props: {
           ...(opens ? {} : { disposition: "attachment" as const }),
         };
   const link = useAssetUrlState(props.environmentId, resource);
-  if (resource === null || item.name === null) return null;
-  return link._tag === "Success" ? (
+  // The slot keeps its width while the link loads, so the rows stay in columns.
+  if (resource === null || link._tag !== "Success") return <span className="w-10 shrink-0" />;
+  return (
     <a
       href={link.url}
       target="_blank"
       rel="noreferrer"
-      className="min-w-0 truncate text-foreground underline-offset-4 hover:underline"
+      aria-label={
+        plays
+          ? gt("Play {evidence}", { evidence: props.label })
+          : gt("Open {evidence}", { evidence: props.label })
+      }
+      className="w-10 shrink-0 text-end text-foreground underline-offset-4 hover:underline"
     >
-      {item.name}
+      {plays ? (
+        <T context="plays a recording kept as evidence">Play</T>
+      ) : (
+        <T context="opens a file kept as evidence">Open</T>
+      )}
     </a>
-  ) : (
-    <span className="min-w-0 truncate">{item.name}</span>
   );
 }
+
+/** The saved check heads its run: every other piece of evidence came from running it. */
+const savedCheckFirst = (a: FactoryEvidence, b: FactoryEvidence) =>
+  Number(b.kind === "check") - Number(a.kind === "check");
 
 const VERDICT_VARIANT = {
   pass: "success",
@@ -175,35 +193,47 @@ export function FactoryTaskEvidence(props: {
                   {run.commit.slice(0, 12)}
                 </span>
               )}
-              {run.stale ? (
+              {/* Evidence before the change belongs to the commit before it by design. */}
+              {run.stale && run.phase === "after" ? (
                 <Badge variant="warning">
                   <T>Out of date</T>
                 </Badge>
               ) : null}
             </div>
-            <ul className={cn("flex flex-col gap-0.5", run.stale && "opacity-60")}>
-              {run.items.map((item) => (
-                <li key={item.id} className="flex min-w-0 items-center gap-2 text-xs">
+            <ul
+              className={cn(
+                "flex flex-col gap-1",
+                run.stale && run.phase === "after" && "opacity-60",
+              )}
+            >
+              {run.items.toSorted(savedCheckFirst).map((item) => (
+                <li key={item.id} className="flex min-w-0 items-baseline gap-2 text-xs">
                   <span className="w-10 shrink-0 font-mono text-muted-foreground">
                     {item.criterion ?? ""}
                   </span>
-                  <span className="w-36 shrink-0 text-muted-foreground">
+                  <span className="w-32 shrink-0 text-muted-foreground">
                     {resolve(evidenceKindLabel(item.kind))}
                   </span>
-                  <span className="flex min-w-0 flex-1 flex-col">
-                    <EvidenceFile environmentId={props.environmentId} item={item} />
-                    {item.note === null ? null : (
-                      <span className="text-muted-foreground">{item.note}</span>
+                  <span className="min-w-0 flex-1">
+                    {item.kind === "check"
+                      ? gt("The steps the verifier runs again on every new commit.")
+                      : (item.note ?? resolve(evidenceKindLabel(item.kind)))}
+                  </span>
+                  <EvidenceOpen
+                    environmentId={props.environmentId}
+                    item={item}
+                    label={resolve(evidenceKindLabel(item.kind))}
+                  />
+                  <span className="flex w-24 shrink-0 justify-end">
+                    {item.verdict === null ? null : (
+                      // Before the change a failure is what the check should show, so it stays quiet.
+                      <Badge
+                        variant={run.phase === "before" ? "outline" : VERDICT_VARIANT[item.verdict]}
+                      >
+                        {verdictLabel[item.verdict]}
+                      </Badge>
                     )}
                   </span>
-                  {item.verdict === null ? null : (
-                    // Before the change a failure is what the check should show, so it stays quiet.
-                    <Badge
-                      variant={run.phase === "before" ? "outline" : VERDICT_VARIANT[item.verdict]}
-                    >
-                      {verdictLabel[item.verdict]}
-                    </Badge>
-                  )}
                 </li>
               ))}
             </ul>
