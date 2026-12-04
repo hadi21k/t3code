@@ -316,7 +316,7 @@ const make = Effect.gen(function* () {
   const casesOf = (projectId: ProjectId) =>
     sql<CaseRow>`
       SELECT * FROM factory_bench_cases WHERE project_id = ${projectId}
-      ORDER BY kind, created_at DESC
+      ORDER BY kind = 'stop', created_at DESC
     `;
 
   /** The scripted test agent stop cases need, when this instance has it and may run it. */

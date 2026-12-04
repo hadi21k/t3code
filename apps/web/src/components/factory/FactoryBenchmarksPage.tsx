@@ -561,6 +561,7 @@ function BenchStartForm({
   const [cases, setCases] = useState<ReadonlySet<string>>(new Set());
   const [cap, setCap] = useState(defaultCap === null ? "" : String(defaultCap));
   const [requestId] = useState(newFactoryRequestId);
+  const modelName = useFactoryModelName(environmentId, projectId);
   const data = options.data;
 
   const candidate = (from: FactoryBenchOptions): FactoryBenchCandidate => ({
@@ -647,7 +648,13 @@ function BenchStartForm({
                 onValueChange={(next) => setVersion(next === null ? null : Number(next))}
               >
                 <SelectTrigger size="sm" aria-label={gt("Setup to start from")}>
-                  <SelectValue />
+                  <SelectValue>
+                    {(version ?? data.productionVersion) === data.productionVersion
+                      ? gt("Version {number}, in production", {
+                          number: data.productionVersion ?? 0,
+                        })
+                      : gt("Version {number}", { number: version ?? 0 })}
+                  </SelectValue>
                 </SelectTrigger>
                 <SelectPopup>
                   {data.versions.map((entry) => (
@@ -673,7 +680,16 @@ function BenchStartForm({
                         environmentId={environmentId}
                         projectId={projectId}
                         value={models[agent.name] ?? null}
-                        emptyLabel={gt("Same model")}
+                        emptyLabel={
+                          agent.model === null
+                            ? gt("Same model")
+                            : gt("Same model: {model}", {
+                                model: modelName({
+                                  instanceId: agent.model.instanceId,
+                                  model: agent.model.model,
+                                }),
+                              })
+                        }
                         resetLabel={gt("Back to its own model")}
                         ariaLabel={gt("Model for {agent}", { agent: agent.name })}
                         readOnly={busy}
