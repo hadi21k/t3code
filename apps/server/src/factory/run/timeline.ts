@@ -139,13 +139,13 @@ export function factoryRunEntryOf(
         text: `${titleOf(data)} asked for ${MODE_WORDS[str(data.requested)] ?? str(data.requested)} and runs with ${MODE_WORDS[str(data.granted)] ?? str(data.granted)}, the cap on this instance`,
       };
     case "stage.finished": {
-      // The review's own line follows when it sends the work back.
-      if (data.routed === "builder" || data.routed === "verifier") return null;
-      const outcome = str(data.outcome);
+      // A review that sends the work back did its job: no failure, its send-back line follows.
+      const routed = data.routed === "builder" || data.routed === "verifier";
+      const outcome = routed ? "pass" : str(data.outcome);
       const summary = str(data.summary);
       return {
         ...base,
-        tone: outcome === "pass" ? "ok" : "err",
+        tone: routed ? "muted" : outcome === "pass" ? "ok" : "err",
         text:
           outcome === "pass"
             ? `${titleOf(data)} finished${summary.length === 0 ? "" : `: ${summary}`}`

@@ -377,9 +377,17 @@ it("a sent-back line cuts its first item at a word, never in the middle of one",
   assert.isTrue(first.endsWith("word"));
 });
 
-it("a stage the review sent back leaves one line, the review's", () => {
-  assert.isNull(lineOf("stage.finished", { stage: "review", outcome: "pass", routed: "builder" }));
-  assert.isNull(lineOf("stage.finished", { stage: "review", outcome: "pass", routed: "verifier" }));
+it("a review that sends the work back finishes quietly, never as a failure", () => {
+  for (const routed of ["builder", "verifier"]) {
+    const line = lineOf("stage.finished", {
+      stage: "review",
+      title: "Review",
+      outcome: "fail",
+      summary: "AC1 lacks a recording.",
+      routed,
+    });
+    assert.deepInclude(line, { tone: "muted", text: "Review finished: AC1 lacks a recording." });
+  }
   assert.include(
     lineOf("stage.finished", { stage: "review", title: "Review", outcome: "pass", routed: "pass" })
       ?.text,
