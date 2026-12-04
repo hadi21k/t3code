@@ -12,6 +12,7 @@ import {
   TrimmedNonEmptyString,
   TrimmedString,
 } from "./baseSchemas.ts";
+import { FactoryTools } from "./factoryTools.ts";
 import { RuntimeMode } from "./providerPolicy.ts";
 import { PullRequestCheckStatus } from "./pullRequest.ts";
 
@@ -888,6 +889,8 @@ export const FactorySetupExport = Schema.Struct({
   kind: Schema.Literal("t3code-factory-setup"),
   formatVersion: Schema.Literal(1),
   files: Schema.Array(FactoryDefinitionFile).check(Schema.isMaxLength(MAX_SETUP_FILES)),
+  /** The project's Tool Room (D56), every key's value left out. */
+  tools: Schema.optionalKey(FactoryTools),
 });
 export type FactorySetupExport = typeof FactorySetupExport.Type;
 

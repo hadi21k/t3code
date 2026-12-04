@@ -4,6 +4,7 @@
  * Servers sit in the environment's `mcpServers` and each project's entry; helpers walk both.
  */
 import type {
+  FactoryTool,
   McpServerConfig,
   McpServerProjectOverride,
   McpServerVariable,
@@ -11,10 +12,13 @@ import type {
   ServerSettings,
 } from "@t3tools/contracts";
 
-/** Where a server lives: the environment, or one project's overrides. */
-type McpServerOwner = { readonly kind: "environment" } | { readonly kind: "project"; id: string };
+/** Where a server lives: the environment, or one project's overrides or factory room (D56). */
+type McpServerOwner =
+  | { readonly kind: "environment" }
+  | { readonly kind: "project"; id: string }
+  | { readonly kind: "factory-tool"; projectId: string };
 
-type ServerEntry = McpServerConfig | McpServerProjectOverride;
+type ServerEntry = McpServerConfig | McpServerProjectOverride | FactoryTool;
 
 const encode = (value: string) => Buffer.from(value, "utf8").toString("base64url");
 
@@ -25,7 +29,12 @@ function mcpServerSecretName(input: {
   readonly variableKind: "env" | "header";
   readonly variable: string;
 }): string {
-  const owner = input.owner.kind === "environment" ? "env" : `project-${encode(input.owner.id)}`;
+  const owner =
+    input.owner.kind === "environment"
+      ? "env"
+      : input.owner.kind === "factory-tool"
+        ? `factory-tool-${encode(input.owner.projectId)}`
+        : `project-${encode(input.owner.id)}`;
   return `mcp-${owner}-${encode(input.server)}-${input.variableKind}-${encode(input.variable)}`;
 }
 
@@ -61,6 +70,19 @@ function* variableSites(settings: ServerSettings): Generator<VariableSite> {
       if (variables === null) continue;
       for (const variable of variables.variables) {
         yield { owner: { kind: "project", id }, server, variableKind: variables.kind, variable };
+      }
+    }
+    for (const [tool, entry] of Object.entries(overrides.factoryTools ?? {})) {
+      const owner = { kind: "factory-tool", projectId: id } as const;
+      // Both fields, whatever the kind, so no sensitive value is left in the file.
+      const server = variablesOf(entry);
+      if (server !== null) {
+        for (const variable of server.variables) {
+          yield { owner, server: tool, variableKind: server.kind, variable };
+        }
+      }
+      for (const variable of entry.env) {
+        yield { owner, server: tool, variableKind: "env", variable };
       }
     }
   }
@@ -118,19 +140,42 @@ function mapVariables(
       mapEntry({ kind: "environment" }, server, entry),
     ]),
   ) as ServerSettings["mcpServers"];
+  const mapTool = (projectId: string, tool: string, entry: FactoryTool): FactoryTool => {
+    const owner = { kind: "factory-tool", projectId } as const;
+    const withServer = mapEntry(owner, tool, entry);
+    if (entry.env.length === 0) return withServer;
+    return {
+      ...withServer,
+      env: entry.env.map((variable) => map({ owner, server: tool, variableKind: "env", variable })),
+    };
+  };
   const projectSettingsOverrides = Object.fromEntries(
     Object.entries(settings.projectSettingsOverrides).map(([id, overrides]) => [
       id,
-      overrides.mcpServers === undefined
+      overrides.mcpServers === undefined && overrides.factoryTools === undefined
         ? overrides
         : ({
             ...overrides,
-            mcpServers: Object.fromEntries(
-              Object.entries(overrides.mcpServers).map(([server, entry]) => [
-                server,
-                mapEntry({ kind: "project", id }, server, entry),
-              ]),
-            ),
+            ...(overrides.mcpServers === undefined
+              ? {}
+              : {
+                  mcpServers: Object.fromEntries(
+                    Object.entries(overrides.mcpServers).map(([server, entry]) => [
+                      server,
+                      mapEntry({ kind: "project", id }, server, entry),
+                    ]),
+                  ),
+                }),
+            ...(overrides.factoryTools === undefined
+              ? {}
+              : {
+                  factoryTools: Object.fromEntries(
+                    Object.entries(overrides.factoryTools).map(([tool, entry]) => [
+                      tool,
+                      mapTool(id, tool, entry),
+                    ]),
+                  ),
+                }),
           } satisfies ProjectSettingsOverrides),
     ]),
   ) as ServerSettings["projectSettingsOverrides"];

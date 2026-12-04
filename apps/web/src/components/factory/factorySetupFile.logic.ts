@@ -1,15 +1,53 @@
-import { type FactoryDefinitionFile, FactorySetupExport } from "@t3tools/contracts";
+import {
+  type FactoryDefinitionFile,
+  FactorySetupExport,
+  type FactoryTool,
+  type FactoryTools,
+  type McpServerVariable,
+} from "@t3tools/contracts";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 
 const decodeExport = Schema.decodeUnknownOption(Schema.fromJsonString(FactorySetupExport));
 
-/** A whole setup as one file, in the app's own format rather than the repository layout. */
-export function factorySetupExportOf(files: ReadonlyArray<FactoryDefinitionFile>): string {
+/** A tool with every key's value left out, so a setup file never carries a secret. */
+const withoutKeyValues = (tool: FactoryTool): FactoryTool => {
+  const blank = (variable: McpServerVariable): McpServerVariable =>
+    variable.sensitive ? { name: variable.name, value: "", sensitive: true } : variable;
+  const transport = tool.transport;
+  return {
+    ...tool,
+    env: tool.env.map(blank),
+    ...(transport === undefined
+      ? {}
+      : {
+          transport:
+            transport.type === "stdio"
+              ? { ...transport, env: transport.env.map(blank) }
+              : { ...transport, headers: transport.headers.map(blank) },
+        }),
+  };
+};
+
+/**
+ * A whole setup as one file, in the app's own format rather than the repository layout, with
+ * the project's Tool Room but none of its keys' values.
+ */
+export function factorySetupExportOf(
+  files: ReadonlyArray<FactoryDefinitionFile>,
+  tools?: FactoryTools,
+): string {
   const exported: FactorySetupExport = {
     kind: "t3code-factory-setup",
     formatVersion: 1,
     files: files.toSorted((a, b) => (a.path < b.path ? -1 : a.path > b.path ? 1 : 0)),
+    ...(tools === undefined || Object.keys(tools).length === 0
+      ? {}
+      : {
+          tools: Object.fromEntries(
+            Object.entries(tools).map(([name, tool]) => [name, withoutKeyValues(tool)]),
+          ),
+        }),
   };
   return `${JSON.stringify(exported, null, 2)}\n`;
 }
@@ -23,11 +61,23 @@ export function factorySetupExportFileName(projectTitle: string): string {
   return `${slug || "project"}-factory-setup.json`;
 }
 
-/** The files of an exported setup, or null when the text is not one. */
-export function readFactorySetupExport(text: string): ReadonlyArray<FactoryDefinitionFile> | null {
+/** The files and Tool Room of an exported setup, or null when the text is not one. */
+export function readFactorySetupExport(text: string): {
+  readonly files: ReadonlyArray<FactoryDefinitionFile>;
+  readonly tools: FactoryTools | undefined;
+} | null {
   return Option.match(decodeExport(text), {
     onNone: () => null,
-    onSome: (exported) => exported.files,
+    onSome: (exported) => ({
+      files: exported.files,
+      // Values are dropped again, should a hand-edited file carry one.
+      tools:
+        exported.tools === undefined
+          ? undefined
+          : Object.fromEntries(
+              Object.entries(exported.tools).map(([name, tool]) => [name, withoutKeyValues(tool)]),
+            ),
+    }),
   });
 }
 

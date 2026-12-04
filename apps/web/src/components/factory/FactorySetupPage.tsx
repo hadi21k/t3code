@@ -38,8 +38,9 @@ import {
   FactorySkillsSection,
   FactoryWorkflowSection,
 } from "./FactorySetupSections";
+import { FactoryToolRoomSection } from "./FactoryToolRoom";
 import { FactorySetupTextButton } from "./FactorySetupTextDialog";
-import { factoryProblemArea, factoryProblemText } from "./factorySetup.logic";
+import { factoryAgentsOf, factoryProblemArea, factoryProblemText } from "./factorySetup.logic";
 import { FactoryStarterButton } from "./FactoryStarterButton";
 import { factoryFailureToast } from "./factoryToast";
 import { FactoryWarningLine } from "./FactoryWarningLine";
@@ -403,6 +404,12 @@ function FactorySetup({
               save={save}
             />
             <FactorySkillsSection files={data.files} />
+            <FactoryToolRoomSection
+              environmentId={environmentId}
+              projectId={projectId}
+              agents={factoryAgentsOf(data.files).map((agent) => agent.name)}
+              readOnly={offline}
+            />
             <FactoryOverridesPanel
               key={`${data.revision}:${data.setupHash}`}
               environmentId={environmentId}

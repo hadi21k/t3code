@@ -88,7 +88,7 @@ import {
   managedRuntimeModeCeilingMessage,
 } from "@t3tools/contracts";
 import * as KeyedLock from "@t3tools/shared/KeyedLock";
-import { threadToolOverridesEqual } from "@t3tools/shared/agentTools";
+import { threadToolOverridesEqual, withLaunchRoomTools } from "@t3tools/shared/agentTools";
 import { modelSelectionsEqual } from "@t3tools/shared/model";
 import { expandAssistantCitationsForProvider } from "@t3tools/shared/assistantCitations";
 import { modelSwitchSince } from "./modelSwitch.ts";
@@ -4955,7 +4955,10 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
 
     const toolOverridesChanged =
       command.type === "thread.tool-overrides.set" &&
-      !threadToolOverridesEqual(command.toolOverrides, thread.toolOverrides);
+      !threadToolOverridesEqual(
+        withLaunchRoomTools(command.toolOverrides, thread.toolOverrides),
+        thread.toolOverrides,
+      );
     const needsProviderState =
       toolOverridesChanged ||
       command.type === "thread.runtime-mode.set" ||
@@ -5354,7 +5357,10 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           };
         }
         case "thread.tool-overrides.set":
-          return { ...thread, toolOverrides: command.toolOverrides };
+          return {
+            ...thread,
+            toolOverrides: withLaunchRoomTools(command.toolOverrides, thread.toolOverrides),
+          };
         case "thread.tag.set": {
           const current = thread.tags ?? [];
           return {

@@ -124,6 +124,8 @@ export type DisabledSkillsProjectOverride = typeof DisabledSkillsProjectOverride
 export const ThreadToolOverrides = Schema.Struct({
   mcpServers: Schema.optionalKey(Schema.Record(TrimmedNonEmptyString, Schema.Boolean)),
   skills: Schema.optionalKey(Schema.Record(TrimmedNonEmptyString, Schema.Boolean)),
+  /** Factory room tools (command-line or API) whose variables the thread's agent gets. */
+  factoryTools: Schema.optionalKey(Schema.Array(TrimmedNonEmptyString)),
 });
 export type ThreadToolOverrides = typeof ThreadToolOverrides.Type;
 

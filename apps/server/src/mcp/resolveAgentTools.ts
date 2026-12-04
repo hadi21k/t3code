@@ -2,7 +2,10 @@ import {
   type AgentToolsList,
   type AgentToolsMcpServer,
   type AgentToolsSkill,
+  type FactoryTool,
+  factoryToolProblem,
   mcpServerTransportSummary,
+  mcpServerVariableRecord,
   type ProjectId,
   type ProviderInstanceId,
   type ResolvedMcpServer,
@@ -29,23 +32,73 @@ export function resolveAgentTools(
     resolveProjectSettings(settings, projectId).settings,
     threadOverrides,
   );
-  const servers: ResolvedMcpServer[] = Object.entries(effective.mcpServers)
-    .filter(([, server]) => server.enabled)
-    .map(([name, server]) => ({ name, transport: server.transport }))
-    .toSorted((left, right) => left.name.localeCompare(right.name));
-  return agentTools(servers, effective.disabledSkills);
+  const room = roomToolsOf(settings, projectId, threadOverrides?.factoryTools ?? []);
+  const roomServers = room.flatMap(([name, tool]) =>
+    tool.kind === "mcp" && tool.transport !== undefined
+      ? [{ name, transport: tool.transport }]
+      : [],
+  );
+  const servers: ResolvedMcpServer[] = [
+    ...Object.entries(effective.mcpServers)
+      .filter(([name, server]) => server.enabled && !roomServers.some((own) => own.name === name))
+      .map(([name, server]) => ({ name, transport: server.transport })),
+    ...roomServers,
+  ].toSorted((left, right) => left.name.localeCompare(right.name));
+  const environment: Record<string, string> = {};
+  for (const [, tool] of room) {
+    if (tool.kind !== "mcp") Object.assign(environment, mcpServerVariableRecord(tool.env));
+  }
+  return agentTools(servers, effective.disabledSkills, environment);
+}
+
+/**
+ * The room tools a thread was given, from its own project's room only (D56): a name another
+ * project's room holds resolves to nothing here.
+ */
+function roomToolsOf(
+  settings: ServerSettings,
+  projectId: ProjectId | null,
+  names: ReadonlyArray<string>,
+): ReadonlyArray<readonly [string, FactoryTool]> {
+  const room =
+    projectId === null ? undefined : settings.projectSettingsOverrides[projectId]?.factoryTools;
+  return [...new Set(names)].toSorted().flatMap((name) => {
+    const tool = room?.[name];
+    // A tool changed since launch into one that breaks a rule reaches no thread.
+    return tool === undefined || factoryToolProblem(tool) !== null ? [] : [[name, tool] as const];
+  });
+}
+
+/**
+ * A thread's overrides as its sessions apply them. Room tools' keys go only to a thread the
+ * server launched with an agent profile; a client-made thread, fork or copy never carries one.
+ */
+export function sessionToolOverridesOf(thread: {
+  readonly toolOverrides?: ThreadToolOverrides | undefined;
+  readonly agentProfile?: unknown;
+}): ThreadToolOverrides | undefined {
+  if (thread.agentProfile !== undefined || thread.toolOverrides?.factoryTools === undefined)
+    return thread.toolOverrides;
+  const { factoryTools: _ignored, ...switches } = thread.toolOverrides;
+  return switches;
 }
 
 export function agentTools(
   servers: ReadonlyArray<ResolvedMcpServer>,
   skills: ReadonlyArray<string>,
+  environment: Readonly<Record<string, string>> = {},
 ): McpProviderSessionTools {
   const disabledSkills = [...new Set(skills)].toSorted();
+  const hasEnvironment = Object.keys(environment).length > 0;
   const fingerprint =
-    servers.length === 0 && disabledSkills.length === 0
+    servers.length === 0 && disabledSkills.length === 0 && !hasEnvironment
       ? ""
-      : JSON.stringify({ servers, disabledSkills });
-  return { servers, disabledSkills, fingerprint };
+      : JSON.stringify({
+          servers,
+          disabledSkills,
+          ...(hasEnvironment ? { environment } : {}),
+        });
+  return { servers, disabledSkills, ...(hasEnvironment ? { environment } : {}), fingerprint };
 }
 
 const byName = (left: { readonly name: string }, right: { readonly name: string }) =>

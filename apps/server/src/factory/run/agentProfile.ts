@@ -3,6 +3,9 @@ import type { AgentProfile, AgentProfileHelper, RuntimeMode } from "@t3tools/con
 import { lowerMode } from "./factoryTask.ts";
 import { type FrozenAgent, type FrozenDefinition, type FrozenStage, stageOf } from "./frozen.ts";
 import type { StageLaunch } from "./FactoryStepPort.ts";
+import { type ProjectRoom, stageToolsOf, toolNoteOf, withheldToolRules } from "./toolRoom.ts";
+
+const NO_ROOM: ProjectRoom = { tools: [], unusable: [] };
 
 /** Helpers at once in one stage, fixed in format 1 (factory-format 5.4). */
 const MAX_HELPERS = 3;
@@ -137,6 +140,8 @@ export interface InstanceFacts {
   readonly supportsProfiles: (instanceId: string | null) => boolean;
   /** T3 tools no factory thread may call, as Claude names them. */
   readonly deniedTools: ReadonlyArray<string>;
+  /** The project's own Tool Room (D56); absent reads as empty. */
+  readonly room?: ProjectRoom;
 }
 
 /**
@@ -174,8 +179,19 @@ export function stageLaunchOf(input: {
     (definition.maxRuntimeModeUnset === true
       ? lowerMode(definition.maxRuntimeMode, instance.cap)
       : definition.maxRuntimeMode);
+  // The coordinator gets no room tool, as it gets no server.
+  const roomTools = stageToolsOf(coordinator ? null : agent.name, instance.room ?? NO_ROOM);
   const servers = coordinator ? [] : serversOf(definition, agent);
-  const missing = servers.filter((server) => !instance.mcpServers.includes(server));
+  // The project's room tools the thread's sessions resolve, from its own project only.
+  const givenTools = roomTools.given.map((tool) => tool.name);
+  // A room tool the agent lists is the project's own, given or withheld by its grants.
+  const roomNames = new Set([
+    ...(instance.room ?? NO_ROOM).tools.map((tool) => tool.name),
+    ...(instance.room ?? NO_ROOM).unusable,
+  ]);
+  const missing = servers.filter(
+    (server) => !instance.mcpServers.includes(server) && !roomNames.has(server),
+  );
   const helpers = coordinator
     ? []
     : agent.canLaunch.flatMap((name) => {
@@ -191,6 +207,7 @@ export function stageLaunchOf(input: {
     deniedTools: unique([
       ...instance.deniedTools,
       ...removedToolsOf(definition, agent),
+      ...withheldToolRules(roomTools),
       // Nobody is there to approve leaving plan mode, so no factory thread may ask (#46).
       ...UNATTENDED_DENIED,
       // The coordinator is read-only through its tools, not Claude's plan mode, whose rules
@@ -224,6 +241,8 @@ export function stageLaunchOf(input: {
       mcpServers: Object.fromEntries(
         instance.mcpServers.map((server) => [server, servers.includes(server)]),
       ),
+      ...(givenTools.length === 0 ? {} : { factoryTools: givenTools }),
     },
+    ...(coordinator ? {} : { toolNote: toolNoteOf(roomTools) }),
   };
 }
