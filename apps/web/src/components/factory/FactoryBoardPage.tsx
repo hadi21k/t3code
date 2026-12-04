@@ -24,6 +24,7 @@ import {
   CircleDashedIcon,
   CirclePlayIcon,
   EllipsisIcon,
+  GaugeIcon,
   HandIcon,
   InboxIcon,
   ListFilterIcon,
@@ -56,6 +57,7 @@ import { cn } from "~/lib/utils";
 import { factory } from "~/state/factory";
 import { useAtomCommand } from "~/state/use-atom-command";
 
+import { FactoryBenchUsage } from "./FactoryBenchUsage";
 import { FactoryCard, FactoryCardPreview, FactoryPriorityBarsIcon } from "./FactoryCard";
 import {
   FACTORY_COLUMNS,
@@ -379,6 +381,21 @@ export function FactoryBoard({
         variant="ghost-muted"
         size="sm"
         disabled={state === null}
+        render={
+          <Link
+            to="/projects/$projectKey/factory/benchmarks"
+            params={{ projectKey }}
+            search={{ env: environmentId }}
+          />
+        }
+      >
+        <GaugeIcon />
+        <T context="opens the factory's benchmarks">Benchmarks</T>
+      </Button>
+      <Button
+        variant="ghost-muted"
+        size="sm"
+        disabled={state === null}
         render={<Link to="/settings/factory" search={setupSearch} />}
       >
         <SlidersHorizontalIcon />
@@ -454,9 +471,14 @@ export function FactoryBoard({
           </Button>
         </OfflineHint>
       </div>
-      {state?.project.ownerStops === undefined ? null : (
-        <FactoryOwnerStops stops={state.project.ownerStops} />
-      )}
+      <div className="flex flex-wrap gap-x-4 gap-y-1">
+        {state?.project.ownerStops === undefined ? null : (
+          <FactoryOwnerStops stops={state.project.ownerStops} />
+        )}
+        {state === null ? null : (
+          <FactoryBenchUsage environmentId={environmentId} projectId={projectId} />
+        )}
+      </div>
     </div>
   );
 

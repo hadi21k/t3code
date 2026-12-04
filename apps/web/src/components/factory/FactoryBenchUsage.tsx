@@ -1,0 +1,66 @@
+import type { EnvironmentId, ProjectId } from "@t3tools/contracts";
+import { formatUsd } from "@t3tools/shared/usageFormat";
+import { useGT, useLocale } from "gt-react";
+
+import { Tooltip, TooltipPopup, TooltipTrigger } from "~/components/ui/tooltip";
+import { factory } from "~/state/factory";
+
+import { useFactoryQuery } from "./factoryFailure";
+
+/**
+ * What benchmarks have spent against their caps (D44), beside the board's owner-stops line. Shown
+ * only once a cap is set or a benchmark spends; a read that fails shows nothing, as the line is
+ * a summary of the Benchmarks page.
+ */
+export function FactoryBenchUsage({
+  environmentId,
+  projectId,
+}: {
+  readonly environmentId: EnvironmentId;
+  readonly projectId: ProjectId;
+}) {
+  const gt = useGT();
+  const locale = useLocale();
+  const list = useFactoryQuery(factory.benchList({ environmentId, input: { projectId } }));
+  const usage = list.data?.usage;
+  if (usage === undefined) return null;
+  const usd = (value: number) => formatUsd(value, locale);
+  const night =
+    usage.night.capUsd === null
+      ? usage.night.spentUsd > 0
+        ? gt("Nightly benchmark {spent}", { spent: usd(usage.night.spentUsd) })
+        : null
+      : gt("Nightly benchmark {spent} of {cap}", {
+          spent: usd(usage.night.spentUsd),
+          cap: usd(usage.night.capUsd),
+        });
+  const running =
+    usage.candidates.running === 0
+      ? null
+      : usage.candidates.capUsd === null
+        ? gt("{count, plural, one {# benchmark} other {# benchmarks}} running, {spent}", {
+            count: usage.candidates.running,
+            spent: usd(usage.candidates.spentUsd),
+          })
+        : gt("{count, plural, one {# benchmark} other {# benchmarks}} running, {spent} of {cap}", {
+            count: usage.candidates.running,
+            spent: usd(usage.candidates.spentUsd),
+            cap: usd(usage.candidates.capUsd),
+          });
+  const parts = [night, running].filter((part): part is string => part !== null);
+  if (parts.length === 0) return null;
+  return (
+    <Tooltip>
+      <TooltipTrigger
+        render={
+          <span data-testid="factory-bench-usage" className="text-muted-foreground text-xs" />
+        }
+      >
+        {parts.join(" · ")}
+      </TooltipTrigger>
+      <TooltipPopup>
+        {gt("Benchmarks spend real model usage at API prices; each stops at its cap.")}
+      </TooltipPopup>
+    </Tooltip>
+  );
+}

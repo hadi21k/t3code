@@ -189,6 +189,34 @@ export function createFactoryAtoms<R, E>(
       tag: FACTORY_WS_METHODS.reports,
       staleTimeMs: 0,
     }),
+    // Benchmarks (D44): read when their page or the board opens; a running one is refreshed there.
+    benchOptions: createEnvironmentRpcQueryAtomFamily(runtime, {
+      label: "environment-data:factory:bench-options",
+      tag: FACTORY_WS_METHODS.benchOptions,
+      staleTimeMs: 0,
+    }),
+    benchList: createEnvironmentRpcQueryAtomFamily(runtime, {
+      label: "environment-data:factory:bench-list",
+      tag: FACTORY_WS_METHODS.benchList,
+      staleTimeMs: 0,
+    }),
+    benchDetail: createEnvironmentRpcQueryAtomFamily(runtime, {
+      label: "environment-data:factory:bench-detail",
+      tag: FACTORY_WS_METHODS.benchDetail,
+      staleTimeMs: 0,
+    }),
+    benchStart: createEnvironmentRpcCommand(runtime, {
+      label: "environment-data:factory:bench-start",
+      tag: FACTORY_WS_METHODS.benchStart,
+    }),
+    benchCancel: createEnvironmentRpcCommand(runtime, {
+      label: "environment-data:factory:bench-cancel",
+      tag: FACTORY_WS_METHODS.benchCancel,
+    }),
+    benchSettings: createEnvironmentRpcCommand(runtime, {
+      label: "environment-data:factory:bench-settings",
+      tag: FACTORY_WS_METHODS.benchSettings,
+    }),
     // Read when the History section opens, never polled.
     definitionHistory: createEnvironmentRpcQueryAtomFamily(runtime, {
       label: "environment-data:factory:definition-history",

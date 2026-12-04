@@ -180,6 +180,18 @@ Each turn's session files are copied to `/data/t3/userdata/factory/files/tasks/<
 
 To read the record directly, run `t3 factory query "<sql>"` in the container (or `node apps/server/src/bin.ts factory query --base-dir <home> "<sql>"` in a checkout). It opens the database read-only, so a write is refused. The views `factory_view_steps`, `factory_view_tool_calls`, `factory_view_waits`, `factory_view_stops`, `factory_view_evidence`, `factory_view_evidence_records`, `factory_view_outcomes` and `factory_view_runs` hold the record; `factory_view_evidence_records` has one row per kept file with its commit and whether it is out of date.
 
+## Benchmarks
+
+The board's **Benchmarks** page compares a candidate setup with production on finished tasks. Every task whose pull request was merged becomes a case: its text, criteria, files, type and risk, the commit it started from, the setup version it ran with, and the verifier's saved check, which is the answer key no candidate run sees. Five fixed stop cases (the ways a live task once stopped for its owner) join them.
+
+A candidate is any version from the setup's history, with another model or other instructions for any agent on top. New benchmark runs each chosen case three times under production and three times under the candidate, one run after another, each as a task of its own that the board and Reports leave out: its own worktree from the case's commit, its own task container on a sealed instance. Its pull request stays in the server's memory: nothing is pushed, no pull request opens anywhere, and every agent of the run is refused `git push` and any pull request or issue write. A run that would wait for you ends there, counted as a stop. It never adds to the project's knowledge or the board.
+
+Each run is then graded the same way, whatever the candidate: the production setup's checks run on its last commit (a check that passes on the case's base and fails here is a regression), and a reference reviewer pinned to one model and one set of instructions runs the saved check and gives a verdict per criterion. The candidate's own verifier and reviewer never grade; how often they agreed with the grade is a measure. The comparison shows each measure as the mean of the three repeats with the lowest and highest repeat; when the two sides' ranges overlap it reads "No clear winner".
+
+Benchmarks spend real model usage. Each has a usage cap in dollars at API prices; before each run the benchmark waits briefly for the last run's cost and stops at the cap, saying so. A run in progress is not cut short, so a benchmark can pass its cap by up to one run. With **Run a nightly sample** on, the three newest cases (or a chosen sample) run under production every night at 03:00 server time, against the night's cap, and its page compares the night with the one before. `T3CODE_FACTORY_BENCH_NIGHTLY_EVERY` (for example `10 minutes`) replaces the nightly time with an interval, for a test server.
+
+Stop cases run on the factory's scripted test agent (`docs/operations/fork.md`, "Proving factory runs for free"), so they measure the setup's workflow and rules, not a model; they are offered only on a server that is not sealed and has that agent registered. The record keeps benchmarks in `factory_view_bench_cases` and `factory_view_bench_attempts`, and a benchmark's tasks carry `bench_attempt_id` in the other views.
+
 ## Moving to a new image
 
 A database migrated by a newer build may not open in an older one, so copy the volume first, with the container stopped (a copy of a running database can be inconsistent):

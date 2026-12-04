@@ -63,7 +63,8 @@ export const factoryBench = <A>(
           bench.plan(payload.benchId, run.id),
         );
         for (const [i, attempt] of plan.entries()) {
-          for (let k = 1; k <= SETTLE_TRIES && i > 0; k++) {
+          const settles = i === 0 ? 0 : SETTLE_TRIES;
+          for (let k = 1; k <= settles; k++) {
             const pending = yield* step(
               `pending:${i}:${k}`,
               { returns: Schema.Number },
