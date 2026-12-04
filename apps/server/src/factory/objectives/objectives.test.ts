@@ -10,6 +10,7 @@ import * as Path from "effect/Path";
 import * as SqlClient from "effect/sql/SqlClient";
 
 import * as FactoryStore from "../FactoryStore.ts";
+import { blockerBranchesOf } from "./blockers.ts";
 import {
   advanceObjectives,
   approveBreakdown,
@@ -139,6 +140,9 @@ it.effect(
           ],
         );
         assert.deepStrictEqual(button!.blockedBy, [endpoint!.taskId]);
+        assert.deepStrictEqual(yield* blockerBranchesOf(store, button!.taskId), [
+          "factory/sf-1-a1",
+        ]);
 
         // The two independent tasks of the first milestone go to Ready together.
         yield* advanceObjectives(yield* deps);

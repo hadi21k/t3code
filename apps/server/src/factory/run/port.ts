@@ -57,6 +57,7 @@ import {
 } from "./FactoryStepPort.ts";
 import { lowerMode } from "./factoryTask.ts";
 import { cleanEntries, knowledgeBriefOf } from "../knowledge.ts";
+import { blockerBranchesOf, startOnBlockers } from "../objectives/blockers.ts";
 import { objectiveBriefOf } from "../objectives/objectiveRecord.ts";
 import { ObjectiveStore } from "../objectives/ObjectiveStore.ts";
 import { probeInstance } from "./instanceNote.ts";
@@ -597,6 +598,23 @@ export const layer = Layer.effect(
         }
         // The pull request opens against the task's base, which T3 reads from this key.
         yield* git(["config", `branch.${setup.branch}.t3-merge-base`, setup.baseBranch]);
+        if (Number(branch.code ?? 1) !== 0) {
+          const blockers = yield* blockerBranchesOf(store, FactoryTaskId.make(p.taskId)).pipe(
+            Effect.mapError(failed("read the tasks it waits on")),
+          );
+          const started = yield* startOnBlockers(
+            runner,
+            target,
+            blockers,
+            identityToSet(setup.commitIdentity ?? null, { name: "", email: "" })!,
+          ).pipe(Effect.mapError(failed("start on the tasks it waits on")));
+          if (started.conflict !== null) {
+            return yield* new FactoryStepError({
+              operation: "start on the tasks it waits on",
+              detail: `the work of ${started.conflict} does not merge cleanly with the others it waits on`,
+            });
+          }
+        }
         return target;
       }),
       identify: Effect.fn("FactoryStepPort.identify")(function* (worktree, identity) {
