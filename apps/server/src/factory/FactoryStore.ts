@@ -1123,6 +1123,7 @@ const make = Effect.gen(function* () {
         "read the board",
         sql<TaskDbRow>`
           SELECT * FROM factory_tasks WHERE project_id = ${projectId} AND state <> 'archived'
+            AND bench_attempt_id IS NULL
           ORDER BY number DESC
         `.pipe(Effect.map((rows) => rows.map(toTask))),
       );
@@ -1275,12 +1276,14 @@ const make = Effect.gen(function* () {
           const [finished] = yield* sql<{ readonly n: number }>`
             SELECT COUNT(*) AS n FROM factory_tasks
             WHERE project_id = ${projectId} AND finished_at IS NOT NULL AND finished_at >= ${since}
+              AND bench_attempt_id IS NULL
           `;
           const asks = yield* sql<{ readonly kind: string; readonly data_json: string }>`
             SELECT e.kind, e.data_json FROM factory_task_events e
             JOIN factory_tasks t ON t.task_id = e.task_id
             WHERE t.project_id = ${projectId} AND t.finished_at IS NOT NULL
               AND t.finished_at >= ${since} AND e.kind IN ${sql.in(askKinds)}
+              AND t.bench_attempt_id IS NULL
             ORDER BY e.seq
           `;
           return {

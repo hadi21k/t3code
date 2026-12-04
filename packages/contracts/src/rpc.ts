@@ -525,6 +525,14 @@ import {
   FactoryTaskSubscribeRpc,
   FactoryTaskUpdateRpc,
 } from "./factory.ts";
+import {
+  FactoryBenchOptionsRpc,
+  FactoryBenchListRpc,
+  FactoryBenchDetailRpc,
+  FactoryBenchStartRpc,
+  FactoryBenchCancelRpc,
+  FactoryBenchSettingsRpc,
+} from "./factoryBench.ts";
 
 export const WS_METHODS = {
   projectsListEntries: "projects.listEntries",
@@ -2889,4 +2897,10 @@ export const WsRpcGroup = RpcGroup.make(
   FactoryTaskChangesRpc,
   FactoryApprovalAnswerRpc,
   FactoryReportsRpc,
+  FactoryBenchOptionsRpc,
+  FactoryBenchListRpc,
+  FactoryBenchDetailRpc,
+  FactoryBenchStartRpc,
+  FactoryBenchCancelRpc,
+  FactoryBenchSettingsRpc,
 ).middleware(RpcScopeAuthorization);

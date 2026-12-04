@@ -37,6 +37,11 @@ import {
   type FactoryTaskSubscribeInput,
   type FactoryTaskUpdateInput,
   type ProjectId,
+  type FactoryBenchDetail,
+  type FactoryBenchList,
+  type FactoryBenchOptions,
+  type FactoryBenchSettings,
+  type FactoryBenchStartInput,
 } from "@t3tools/contracts";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
@@ -66,6 +71,9 @@ import * as FactoryChanges from "./run/FactoryChanges.ts";
 import * as FactoryRuns from "./run/FactoryRuns.ts";
 import * as FactoryRunStore from "./run/FactoryRunStore.ts";
 import * as FactoryRunView from "./run/FactoryRunView.ts";
+import type { FactoryStepError } from "./run/FactoryStepPort.ts";
+import * as FactoryBenchStore from "./bench/FactoryBenchStore.ts";
+import { FACTORY_BENCH_WORKFLOW } from "./bench/benchWorkflow.ts";
 
 /**
  * What the WebSocket handlers call. It checks the Labs switch, finds the project, answers a
@@ -156,6 +164,28 @@ export class FactoryRpc extends Context.Service<
     readonly taskChanges: (
       input: FactoryTaskChangesInput,
     ) => Effect.Effect<FactoryTaskChangesResult, FactoryRequestError>;
+    /** Benchmarks (D44): what to compare, the runs, one run's comparison, start, cancel, caps. */
+    readonly benchOptions: (input: {
+      readonly projectId: ProjectId;
+    }) => Effect.Effect<FactoryBenchOptions, FactoryRequestError>;
+    readonly benchList: (input: {
+      readonly projectId: ProjectId;
+    }) => Effect.Effect<FactoryBenchList, FactoryRequestError>;
+    readonly benchDetail: (input: {
+      readonly projectId: ProjectId;
+      readonly benchId: string;
+    }) => Effect.Effect<FactoryBenchDetail, FactoryRequestError>;
+    readonly benchStart: (
+      input: FactoryBenchStartInput,
+    ) => Effect.Effect<FactoryCommandAck & { readonly benchId: string }, FactoryRequestError>;
+    readonly benchCancel: (input: {
+      readonly projectId: ProjectId;
+      readonly benchId: string;
+    }) => Effect.Effect<FactoryCommandAck, FactoryRequestError>;
+    readonly benchSettings: (input: {
+      readonly projectId: ProjectId;
+      readonly settings: FactoryBenchSettings;
+    }) => Effect.Effect<FactoryCommandAck, FactoryRequestError>;
   }
 >()("t3/factory/FactoryRpc") {}
 
@@ -178,6 +208,10 @@ const make = Effect.gen(function* () {
   const runs = yield* FactoryRuns.FactoryRuns;
   const changes = yield* FactoryChanges.FactoryChanges;
   const record = yield* FactoryRunRecord.FactoryRunRecord;
+  const benches = yield* FactoryBenchStore.FactoryBenchStore;
+
+  // A benchmark's store failure is the server's, as any other store's.
+  const benchOp = <A>(effect: Effect.Effect<A, FactoryStepError>) => effect.pipe(Effect.orDie);
 
   // A storage failure is not the client's to handle; it surfaces as a defect in the server log.
   const orDieOnStore = <A, R>(
@@ -661,6 +695,59 @@ const make = Effect.gen(function* () {
       const project = yield* projectOf(input.projectId);
       return yield* changes.read(project, input.number);
     }),
+    benchOptions: Effect.fn("FactoryRpc.benchOptions")(function* (input) {
+      yield* readableSetup(input.projectId);
+      return yield* benchOp(benches.options(input.projectId));
+    }),
+    benchList: Effect.fn("FactoryRpc.benchList")(function* (input) {
+      yield* readableSetup(input.projectId);
+      return yield* benchOp(benches.list(input.projectId));
+    }),
+    benchDetail: Effect.fn("FactoryRpc.benchDetail")(function* (input) {
+      yield* readableSetup(input.projectId);
+      const detail = yield* benchOp(benches.detail(input.projectId, input.benchId));
+      if (detail === null) {
+        return yield* new FactoryRequestError({
+          reason: "not-found",
+          message: "This benchmark is not on this instance.",
+        });
+      }
+      return detail;
+    }),
+    benchStart: Effect.fn("FactoryRpc.benchStart")(function* (input) {
+      yield* readableSetup(input.projectId);
+      // The request id names the benchmark, so a retried start finds the one it began.
+      const known = yield* benchOp(benches.runOf(input.projectId, input.requestId));
+      if (known !== null) return { sequence: 0, replayed: true, benchId: input.requestId };
+      const benchId = yield* benchOp(
+        benches.create({
+          benchId: input.requestId,
+          projectId: input.projectId,
+          kind: "candidate",
+          candidate: input.candidate,
+          cases: input.cases,
+          capUsd: input.capUsd,
+          actor: "owner",
+        }),
+      );
+      yield* workflows
+        .start(FACTORY_BENCH_WORKFLOW, { benchId }, { idempotencyKey: `factory-bench:${benchId}` })
+        .pipe(Effect.orDie);
+      return { sequence: 0, replayed: false, benchId };
+    }),
+    benchCancel: Effect.fn("FactoryRpc.benchCancel")(function* (input) {
+      yield* readableSetup(input.projectId);
+      const runId = yield* benchOp(benches.runOf(input.projectId, input.benchId));
+      if (runId !== null) {
+        yield* workflows.cancel(runId, "cancelled by the owner").pipe(Effect.ignore);
+      }
+      return { sequence: 0, replayed: false };
+    }),
+    benchSettings: Effect.fn("FactoryRpc.benchSettings")(function* (input) {
+      yield* readableSetup(input.projectId);
+      yield* benchOp(benches.saveSettings(input.projectId, input.settings));
+      return { sequence: 0, replayed: false };
+    }),
   });
 });
 
@@ -684,6 +771,7 @@ export const layer = Layer.mergeAll(
   Layer.provide(FactoryTasks.layer.pipe(Layer.provide(FactoryTaskFiles.layer))),
   Layer.provide(FactoryBoard.layer.pipe(Layer.provide(FactoryRunView.layer))),
   Layer.provide(FactoryChanges.layer),
+  Layer.provide(FactoryBenchStore.layer),
   Layer.provideMerge(FactoryRuns.layer),
   Layer.provideMerge(FactoryRunStore.layer),
   Layer.provideMerge(FactoryDefinitions.layer),

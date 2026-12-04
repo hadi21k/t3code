@@ -21,6 +21,8 @@ import { factoryTask } from "./factoryTask.ts";
 import * as Port from "./port.ts";
 import * as FactoryDefinitions from "../FactoryDefinitions.ts";
 import { factoryStarter, FactoryStarterPort } from "../starter/factoryStarterRun.ts";
+import * as FactoryBenchStore from "../bench/FactoryBenchStore.ts";
+import { factoryBench, factoryBenchNightly } from "../bench/benchWorkflow.ts";
 import * as StarterPort from "../starter/starterPort.ts";
 
 /**
@@ -52,6 +54,9 @@ export const FactoryBuiltIns = Layer.effect(
   Effect.gen(function* () {
     const port = yield* FactoryStepPort;
     const starter = yield* FactoryStarterPort;
+    const benches = yield* FactoryBenchStore.FactoryBenchStore;
+    const current = factoryTask(port, 7);
+    const bench = factoryBench(benches, current);
     // Older versions stay registered for runs started under them.
     return [
       factoryTask(port, 1),
@@ -60,8 +65,10 @@ export const FactoryBuiltIns = Layer.effect(
       factoryTask(port, 4),
       factoryTask(port, 5),
       factoryTask(port, 6),
-      factoryTask(port, 7),
+      current,
       factoryStarter(starter),
+      bench,
+      factoryBenchNightly(benches, bench),
     ];
   }),
 ).pipe(
@@ -76,6 +83,7 @@ export const FactoryBuiltIns = Layer.effect(
     ),
   ),
   Layer.provide(forgeLayer),
+  Layer.provide(FactoryBenchStore.layer),
   Layer.provideMerge(FactoryRunStore.layer),
   Layer.provideMerge(FactoryStore.layer),
 );

@@ -52,10 +52,18 @@ import {
   stagesBehind,
 } from "./coordinator.ts";
 import { type FrozenDefinition, type FrozenStage, stageOf } from "./frozen.ts";
+import {
+  BENCH_OWNER_STOP,
+  REFERENCE_STAGE,
+  ReferenceResult,
+  referenceBrief,
+  withReference,
+} from "../bench/reference.ts";
 import { changesSince } from "./worktreeSnapshot.ts";
 import {
   type ApprovalRecord,
   type BaselineRun,
+  type BenchRun,
   type CheckRun,
   type FactoryEventWrite,
   FactoryRunPayload,
@@ -354,6 +362,8 @@ export const factoryTask = (
           ...(question.data as object),
         },
       });
+      // A benchmark's run has no owner to answer: reaching one ends it, counted as a stop (D44).
+      if (p.bench !== undefined) return yield* stop(BENCH_OWNER_STOP);
       // The task leaves its running state: its container stops until the next stage (D49).
       yield* port.pause(p);
       const answered = yield* ask(asking, {
@@ -2036,7 +2046,7 @@ export const factoryTask = (
             });
           }
           pos.pullRequest = opened;
-          if (!stage.watch) return { outcome: "opened" as const };
+          if (!stage.watch || p.bench !== undefined) return { outcome: "opened" as const };
           // Waiting on reviewers is not running: the container stops until a round of fixes.
           yield* port_.pause(p);
           let look: PullRequestLook | null = null;
@@ -2430,6 +2440,176 @@ export const factoryTask = (
     }
   });
 
+  /**
+   * A benchmark's run (D44): the run as any other, then, however it ended, the grade. The
+   * project's checks of the production setup run on its last commit and on its base for
+   * regressions, and the reference reviewer runs the case's saved checks.
+   */
+  const benchRun = Effect.fn("factory.benchRun")(function* (
+    port_: FactoryStepPort["Service"],
+    p: FactoryRunPayload,
+    bench: BenchRun,
+    run: { readonly id: string },
+  ) {
+    yield* step("bench:attached", { returns: nothing }, port_.benchAttached(p, run.id));
+    const ended = yield* body(port_, p, run).pipe(
+      Effect.map((value) => ({ value, stopped: null })),
+      Effect.catchTags({
+        WorkflowStop: (stopped) => Effect.succeed({ value: null, stopped }),
+      }),
+    );
+    if (bench.kind === "task") yield* benchGrade(port_, p, bench, run);
+    if (ended.stopped !== null) return yield* ended.stopped;
+    return ended.value!;
+  });
+
+  const benchGrade = Effect.fn("factory.benchGrade")(function* (
+    port_: FactoryStepPort["Service"],
+    p: FactoryRunPayload,
+    bench: BenchRun,
+    run: { readonly id: string },
+  ) {
+    const definition = yield* step(
+      "bench:definition",
+      { returns: json<FrozenDefinition>() },
+      port_.definition(p),
+    );
+    const setup = yield* step("bench:setup", { returns: json<RunSetup>() }, port_.setup(p, run.id));
+    const worktree = yield* step(
+      "bench:worktree",
+      { returns: Schema.String },
+      port_.prepareWorktree(p, setup),
+    );
+    const grading = yield* step(
+      "bench:grading",
+      { returns: json<FrozenDefinition>() },
+      port_.definition({ ...p, definitionHash: bench.gradeHash, overrides: undefined }),
+    );
+    yield* isolate(p, run.id, REFERENCE_STAGE, "agent", worktree, setup);
+    const regressions: Array<{ readonly name: string; readonly tail: string }> = [];
+    const checkStages = grading.stages.filter(
+      (stage) => stage.kind === "check" && stage.enabled && stage.check !== null,
+    );
+    for (const [i, stage] of checkStages.entries()) {
+      const head = yield* within(
+        FACTORY_POOL,
+        { limit: setup.poolSize },
+        step(
+          `checks:bench-regressions:${i + 1}`,
+          { returns: json<CheckRun>() },
+          port_.runChecks(
+            p,
+            run.id,
+            `checks:bench-regressions:${i + 1}`,
+            worktree,
+            stage.check ?? "",
+            grading,
+          ),
+        ),
+      );
+      const failing = head.commands.filter((command) => command.required && command.exitCode !== 0);
+      if (failing.length === 0) continue;
+      const base = yield* within(
+        FACTORY_POOL,
+        { limit: setup.poolSize },
+        step(
+          `bench:baseline:${i + 1}`,
+          { returns: json<BaselineRun | null>() },
+          port_
+            .baselineChecks(p, run.id, worktree, stage.check ?? "", grading, setup.baseBranch)
+            .pipe(Effect.orElseSucceed(() => null)),
+        ),
+      );
+      for (const command of failing) {
+        const onBase = base?.commands.find((entry) => entry.name === command.name);
+        // A check that already fails on the base is not this run's doing.
+        if (onBase !== undefined && onBase.exitCode !== 0) continue;
+        regressions.push({ name: command.name, tail: command.tail.slice(-400) });
+      }
+    }
+    const checks = yield* step(
+      "bench:key",
+      { returns: json<ReadonlyArray<string>>() },
+      port_.benchKey(bench.caseId),
+    );
+    const diff = yield* step(
+      "bench:diff",
+      { returns: json<WorktreeDiff>() },
+      port_.diff(p, worktree, setup.baseBranch, 60_000),
+    );
+    const reference = withReference(definition);
+    const launch = yield* step(
+      "bench:launch",
+      { returns: json<StageLaunch>() },
+      port_.launch(p, reference, REFERENCE_STAGE, setup),
+    );
+    const graded =
+      launch.blocked !== null
+        ? null
+        : yield* within(
+            FACTORY_POOL,
+            { limit: setup.poolSize },
+            agent.try(`stage:${REFERENCE_STAGE}:1`, {
+              brief: referenceBrief({
+                title: setup.title,
+                description: setup.description,
+                criteria: setup.criteria,
+                checks,
+                diff,
+              }),
+              returns: ReferenceResult,
+              timeout: duration(launch.timeout),
+              project: p.projectId,
+              title: `${setup.key} Reference review`,
+              ...(launch.model === null ? {} : { model: launch.model }),
+              runtimeMode: launch.runtimeMode,
+              interactionMode: launch.interactionMode,
+              agentProfile: launch.agentProfile,
+              toolOverrides: launch.toolOverrides,
+              workspace: {
+                type: "existing_worktree" as const,
+                worktreePath: worktree,
+                branch: setup.branch,
+              },
+            }),
+          );
+    const result = graded?.outcome === "done" ? graded.value : null;
+    yield* step(
+      `result:${REFERENCE_STAGE}:1`,
+      { returns: nothing },
+      port_.recordStage(p, run.id, `result:${REFERENCE_STAGE}:1`, {
+        stage: REFERENCE_STAGE,
+        kind: "agent",
+        iteration: 1,
+        outcome: result === null ? "error" : result.verdict,
+        summary:
+          result?.summary ??
+          launch.blocked ??
+          (graded?.outcome === "failed" ? graded.reason : "No grade"),
+        findings: [],
+        criteria: (result?.criteria ?? []).map((criterion) => ({
+          id: criterion.id,
+          verdict: criterion.verdict,
+          evidence: criterion.evidence,
+        })),
+        question: null,
+        threadId: graded?.thread?.threadId ?? null,
+        requestedRuntimeMode: launch.requestedRuntimeMode,
+        runtimeMode: launch.runtimeMode,
+        output: result,
+      }),
+    );
+    yield* event(p, run.id, "ev:bench:graded", {
+      kind: "bench.graded",
+      actor: "engine",
+      data: {
+        verdict: result?.verdict ?? null,
+        regressions,
+        checked: checkStages.length,
+      },
+    });
+  });
+
   return workflow(
     FACTORY_WORKFLOW,
     {
@@ -2444,6 +2624,9 @@ export const factoryTask = (
       },
       onEnd: (payload, end) => port.runEnded(payload, end),
     },
-    (payload, run) => body(port, payload, run),
+    (payload, run) =>
+      payload.bench === undefined
+        ? body(port, payload, run)
+        : benchRun(port, payload, payload.bench, run),
   );
 };

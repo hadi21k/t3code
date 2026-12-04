@@ -2481,6 +2481,12 @@ export const layerWsRpc = (
         [FACTORY_WS_METHODS.taskResume]: (input) => factory.resumeTask(input, factorySession),
         [FACTORY_WS_METHODS.approvalAnswer]: (input) => factory.answer(input, factorySession),
         [FACTORY_WS_METHODS.taskChanges]: (input) => factory.taskChanges(input),
+        [FACTORY_WS_METHODS.benchOptions]: (input) => factory.benchOptions(input),
+        [FACTORY_WS_METHODS.benchList]: (input) => factory.benchList(input),
+        [FACTORY_WS_METHODS.benchDetail]: (input) => factory.benchDetail(input),
+        [FACTORY_WS_METHODS.benchStart]: (input) => factory.benchStart(input),
+        [FACTORY_WS_METHODS.benchCancel]: (input) => factory.benchCancel(input),
+        [FACTORY_WS_METHODS.benchSettings]: (input) => factory.benchSettings(input),
         [WS_METHODS.scheduledTasksSubscribe]: (_input) =>
           scheduledTasks.subscribeList().pipe(Stream.map(withVisibleWebhookUrls)),
         [WS_METHODS.scheduledTasksUpsert]: (input) => scheduledTasks.upsert(input),

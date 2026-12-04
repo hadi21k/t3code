@@ -91,6 +91,17 @@ const GIT = String.raw`\bgit(?:\.exe)?["']?(?:\s+(?:-[Cc]\s+${VALUE}|--(?:git-di
  * command's text like the merge patterns. Reads (`status`, `diff`, `log`, `show`, `branch --list`)
  * pass; anything ambiguous is refused.
  */
+/** Pull request, issue, repository and release writes, and API calls that change something. */
+const FORGE_WRITE_PATTERNS: ReadonlyArray<RegExp> = [
+  /\b(?:gh|glab)(?:\.exe)?["']?\s+(?:pr|mr)\s+(?:create|merge|edit|update|close|reopen|comment|review|ready|lock|unlock|note|approve)\b/i,
+  /\bgh(?:\.exe)?["']?\s+issue\s+(?:create|edit|close|reopen|comment|delete|lock|unlock|transfer|pin|unpin)\b/i,
+  /\bgh(?:\.exe)?["']?\s+repo\s+(?:create|edit|delete|rename|archive|unarchive|sync|fork)\b/i,
+  /\bgh(?:\.exe)?["']?\s+release\s+(?:create|edit|delete|upload|delete-asset)\b/i,
+  /\bgh(?:\.exe)?["']?\s+api\b[^\n]*\s(?:-X|--method)[=\s]*["']?(?!GET\b)[A-Za-z]/i,
+  /\bgh(?:\.exe)?["']?\s+api\b(?![^\n]*\bgraphql\b)[^\n]*\s(?:-f|-F|--field|--raw-field|--input)\b/i,
+  /\bgh(?:\.exe)?["']?\s+api\b[^\n]*\bmutation\b/i,
+];
+
 const WRITE_PATTERNS: ReadonlyArray<RegExp> = [
   new RegExp(
     String.raw`${GIT}(?:commit|push|pull|merge|merge-file|rebase|reset|revert|cherry-pick|am|apply|checkout|switch|restore|rm|mv|add|stage|update-ref|clean|bisect|symbolic-ref|read-tree|update-index|notes|replace|submodule|sparse-checkout|filter-branch|commit-tree)\b`,
@@ -116,13 +127,7 @@ const WRITE_PATTERNS: ReadonlyArray<RegExp> = [
     String.raw`${GIT}config\b(?![^\n;&|]*\s(?:--get\b|--get-all|--get-regexp|--list|-l\b))`,
     "i",
   ),
-  /\b(?:gh|glab)(?:\.exe)?["']?\s+(?:pr|mr)\s+(?:create|merge|edit|update|close|reopen|comment|review|ready|lock|unlock|note|approve)\b/i,
-  /\bgh(?:\.exe)?["']?\s+issue\s+(?:create|edit|close|reopen|comment|delete|lock|unlock|transfer|pin|unpin)\b/i,
-  /\bgh(?:\.exe)?["']?\s+repo\s+(?:create|edit|delete|rename|archive|unarchive|sync|fork)\b/i,
-  /\bgh(?:\.exe)?["']?\s+release\s+(?:create|edit|delete|upload|delete-asset)\b/i,
-  /\bgh(?:\.exe)?["']?\s+api\b[^\n]*\s(?:-X|--method)[=\s]*["']?(?!GET\b)[A-Za-z]/i,
-  /\bgh(?:\.exe)?["']?\s+api\b(?![^\n]*\bgraphql\b)[^\n]*\s(?:-f|-F|--field|--raw-field|--input)\b/i,
-  /\bgh(?:\.exe)?["']?\s+api\b[^\n]*\bmutation\b/i,
+  ...FORGE_WRITE_PATTERNS,
 ];
 
 /** Whether a shell command would change the repository's history, refs, index or tracked files. */
@@ -146,6 +151,33 @@ const writeGuard: HookCallback = async (input) => {
   }
   return denied(
     `${WRITE_REFUSED}: this thread reviews the work and may run anything, but may not edit files or change the repository's history. Report what should change instead.`,
+  );
+};
+
+/** The start of a publish refusal, which the factory looks for to record the attempt. */
+export const PUBLISH_REFUSED = "Publishing is refused here";
+
+/** Every push, to any remote, and every forge write; text that only mentions one is refused too. */
+const PUBLISH_PATTERNS: ReadonlyArray<RegExp> = [
+  new RegExp(String.raw`${GIT}(?:push|send-email|request-pull)\b`, "i"),
+  /\bgit(?:\.exe)?["']?\s[^\n;&|]*(?:-c\s*["']?|--config-env[=\s]["']?)alias\./i,
+  ...FORGE_WRITE_PATTERNS,
+];
+
+/** Whether a shell command would push a branch or write to a forge. */
+export const isPublishCommand = (command: string): boolean => {
+  const text = command.replace(/[\\`]\r?\n/g, " ");
+  return PUBLISH_PATTERNS.some((pattern) => pattern.test(text));
+};
+
+/** Keeps a thread's work on this machine: nothing it does reaches a remote or a forge. */
+const publishGuard: HookCallback = async (input) => {
+  if (input.hook_event_name !== "PreToolUse" || !COMMAND_TOOLS.has(input.tool_name)) return {};
+  const toolInput = (input.tool_input ?? {}) as Record<string, unknown>;
+  const command = typeof toolInput.command === "string" ? toolInput.command : "";
+  if (!isPublishCommand(command)) return {};
+  return denied(
+    `${PUBLISH_REFUSED}: this thread's work stays on this machine. Commit locally; never push a branch or open, change or comment on a pull request or issue.`,
   );
 };
 
@@ -248,6 +280,9 @@ export function applyClaudeAgentProfile(
         // Helpers run their Bash calls through the same hooks.
         ...(profile.refuseMerges === true
           ? [{ matcher: [...COMMAND_TOOLS].join("|"), hooks: [mergeGuard] }]
+          : []),
+        ...(profile.refusePublish === true
+          ? [{ matcher: [...COMMAND_TOOLS].join("|"), hooks: [publishGuard] }]
           : []),
         ...(profile.refuseWrites === true
           ? [{ matcher: [...FILE_EDIT_TOOLS, ...COMMAND_TOOLS].join("|"), hooks: [writeGuard] }]

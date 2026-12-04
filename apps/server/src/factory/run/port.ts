@@ -37,7 +37,7 @@ import {
   stageLaunchOf,
 } from "./agentProfile.ts";
 import { diffRangeOf, worktreePathOf } from "./FactoryChanges.ts";
-import { FactoryForge } from "./FactoryForge.ts";
+import { FactoryForge, forgeOf, makeFake } from "./FactoryForge.ts";
 import { evidenceNameOf, readEvidenceFile } from "./evidenceFiles.ts";
 import { type EvidenceRow, FactoryRunStore } from "./FactoryRunStore.ts";
 import {
@@ -99,7 +99,10 @@ export const layer = Layer.effect(
   Effect.gen(function* () {
     const store = yield* FactoryStore;
     const runs = yield* FactoryRunStore;
-    const forge = yield* FactoryForge;
+    const realForge = yield* FactoryForge;
+    // A benchmark's runs keep their pull requests here, in memory: nothing leaves the server (D44).
+    const localForge = yield* makeFake(null);
+    const forges = { real: realForge, local: localForge };
     const runner = yield* ProcessRunner;
     const taskFiles = yield* FactoryTaskFiles;
     const settings = yield* ServerSettings.ServerSettingsService;
@@ -490,6 +493,7 @@ export const layer = Layer.effect(
           pluginDir,
           role,
           risk: options?.risk ?? null,
+          local: p.bench !== undefined,
           instance: {
             cap: setup.cap,
             mcpServers: instanceServers,
@@ -524,7 +528,7 @@ export const layer = Layer.effect(
           .pipe(Effect.mapError(failed("read the project's knowledge")));
         const probed = yield* probeInstance(runner, {
           runtimeMode: launch.runtimeMode,
-          fakeForge: FAKE_FORGE,
+          fakeForge: FAKE_FORGE || p.bench !== undefined,
         });
         return {
           ...launch,
@@ -617,7 +621,8 @@ export const layer = Layer.effect(
       }),
       saveKnowledge: Effect.fn("FactoryStepPort.saveKnowledge")(function* (p, runId, step, input) {
         const entries = cleanEntries(input.entries);
-        if (entries.length === 0) return;
+        // A benchmark never changes the project's knowledge, which production runs read (D44).
+        if (entries.length === 0 || p.bench !== undefined) return;
         const { removed } = yield* store
           .saveKnowledge({
             projectId: ProjectId.make(p.projectId),
@@ -777,6 +782,8 @@ export const layer = Layer.effect(
         },
       ),
       followUp: Effect.fn("FactoryStepPort.followUp")(function* (p, input) {
+        // A benchmark's run adds nothing to the board (D44).
+        if (p.bench !== undefined) return "";
         const project = yield* store
           .getProject(ProjectId.make(p.projectId))
           .pipe(Effect.mapError(failed("read the project")));
@@ -860,7 +867,7 @@ export const layer = Layer.effect(
         // The server commits and pushes here with git; nothing of the task may run meanwhile or
         // have pointed the worktree at git folders of its choosing (D49).
         yield* containers.secure(p.taskId, yield* rootOf(p), input.worktree);
-        return yield* forge.open({
+        return yield* forgeOf(p.bench, forges).open({
           projectId: ProjectId.make(p.projectId),
           actionId: `factory:${runId}:pr:${input.round}`,
           round: input.round,
@@ -875,7 +882,11 @@ export const layer = Layer.effect(
       }),
       lookPullRequest: Effect.fn("FactoryStepPort.lookPullRequest")(
         function* (p, pullRequest, seen) {
-          const look = yield* forge.look(ProjectId.make(p.projectId), pullRequest, seen);
+          const look = yield* forgeOf(p.bench, forges).look(
+            ProjectId.make(p.projectId),
+            pullRequest,
+            seen,
+          );
           yield* keep(
             "the pull request",
             record.recordPullRequest({
@@ -1125,9 +1136,25 @@ export const layer = Layer.effect(
           )
           .pipe(Effect.mapError(failed("keep the review")));
       }),
+      benchAttached: Effect.fn("FactoryStepPort.benchAttached")(function* (p, runId) {
+        if (p.bench === undefined) return;
+        yield* runs
+          .benchAttached(FactoryTaskId.make(p.taskId), p.attempt, p.bench.attemptId, runId)
+          .pipe(Effect.mapError(failed("start the benchmark run")));
+      }),
+      benchKey: Effect.fn("FactoryStepPort.benchKey")(function* (caseId) {
+        return yield* runs
+          .benchKey(caseId)
+          .pipe(Effect.mapError(failed("read the benchmark case")));
+      }),
       describePullRequest: Effect.fn("FactoryStepPort.describePullRequest")(
         function* (p, pullRequest, body, images) {
-          yield* forge.describe(ProjectId.make(p.projectId), pullRequest, body, images);
+          yield* forgeOf(p.bench, forges).describe(
+            ProjectId.make(p.projectId),
+            pullRequest,
+            body,
+            images,
+          );
         },
       ),
     });

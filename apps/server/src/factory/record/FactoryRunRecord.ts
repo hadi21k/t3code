@@ -920,6 +920,9 @@ export const layer = Layer.effect(
           }>`
           SELECT run_id, outcome, reason, first_pass FROM factory_view_runs
           WHERE project_id = ${projectId} AND ended_at >= ${since}
+            AND task_id NOT IN (
+              SELECT task_id FROM factory_tasks WHERE bench_attempt_id IS NOT NULL
+            )
         `;
           const ids = runs.map((run) => run.run_id);
           const inRuns = ids.length === 0 ? sql`(NULL)` : sql.in(ids);

@@ -418,6 +418,38 @@ describe("applyClaudeAgentProfile", () => {
       assert.equal(decision(await tool(guard, name, input)), "allow", name);
   });
 
+  it("refuses every push and forge write when the profile keeps the work local", async () => {
+    const options = optionsWith({ instructions: "", refuseMerges: true, refusePublish: true });
+    const guard = guardOf(options);
+    for (const command of [
+      "git push",
+      "git push origin factory/wo-1000001-a1",
+      "git -C /work/x push -u origin HEAD",
+      'sh -c "git push --force"',
+      "git -c alias.p=push p",
+      "gh pr create --fill",
+      "gh pr comment 3 --body hi",
+      "gh api -X POST repos/o/r/pulls",
+      "glab mr create",
+    ]) {
+      const output = await tool(guard, "Bash", { command });
+      assert.equal(decision(output), "deny", command);
+      assert.include(
+        (output as { hookSpecificOutput: { permissionDecisionReason: string } }).hookSpecificOutput
+          .permissionDecisionReason,
+        ClaudeAgentProfile.PUBLISH_REFUSED,
+      );
+    }
+    for (const command of ["git commit -am fix", "git log --oneline", "gh pr view 3", "vp test"])
+      assert.equal(decision(await tool(guard, "Bash", { command })), "allow", command);
+  });
+
+  it("adds no publish guard to a profile that does not ask for one", () => {
+    assert.isFalse(ClaudeAgentProfile.isPublishCommand("git status"));
+    const options = optionsWith({ instructions: "", refuseMerges: true });
+    assert.equal(options.hooks?.PreToolUse?.length, 2);
+  });
+
   it("keeps the merge guard beside the write guard", () => {
     const options = optionsWith({ instructions: "", refuseMerges: true, refuseWrites: true });
     const matchers = options.hooks?.PreToolUse?.map((entry) => entry.matcher) ?? [];

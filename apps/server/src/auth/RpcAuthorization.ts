@@ -266,6 +266,9 @@ export const RPC_REQUIRED_SCOPES = {
   [FACTORY_WS_METHODS.definitionVersion]: AuthFilesystemReadScope,
   [FACTORY_WS_METHODS.taskChanges]: AuthFilesystemReadScope,
   [FACTORY_WS_METHODS.reports]: AuthOrchestrationReadScope,
+  [FACTORY_WS_METHODS.benchOptions]: AuthOrchestrationReadScope,
+  [FACTORY_WS_METHODS.benchList]: AuthOrchestrationReadScope,
+  [FACTORY_WS_METHODS.benchDetail]: AuthOrchestrationReadScope,
 } as const satisfies Readonly<Record<WsRpcMethod, AuthEnvironmentScope>>;
 
 export function requiredScopeForRpcMethod(method: string): AuthEnvironmentScope {
