@@ -1,13 +1,24 @@
-import { FactoryOwnerReason } from "@t3tools/contracts";
+import {
+  FactoryEvidenceKind,
+  FactoryOwnerReason,
+  FactoryRisk,
+  FactoryTaskType,
+  type FactoryTaskClass,
+} from "@t3tools/contracts";
 import * as Schema from "effect/Schema";
 
 import { KNOWLEDGE_SAVE_TEXT } from "../knowledge.ts";
-import type { FrozenDefinition, FrozenStage } from "./frozen.ts";
+import type { EvidenceRule, FrozenDefinition, FrozenStage } from "./frozen.ts";
 import type { ReviewComment, RunSetup, StageRecord } from "./FactoryStepPort.ts";
 
 /** What a stage or fixer keeps for the project's next agents (D55); its topic replaces an entry. */
 const KnowledgeSaved = Schema.optional(
   Schema.Array(Schema.Struct({ topic: Schema.String, text: Schema.String })),
+);
+
+/** The task's type and initial risk, given by the first stage that runs (D41). */
+const Classification = Schema.optional(
+  Schema.NullOr(Schema.Struct({ type: FactoryTaskType, risk: FactoryRisk, reason: Schema.String })),
 );
 
 /** What every agent stage returns (factory-format 4.2). */
@@ -28,8 +39,144 @@ export const AgentStageResult = Schema.Struct({
   /** Judgement calls the agent made on its own, for the pull request (D39). */
   decisions: Schema.optional(Schema.Array(Schema.String)),
   knowledge: KnowledgeSaved,
+  classification: Classification,
 });
 export type AgentStageResult = typeof AgentStageResult.Type;
+
+/**
+ * What a verifier stage returns (D41). `outcome` is whether the check ran; each criterion's
+ * verdict is what the check observed: "pass" when the criterion holds on this commit.
+ */
+export const VerifierResult = Schema.Struct({
+  outcome: Schema.Literals(["pass", "fail", "blocked"]),
+  summary: Schema.String,
+  /** The saved check: how to run it and, per criterion, what passing looks like. */
+  check: Schema.String,
+  criteria: Schema.Array(
+    Schema.Struct({
+      id: Schema.String,
+      verdict: Schema.Literals(["pass", "fail", "not-verified"]),
+      /** How it was checked, in a few words: "browser walk", "request and response". */
+      method: Schema.String,
+      evidence: Schema.String,
+    }),
+  ),
+  /** Every file the run left in the evidence folder, by its name there. */
+  evidence: Schema.Array(
+    Schema.Struct({
+      file: Schema.String,
+      kind: FactoryEvidenceKind,
+      criterion: Schema.NullOr(Schema.String),
+      note: Schema.String,
+    }),
+  ),
+  findings: Schema.Array(Schema.String),
+  question: Schema.NullOr(Schema.String),
+  ownerReason: Schema.optional(Schema.NullOr(FactoryOwnerReason)),
+  decisions: Schema.optional(Schema.Array(Schema.String)),
+  knowledge: KnowledgeSaved,
+  classification: Classification,
+});
+export type VerifierResult = typeof VerifierResult.Type;
+
+const CLASSIFY_TEXT = [
+  "This task has no type yet. Classify it in `classification`:",
+  '- type: "bug" (something that worked or should work is broken), "feature" (new behaviour), "refactor" (same behaviour, better code), "docs" (documentation only) or "config" (settings, build or deploy files only).',
+  '- risk: "low", "medium" or "high", by what a mistake would break and how hard it would be to undo.',
+  "- reason: one plain sentence.",
+].join("\n");
+
+const policyText = (rules: ReadonlyArray<EvidenceRule>) =>
+  rules.length === 0
+    ? "The project has no evidence policy: pick the evidence that best shows each criterion as its user meets it."
+    : [
+        "The project's evidence policy. Each rule says what evidence a kind of change needs; meet every rule that applies:",
+        ...rules.map((rule) => `- ${rule.when}: ${rule.needs.join(", ")}.`),
+      ].join("\n");
+
+/** The verifier's brief (D41): the task alone, never another stage's reasoning. */
+export function verifierBrief(input: {
+  readonly definition: FrozenDefinition;
+  readonly setup: RunSetup;
+  readonly stage: FrozenStage;
+  readonly phase: "before" | "after";
+  readonly type: FactoryTaskClass["type"] | null;
+  readonly commit: string;
+  readonly folder: string;
+  /** The check the run before the change saved; null when there was none. */
+  readonly savedCheck: string | null;
+  readonly sendBack: SendBack | null;
+  readonly instanceNote: string | null;
+  readonly knowledge: string | null;
+  readonly files?: ReadonlyArray<{
+    readonly name: string;
+    readonly mimeType: string;
+    readonly path: string;
+  }>;
+  readonly ownerGate: boolean;
+  readonly learns: boolean;
+}): string {
+  const { setup } = input;
+  const parts: Array<string> = [];
+  if (input.instanceNote !== null) {
+    parts.push(section("What this instance offers you", input.instanceNote));
+  }
+  if (input.knowledge !== null) parts.push(section(KNOWLEDGE_HEADING, input.knowledge));
+  for (const file of setup.context) parts.push(section(file.path, file.text));
+  parts.push(
+    section(
+      `Task ${setup.key}: ${setup.title}`,
+      [
+        setup.description.length === 0 ? "(no description)" : setup.description,
+        ...(setup.criteria.length === 0
+          ? []
+          : ["", "Acceptance criteria:", ...setup.criteria.map((c) => `- ${c.id}: ${c.text}`)]),
+        "",
+        `Type: ${input.type ?? "not classified yet"}`,
+      ].join("\n"),
+    ),
+  );
+  if (input.files !== undefined && input.files.length > 0) {
+    parts.push(
+      section(
+        "Files attached to the task",
+        input.files.map((file) => `- ${file.name} (${file.mimeType}): ${file.path}`).join("\n"),
+      ),
+    );
+  }
+  if (input.savedCheck !== null) parts.push(section("The saved check", input.savedCheck));
+  if (input.sendBack !== null && input.sendBack.kind !== "result") {
+    parts.push(section("Sent back", sendBackText(input.sendBack)));
+  }
+  const goal =
+    input.phase === "before"
+      ? input.type === "bug"
+        ? 'This run is before any fix: reproduce the bug. Write the check, run it, and watch it fail. A bug you cannot reproduce is reported as it is: each criterion that holds is "pass", with the evidence that shows it.'
+        : 'This run is before the change: write the check and run it now. It should fail, since the change is not made yet. A criterion that already holds is "pass", with its evidence: the task may rest on a wrong premise.'
+      : input.savedCheck === null
+        ? "This run is after the change, and no check was saved before it: write the check, then run it."
+        : "This run is after the change: run the saved check exactly as written, on this commit. Do not change it to make it pass.";
+  parts.push(
+    section(
+      "Your job",
+      [
+        `You are the verifier of this task, at commit ${input.commit}. You did not make the change and you are given no one's reasoning about it: meet the change as its user does and report only what you observed.`,
+        goal,
+        "Run the change by whatever this project is: a browser walk with a recording and screenshots for a page, a request and its response for an API, a command's output and exit code for a command or library, the rows or files a job leaves, the project's own test reports. Use this project's knowledge, its guides and the tools the instance offers to start it.",
+        `Save every piece of evidence as a file in ${input.folder} and list each one in \`evidence\` by its file name there, with its kind, the criterion it bears on and one line on what it shows. A screenshot of a loading screen or an empty page is not evidence.`,
+        'For each acceptance criterion give a verdict: "pass" when you saw it hold on this commit, "fail" when you saw it not hold, "not-verified" when you could not check it. Each "pass" or "fail" needs a file in `evidence` for that criterion; without one it counts as not verified. Say in `method` how you checked it, in a few words.',
+        "Put the check in `check`: the steps to run it and, per criterion, what passing looks like, so the same check can run again on a later commit.",
+        'Return outcome "pass" when the check ran, whatever it observed, and "fail" only when you could not run it at all, saying why. Never change the project\'s files and never commit.',
+        policyText(input.definition.evidence ?? []),
+        OWNER_REASON_TEXT,
+        ...(input.ownerGate ? [GATE_TEXT, DECISIONS_TEXT] : []),
+        ...(input.type === null ? [CLASSIFY_TEXT] : []),
+        ...(input.learns ? [KNOWLEDGE_SAVE_TEXT] : []),
+      ].join("\n"),
+    ),
+  );
+  return parts.join("\n");
+}
 
 /** What a fixer turn returns (D37). */
 export const FixerResult = Schema.Struct({
@@ -147,6 +294,8 @@ export function buildBrief(input: {
   readonly knowledge?: string | null;
   /** The stage may save knowledge with its result (D55). */
   readonly learns?: boolean;
+  /** The task has no type yet, so this stage gives one (D41). */
+  readonly classify?: boolean;
 }): string {
   const { setup, stage } = input;
   const parts: Array<string> = [];
@@ -204,6 +353,11 @@ export function buildBrief(input: {
         OWNER_REASON_TEXT,
         ...(input.ownerGate === true ? [GATE_TEXT, DECISIONS_TEXT] : []),
         ...(input.learns === true ? [KNOWLEDGE_SAVE_TEXT] : []),
+        ...(input.classify === true ? [CLASSIFY_TEXT] : []),
+        // A stage that judges every criterion holds the verifier's evidence to the policy (D42).
+        ...(stage.criteria === "required" && input.definition.evidence !== undefined
+          ? [policyText(input.definition.evidence)]
+          : []),
         stage.criteria === "required"
           ? `Give a verdict with evidence for every acceptance criterion (${setup.criteria.map((c) => c.id).join(", ") || "none"}).`
           : "Give verdicts for the acceptance criteria you checked.",
@@ -297,15 +451,31 @@ export interface PreExistingCheck {
 export const machineResumeBrief = (cause: string) =>
   `Your last turn on this task was cut short by the machine (${cause}). The work so far is in the current folder. Carry on from where you stopped, then return your result.`;
 
+/** One criterion's row in the pull request's verification table (D41). */
+export interface ProofRow {
+  readonly id: string;
+  readonly text: string;
+  readonly verdict: "pass" | "fail" | "not-verified";
+  readonly method: string | null;
+  readonly commit: string | null;
+  /** The most telling image for the criterion, by the name the body embeds it under. */
+  readonly image: { readonly path: string; readonly name: string } | null;
+}
+
+const VERDICT_TEXT = { pass: "Pass", fail: "Fail", "not-verified": "Not verified" } as const;
+
 /** The pull request body built from the task (factory-format 3.6). */
 export function pullRequestBody(input: {
   readonly setup: RunSetup;
   readonly latest: { readonly [stage: string]: StageRecord };
   readonly decisions?: ReadonlyArray<{ readonly stage: string; readonly text: string }>;
   readonly preExisting?: ReadonlyArray<PreExistingCheck>;
+  /** The verifier's verdicts on the commit the pull request gets (D41). */
+  readonly proof?: ReadonlyArray<ProofRow>;
 }): string {
   const decisions = input.decisions ?? [];
   const preExisting = input.preExisting ?? [];
+  const proof = input.proof ?? [];
   const verdicts = new Map<string, string>();
   for (const record of Object.values(input.latest)) {
     for (const criterion of record.criteria) verdicts.set(criterion.id, criterion.verdict);
@@ -313,13 +483,32 @@ export function pullRequestBody(input: {
   const summaries = Object.values(input.latest)
     .filter((record) => record.summary.length > 0)
     .map((record) => `- **${record.stage}**: ${record.summary.split("\n")[0]}`);
+  const cell = (text: string) => text.replaceAll("|", "\\|").replaceAll("\n", " ");
+  const images = proof.filter((row) => row.image !== null);
   return [
     input.setup.description,
     "",
-    "## Acceptance criteria",
-    ...input.setup.criteria.map(
-      (c) => `- ${c.id}: ${c.text} (${verdicts.get(c.id) ?? "not verified"})`,
-    ),
+    ...(proof.length === 0
+      ? [
+          "## Acceptance criteria",
+          ...input.setup.criteria.map(
+            (c) => `- ${c.id}: ${c.text} (${verdicts.get(c.id) ?? "not verified"})`,
+          ),
+        ]
+      : [
+          "## Verification",
+          "Run by a verifier that did not make the change, on the commit shown.",
+          "",
+          "| Criterion | Verdict | How it was checked | Commit |",
+          "| --- | --- | --- | --- |",
+          ...proof.map(
+            (row) =>
+              `| ${row.id}: ${cell(row.text)} | ${VERDICT_TEXT[row.verdict]} | ${cell(row.method ?? "-")} | ${row.commit === null ? "-" : `\`${row.commit.slice(0, 12)}\``} |`,
+          ),
+          ...images.flatMap((row) => ["", `![${row.id}](./${row.image?.name ?? ""})`]),
+          "",
+          `Recordings, traces and logs are on task ${input.setup.key} in T3 Code.`,
+        ]),
     "",
     "## Stages",
     ...summaries,

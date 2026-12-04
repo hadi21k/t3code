@@ -94,6 +94,14 @@ export interface Turn {
   readonly decisions?: ReadonlyArray<string>;
   /** What the stage keeps for the project's next agents (D55). */
   readonly knowledge?: ReadonlyArray<{ readonly topic: string; readonly text: string }>;
+  /** A verifier's verdict per criterion (D41); AC1 follows the outcome when absent. */
+  readonly verdicts?: Record<string, "pass" | "fail" | "not-verified">;
+  /** Evidence files a verifier writes, as `name` or `name:AC1:screenshot`; listed but not written with `missing:`. */
+  readonly files?: ReadonlyArray<string>;
+  /** The task's type the stage gives (D41). */
+  readonly classify?: "bug" | "feature" | "refactor" | "docs" | "config";
+  /** The turn leaves changes in the worktree it does not commit. */
+  readonly uncommitted?: true;
   /** The turn dies under the agent with this detail, as a killed provider process does. */
   readonly dies?: string;
   /** The server cancels the turn, as a restart does. */
@@ -128,20 +136,47 @@ export interface Script {
   /** The coordinator's moves in order; past the end, the default next stage its brief names. */
   readonly coordinator?: Array<CoordinatorMove>;
   /** The workflow version the engine runs; the newest by default. */
-  readonly version?: 1 | 2 | 3 | 4 | 5;
+  readonly version?: 1 | 2 | 3 | 4 | 5 | 6;
   /** A sealed instance (D37): its cap is full access. */
   readonly sealed?: boolean;
   /** The fixer's results in order; past the end, it could not fix it. */
   readonly fixer?: Array<FixerResult>;
   /** The task's files as each stage launch gets them. */
   readonly files?: Pick<StageLaunch, "attachments" | "files">;
+  /** The type the owner gave the task before it started (D41). */
+  readonly ownerType?: "bug" | "feature" | "refactor" | "docs" | "config";
 }
+
+/** The default workflow with a verifier before and after the change (D41). */
+export const VERIFIED_SETUP: Record<string, string> = {
+  ...DEFAULT_SETUP,
+  "workflows/default.yaml": [
+    "start: reproduce",
+    "stages:",
+    "  reproduce:\n    kind: agent\n    title: Reproduce\n    agent: verifier\n    verify: before\n    criteria: required\n    next: [build]",
+    "  build:\n    kind: agent\n    title: Build\n    agent: builder\n    inputs: [reproduce, checks, verify, review]\n    next: [checks]",
+    "  checks:\n    kind: check\n    title: Checks\n    check: project\n    next: [verify, build]\n    onFail: build",
+    "  verify:\n    kind: agent\n    title: Verify\n    agent: verifier\n    verify: after\n    criteria: required\n    next: [review, build]\n    onFail: build",
+    "  review:\n    kind: agent\n    title: Review\n    agent: reviewer\n    interactionMode: plan\n    criteria: required\n    inputs: [verify]\n    next: [pr, build]\n    onFail: build",
+    "  pr:\n    kind: pr\n    title: Pull request\n    next: [build]",
+    "",
+  ].join("\n"),
+  "agents/verifier.md": AGENT("Runs the change as its user does."),
+  "evidence.yaml":
+    "rules:\n  - name: page\n    when: A change a person sees on a page\n    needs: [recording, screenshot]\n",
+};
 
 /** A provider instance that does not apply agent profiles, for a launch that must be refused. */
 export const NO_PROFILES = "noProfiles";
 
+/** The task worktree's commits as a test plays them: how many, and whether changes wait. */
+export interface Heads {
+  count: number;
+  dirty: boolean;
+}
+
 /** Agents the test scripts: each turn answers at once with the next outcome for its stage. */
-const scriptedAgents = (script: Script) => {
+const scriptedAgents = (script: Script, heads: Heads) => {
   const started: Array<Parameters<WorkflowAgents["Service"]["start"]>[0]> = [];
   /** Each thread's worktree, from the launch that made it. */
   const worktreeOf = new Map<string, string>();
@@ -229,7 +264,55 @@ const scriptedAgents = (script: Script) => {
           });
         }
         const outcome = scripted.outcome ?? "pass";
+        // The engine's own record of commits: a Build turn commits, unless it leaves its changes.
+        if (stage === "build" && outcome === "pass") {
+          if (scripted.uncommitted === true) heads.dirty = true;
+          else heads.count += 1;
+        }
+        const classification =
+          scripted.classify === undefined
+            ? {}
+            : {
+                classification: {
+                  type: scripted.classify,
+                  risk: "low",
+                  reason: `It is a ${scripted.classify}.`,
+                },
+              };
+        const folder = /Save every piece of evidence as a file in (\S+) and/.exec(prompt)?.[1];
+        if (folder !== undefined) {
+          const verdicts = scripted.verdicts ?? {
+            AC1: outcome === "pass" ? "pass" : "fail",
+          };
+          const files = (scripted.files ?? ["ac1.png:AC1:screenshot"]).map((entry) => {
+            const [name = "", criterion = null, kind = "screenshot"] = entry.split(":");
+            const missing = name.startsWith("missing");
+            if (!missing) NodeFS.writeFileSync(`${folder}/${name}`, `evidence ${name}`);
+            return { file: name, kind, criterion, note: `What ${name} shows` };
+          });
+          return Effect.succeed<AgentResult>({
+            ending: "completed",
+            detail: "",
+            reply: "",
+            output: {
+              outcome,
+              summary: scripted.summary ?? `${stage} ${outcome}`,
+              check: "Open the export page and press Export; a CSV downloads.",
+              criteria: Object.entries(verdicts).map(([id, verdict]) => ({
+                id,
+                verdict,
+                method: "browser walk",
+                evidence: `${stage} saw ${verdict}`,
+              })),
+              evidence: files,
+              findings: [],
+              question: null,
+              ...classification,
+            } as never,
+          });
+        }
         const output = {
+          ...classification,
           outcome,
           summary: scripted.summary ?? `${stage} ${outcome}`,
           criteria: [
@@ -268,6 +351,8 @@ const testForge = () => {
     actions: Array<string>;
     /** The body as last opened or pushed. */
     body: string;
+    /** The images uploaded with the body (D41). */
+    images?: Array<string>;
   }> = [];
   /** Logins without write access to the repository. */
   const readers: Array<string> = [];
@@ -350,7 +435,8 @@ export const setup = Effect.fn("setup")(function* (files: Record<string, string>
     bytes: encoder.encode(text),
   }));
   const definition = freezeDefinition(factoryFiles);
-  const agents = scriptedAgents(script);
+  const heads: Heads = { count: 1, dirty: false };
+  const agents = scriptedAgents(script, heads);
   const forge = testForge();
   const approvedCommands = { hash: null as string | null };
   const checks = [...script.checks];
@@ -568,6 +654,77 @@ export const setup = Effect.fn("setup")(function* (files: Record<string, string>
           Effect.sync(() => {
             containerCalls.push("pause");
           }),
+        taskClass: (p) => runs.taskClass(FactoryTaskId.make(p.taskId)).pipe(Effect.orDie),
+        classify: (p, runId, step, input) =>
+          runs
+            .classify(FactoryTaskId.make(p.taskId), runId, input, `run:${runId}:${step}`)
+            .pipe(Effect.orDie),
+        head: () => Effect.sync(() => ({ commit: `c${heads.count}`, dirty: heads.dirty })),
+        commitWork: () =>
+          Effect.sync(() => {
+            heads.count += 1;
+            heads.dirty = false;
+            return `c${heads.count}`;
+          }),
+        evidenceFolder: (_p, runId, step) =>
+          Effect.sync(() => {
+            const folder = `${home}/evidence/${runId}/${step}`;
+            NodeFS.mkdirSync(folder, { recursive: true });
+            return folder;
+          }),
+        keepEvidence: (p, runId, step, input) =>
+          Effect.gen(function* () {
+            const present = input.items.filter((item) =>
+              NodeFS.existsSync(`${input.folder}/${item.file}`),
+            );
+            const verdictOf = new Map(input.verdicts.map((entry) => [entry.id, entry]));
+            yield* runs
+              .insertEvidence(
+                FactoryTaskId.make(p.taskId),
+                runId,
+                present.map((item, index) => ({
+                  id: `${runId}:${step}:${index}`,
+                  stepName: step,
+                  stage: input.stage,
+                  agent: input.agent,
+                  phase: input.phase,
+                  commit: input.commit,
+                  kind: item.kind,
+                  file: `${input.folder}/${item.file}`,
+                  name: item.file,
+                  criterion: item.criterion,
+                  verdict:
+                    item.criterion === null
+                      ? null
+                      : (verdictOf.get(item.criterion)?.verdict ?? null),
+                  method: null,
+                  note: item.note,
+                  threadId: input.threadId,
+                })),
+                {
+                  kind: "evidence.kept",
+                  actor: "agent",
+                  data: { stage: input.stage, phase: input.phase, commit: input.commit },
+                  dedupeKey: `run:${runId}:${step}`,
+                },
+              )
+              .pipe(Effect.orDie);
+            return present.map((item) => ({
+              criterion: item.criterion,
+              kind: item.kind,
+              path: `${input.folder}/${item.file}`,
+              name: item.file,
+            }));
+          }),
+        markStale: (p, runId, commit) =>
+          runs.markStale(FactoryTaskId.make(p.taskId), runId, commit).pipe(Effect.orDie),
+        describePullRequest: (_p, pullRequest, body, images) =>
+          Effect.sync(() => {
+            const found = forge.pullRequests.find((pr) => pr.url === pullRequest.url);
+            if (found === undefined) return;
+            found.body = body;
+            found.images = images.map((image) => image.name);
+          }),
       });
     }),
   ).pipe(Layer.provide(stores));
@@ -586,7 +743,7 @@ export const setup = Effect.fn("setup")(function* (files: Record<string, string>
     Effect.gen(function* () {
       const built = yield* Layer.build(port);
       const engine = WorkflowEngine.layer([
-        factoryTask(Context.get(built, FactoryStepPort), script.version ?? 5),
+        factoryTask(Context.get(built, FactoryStepPort), script.version ?? 6),
       ]).pipe(
         Layer.provide(Layer.succeed(WorkflowAgents, agents.service)),
         Layer.provide(Layer.succeed(WorkflowForge, unavailable)),
@@ -611,6 +768,9 @@ export const setup = Effect.fn("setup")(function* (files: Record<string, string>
     yield* sql`INSERT OR IGNORE INTO factory_projects (project_id, task_prefix, created_at, updated_at) VALUES ('project-1', 'SF', ${at}, ${at})`;
     yield* sql`INSERT OR IGNORE INTO factory_definition_versions (project_id, hash, ordinal, format, dirty, content_json, commands_hash, created_at) VALUES ('project-1', ${definition.hash}, 1, 1, 0, '{}', ${definition.commandsHash}, ${at})`;
     yield* sql`INSERT INTO factory_tasks (task_id, project_id, number, title, description, priority, repository, base_branch, state, ready_at, created_at, updated_at) VALUES ('task-1', 'project-1', 1, 'Export as CSV', '', 'normal', 'shop', 'main', 'ready', ${at}, ${at}, ${at})`;
+    if (script.ownerType !== undefined) {
+      yield* sql`UPDATE factory_tasks SET task_type = ${script.ownerType}, task_type_by = 'owner', task_type_reason = '' WHERE task_id = 'task-1'`;
+    }
     const started = Option.getOrThrow(
       yield* runs.startTask(
         FactoryTaskId.make("task-1"),

@@ -31,6 +31,7 @@ it.effect(
           "005_FactoryRunRecord",
           "006_FactoryOutbound",
           "007_FactoryAnyProject",
+          "008_FactoryEvidence",
         ]);
         assert.deepStrictEqual(yield* ensureFactorySchema(), []);
         const columns = yield* sql<{ readonly name: string }>`

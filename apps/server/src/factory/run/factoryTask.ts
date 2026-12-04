@@ -2,6 +2,7 @@ import {
   FACTORY_OWNER_REASONS,
   type FactoryOwnerReason,
   type FactoryStopReason,
+  type FactoryTaskClass,
 } from "@t3tools/contracts";
 import type * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
@@ -27,8 +28,11 @@ import {
   fixerBrief,
   machineResumeBrief,
   type PreExistingCheck,
+  type ProofRow,
   pullRequestBody,
   type SendBack,
+  VerifierResult,
+  verifierBrief,
 } from "./brief.ts";
 import {
   allowedMovesOf,
@@ -47,6 +51,7 @@ import {
   type FactoryEventWrite,
   FactoryRunPayload,
   type FactoryStepPort,
+  type KeptEvidence,
   type PullRequestLook,
   type PullRequestOpened,
   type RunSetup,
@@ -107,7 +112,26 @@ interface Position {
   readonly preExisting: Array<PreExistingCheck>;
   /** The cause the last fixer turn found and fixed. */
   fixerFound: string | null;
+  /** The task's type and risk as the run last read them (D41). */
+  taskClass: FactoryTaskClass | null;
+  /** The commit each proof stage last passed on (D41): checks and stages judging every criterion. */
+  readonly proof: Map<string, string>;
+  /** The check the verifier saved, which every later run of it repeats. */
+  savedCheck: string | null;
+  /** Each verifier stage's kept evidence from its latest run. */
+  readonly evidence: Map<string, ReadonlyArray<KeptEvidence>>;
 }
+
+/** A task type whose change gets one check after it and none before (D41). */
+const CHECKED_AFTER_ONLY = new Set(["docs", "config"]);
+
+/**
+ * A stage whose pass proves the change: a check, or an agent stage that judges every criterion,
+ * except the verifier's run before the change. Its pass counts only for its commit (D41).
+ */
+const provesChange = (stage: FrozenStage) =>
+  stage.kind === "check" ||
+  (stage.kind === "agent" && stage.criteria === "required" && stage.verify !== "before");
 
 /** The owner-only reason a stop names, or null when it names none (D39). */
 const ownerReasonOf = (value: unknown): FactoryOwnerReason | null =>
@@ -120,16 +144,19 @@ const bump = (map: Map<string, number>, key: string) => {
 };
 
 /**
- * The factory run. Version 5 hands every stage its project's knowledge and keeps what stages and
- * fixers save to it (D55); version 4 reaches the owner only for an owner-only reason and retries what the
- * machine cut short (D39); version 3 runs sealed checks unapproved and sends a spent budget to the
- * fixer (D37); version 2 asks the coordinator each move (F-13); version 1 takes the default path.
+ * The factory run; older versions stay for runs started under them. 6: verifier and evidence per
+ * commit (D41). 5: project knowledge (D55). 4: the owner-only exit (D39). 3: sealed checks and the
+ * fixer (D37). 2: the coordinator (F-13). 1: the default path.
  */
-export const factoryTask = (port: FactoryStepPort["Service"], version: 1 | 2 | 3 | 4 | 5 = 5) => {
+export const factoryTask = (
+  port: FactoryStepPort["Service"],
+  version: 1 | 2 | 3 | 4 | 5 | 6 = 6,
+) => {
   const coordinated = version >= 2;
   const sealedRuns = version >= 3;
   const gated = version >= 4;
   const learns = version >= 5;
+  const verifies = version >= 6;
 
   /** Keeps what a stage or fixer saved for the next agents, once per turn (D55). */
   const keepKnowledge = (
@@ -498,6 +525,89 @@ export const factoryTask = (port: FactoryStepPort["Service"], version: 1 | 2 | 3
     }
   });
 
+  /**
+   * Keeps a verifier run's evidence on the data volume and judges its record by it (D41): a
+   * verdict with no file behind it counts as not verified, and after the change any criterion
+   * seen failing fails the stage, whatever the verifier's own outcome says.
+   */
+  const keepVerification = Effect.fn("factory.keepVerification")(function* (
+    p: FactoryRunPayload,
+    runId: string,
+    stage: FrozenStage,
+    phase: "before" | "after",
+    n: number,
+    pos: Position,
+    record: StageRecord,
+    setup: RunSetup,
+    run: { readonly commit: string; readonly folder: string },
+  ) {
+    const output = record.output as VerifierResult;
+    const name = `evidence:${stage.name}:${n}`;
+    const kept = yield* step(
+      name,
+      { returns: json<ReadonlyArray<KeptEvidence>>() },
+      port.keepEvidence(p, runId, name, {
+        stage: stage.name,
+        agent: stage.agent,
+        phase,
+        commit: run.commit,
+        folder: run.folder,
+        threadId: record.threadId,
+        check: output.check,
+        items: output.evidence,
+        verdicts: output.criteria.map(({ id, verdict, method }) => ({ id, verdict, method })),
+      }),
+    );
+    pos.evidence.set(stage.name, kept);
+    // The before run's check is the one every later run repeats; with none, the first after run's.
+    if (output.check.trim().length > 0 && (phase === "before" || pos.savedCheck === null)) {
+      pos.savedCheck = output.check;
+    }
+    const backed = new Set(
+      kept.filter((item) => item.kind !== "check").map((item) => item.criterion),
+    );
+    const short = run.commit.slice(0, 12);
+    const criteria = output.criteria.map((criterion) =>
+      criterion.verdict !== "not-verified" && !backed.has(criterion.id)
+        ? {
+            id: criterion.id,
+            verdict: "not-verified" as const,
+            evidence: `Said ${criterion.verdict} with no evidence file behind it: ${criterion.evidence}`,
+          }
+        : {
+            id: criterion.id,
+            verdict: criterion.verdict,
+            evidence: `${criterion.method}: ${criterion.evidence} (commit ${short})`,
+          },
+    );
+    const checked = setup.criteria.length > 0;
+    const nothingChecked =
+      checked && criteria.every((criterion) => criterion.verdict === "not-verified");
+    const failing = criteria.filter((criterion) => criterion.verdict === "fail");
+    const outcome =
+      record.outcome !== "pass"
+        ? record.outcome
+        : nothingChecked || (phase === "after" && failing.length > 0)
+          ? "fail"
+          : "pass";
+    return {
+      ...record,
+      outcome,
+      summary: `${record.summary} (commit ${short})`,
+      criteria,
+      findings: [
+        ...record.findings,
+        ...(nothingChecked && record.outcome === "pass"
+          ? ["The verifier proved no criterion: every verdict lacks an evidence file."]
+          : []),
+        ...(phase === "after"
+          ? failing.map((criterion) => `${criterion.id} failed: ${criterion.evidence}`)
+          : []),
+      ],
+      output: { ...output, verifiedCommit: run.commit },
+    } satisfies StageRecord;
+  });
+
   const runAgentStage = Effect.fn("factory.agentStage")(function* (
     p: FactoryRunPayload,
     runId: string,
@@ -507,7 +617,41 @@ export const factoryTask = (port: FactoryStepPort["Service"], version: 1 | 2 | 3
     n: number,
     pos: Position,
   ) {
-    const continuing = stage.session === "continue" ? pos.threads.get(stage.name) : undefined;
+    const verifying = verifies && stage.verify !== undefined ? stage.verify : null;
+    if (verifying !== null) {
+      // The owner may have changed the type since the run read it.
+      pos.taskClass = yield* step(
+        `class:${stage.name}:${n}`,
+        { returns: json<FactoryTaskClass | null>() },
+        port.taskClass(p),
+      );
+      const type = pos.taskClass?.type;
+      if (verifying === "before" && type !== undefined && CHECKED_AFTER_ONLY.has(type)) {
+        const skipped: StageRecord = {
+          stage: stage.name,
+          kind: "agent",
+          iteration: n,
+          outcome: "pass",
+          summary: `A ${type} change gets one check after it, so nothing runs before it.`,
+          findings: [],
+          criteria: [],
+          question: null,
+          threadId: null,
+          requestedRuntimeMode: null,
+          runtimeMode: null,
+          output: { skipped: true },
+        };
+        yield* step(
+          `result:${stage.name}:${n}`,
+          { returns: nothing },
+          port.recordStage(p, runId, `result:${stage.name}:${n}`, skipped),
+        );
+        return skipped;
+      }
+    }
+    // A verifier starts fresh every time: it never sees an earlier turn's reasoning (D41).
+    const continuing =
+      verifying === null && stage.session === "continue" ? pos.threads.get(stage.name) : undefined;
     const launch = yield* step(
       `launch:${stage.name}:${n}`,
       { returns: json<StageLaunch>() },
@@ -551,29 +695,65 @@ export const factoryTask = (port: FactoryStepPort["Service"], version: 1 | 2 | 3
     }
     const worktree = yield* worktreeOf(p, setup, pos);
     yield* isolate(p, runId, stage.name, "agent", worktree, setup);
+    let verifyRun: { readonly commit: string; readonly folder: string } | null = null;
+    if (verifying !== null) {
+      const head = yield* step(
+        `head:${stage.name}:${n}`,
+        { returns: json<{ readonly commit: string; readonly dirty: boolean }>() },
+        port.head(worktree),
+      );
+      const folder = yield* step(
+        `evidence-folder:${stage.name}:${n}`,
+        { returns: Schema.String },
+        port.evidenceFolder(p, runId, `${stage.name}-${n}`),
+      );
+      verifyRun = { commit: head.commit, folder };
+    }
     const briefFor = (onThread: boolean) =>
-      buildBrief({
-        definition,
-        setup,
-        stage,
-        latest: pos.latest,
-        sendBack: pos.sendBack,
-        continuing: onThread,
-        note: pos.note,
-        instanceNote: launch.instanceNote ?? null,
-        ...(launch.files === undefined ? {} : { files: launch.files }),
-        readOnly: launch.interactionMode === "plan",
-        ownerGate: gated,
-        knowledge: launch.knowledge ?? null,
-        learns,
-      });
+      verifyRun !== null && verifying !== null
+        ? verifierBrief({
+            definition,
+            setup,
+            stage,
+            phase: verifying,
+            type: pos.taskClass?.type ?? null,
+            commit: verifyRun.commit,
+            folder: verifyRun.folder,
+            savedCheck: verifying === "after" ? pos.savedCheck : null,
+            sendBack: pos.sendBack,
+            instanceNote: launch.instanceNote ?? null,
+            knowledge: launch.knowledge ?? null,
+            ...(launch.files === undefined ? {} : { files: launch.files }),
+            ownerGate: gated,
+            learns,
+          })
+        : buildBrief({
+            definition,
+            setup,
+            stage,
+            latest: pos.latest,
+            sendBack: pos.sendBack,
+            continuing: onThread,
+            note: pos.note,
+            instanceNote: launch.instanceNote ?? null,
+            ...(launch.files === undefined ? {} : { files: launch.files }),
+            readOnly: launch.interactionMode === "plan",
+            ownerGate: gated,
+            knowledge: launch.knowledge ?? null,
+            learns,
+            classify: verifies && pos.taskClass === null,
+          });
     const brief = briefFor(continuing !== undefined);
     // A new thread, when the stage's own one is dropped, needs the whole task again.
     const newThreadBrief = continuing === undefined ? brief : briefFor(false);
     pos.note = null;
+    // Both schemas share the fields a stage record reads; the verifier's extras are read below.
+    const returns = (
+      verifyRun === null ? AgentStageResult : VerifierResult
+    ) as typeof AgentStageResult;
     const options = (thread: string | undefined, text: string) => ({
       brief: text,
-      returns: AgentStageResult,
+      returns,
       timeout: duration(launch.timeout),
       ...(thread !== undefined
         ? { thread: { threadId: thread } }
@@ -736,6 +916,19 @@ export const factoryTask = (port: FactoryStepPort["Service"], version: 1 | 2 | 3
               ? brief
               : machineResumeBrief(tried.reason);
       }
+    }
+    if (verifyRun !== null && verifying !== null && record.output !== null) {
+      record = yield* keepVerification(
+        p,
+        runId,
+        stage,
+        verifying,
+        n,
+        pos,
+        record,
+        setup,
+        verifyRun,
+      );
     }
     yield* step(
       `result:${stage.name}:${n}`,
@@ -1031,6 +1224,87 @@ export const factoryTask = (port: FactoryStepPort["Service"], version: 1 | 2 | 3
     return record;
   });
 
+  /**
+   * Nothing reaches the pull request on stale proof (D41): work left uncommitted is committed
+   * first, then every proof stage must have passed on that head. Otherwise the task's older
+   * evidence is marked stale and the run goes back to the first proof stage to run again.
+   */
+  const freshProof = Effect.fn("factory.freshProof")(function* (
+    p: FactoryRunPayload,
+    runId: string,
+    definition: FrozenDefinition,
+    setup: RunSetup,
+    pos: Position,
+    n: number,
+  ) {
+    const worktree = pos.worktree ?? "";
+    const head = yield* step(
+      `head:pr:${n}`,
+      { returns: json<{ readonly commit: string; readonly dirty: boolean }>() },
+      port.head(worktree),
+    );
+    const commit = head.dirty
+      ? yield* step(
+          `commit-work:pr:${n}`,
+          { returns: Schema.String },
+          port.commitWork(worktree, `${setup.key} ${setup.title}`),
+        )
+      : head.commit;
+    const stale = definition.stages.filter((stage) => {
+      const proved = pos.proof.get(stage.name);
+      return proved !== undefined && proved !== commit;
+    });
+    if (stale.length === 0) return null;
+    const marked = yield* step(
+      `stale:pr:${n}`,
+      { returns: Schema.Number },
+      port.markStale(p, runId, commit),
+    );
+    for (const stage of stale) pos.proof.delete(stage.name);
+    const first = stale[0]!;
+    yield* event(p, runId, `ev:stale:pr:${n}`, {
+      kind: "evidence.stale",
+      actor: "factory",
+      data: {
+        commit,
+        marked,
+        stages: stale.map((stage) => stage.name),
+        titles: stale.map((stage) => stage.title),
+        stage: first.name,
+        title: first.title,
+      },
+    });
+    return first.name;
+  });
+
+  /** The pull request's table: the latest after-change verdicts, with their commit (D41). */
+  const proofRows = (
+    definition: FrozenDefinition,
+    setup: RunSetup,
+    pos: Position,
+  ): ReadonlyArray<ProofRow> => {
+    const verifier = definition.stages
+      .filter((stage) => stage.verify === "after" && pos.latest[stage.name] !== undefined)
+      .at(-1);
+    const record = verifier === undefined ? undefined : pos.latest[verifier.name];
+    if (verifier === undefined || record === undefined) return [];
+    const output = record.output as (VerifierResult & { readonly verifiedCommit?: string }) | null;
+    const kept = pos.evidence.get(verifier.name) ?? [];
+    return setup.criteria.map((criterion) => {
+      const verdict = record.criteria.find((entry) => entry.id === criterion.id);
+      const image =
+        kept.find((item) => item.criterion === criterion.id && item.kind === "screenshot") ?? null;
+      return {
+        id: criterion.id,
+        text: criterion.text,
+        verdict: verdict?.verdict ?? "not-verified",
+        method: output?.criteria.find((entry) => entry.id === criterion.id)?.method ?? null,
+        commit: output?.verifiedCommit ?? null,
+        image: image === null ? null : { path: image.path, name: image.name },
+      };
+    });
+  };
+
   const body = Effect.fn("factory.run")(function* (
     port_: FactoryStepPort["Service"],
     p: FactoryRunPayload,
@@ -1073,7 +1347,18 @@ export const factoryTask = (port: FactoryStepPort["Service"], version: 1 | 2 | 3
       decisions: [],
       preExisting: [],
       fixerFound: null,
+      taskClass: null,
+      proof: new Map(),
+      savedCheck: null,
+      evidence: new Map(),
     };
+    if (verifies) {
+      pos.taskClass = yield* step(
+        "class",
+        { returns: json<FactoryTaskClass | null>() },
+        port_.taskClass(p),
+      );
+    }
     const next = (situation: Situation, happened: CoordinatorEvent) =>
       decide(p, run.id, definition, setup, pos, situation, happened);
     pos.stage = yield* next({ after: null, failed: false }, { kind: "started" });
@@ -1134,6 +1419,14 @@ export const factoryTask = (port: FactoryStepPort["Service"], version: 1 | 2 | 3
           continue;
         }
         case "pr": {
+          if (verifies && pos.worktree !== null) {
+            const back = yield* freshProof(p, run.id, definition, setup, pos, n);
+            if (back !== null) {
+              pos.sendBack = null;
+              pos.stage = back;
+              continue;
+            }
+          }
           const opened = yield* within(
             FACTORY_POOL,
             { limit: setup.poolSize },
@@ -1151,11 +1444,32 @@ export const factoryTask = (port: FactoryStepPort["Service"], version: 1 | 2 | 3
                   latest: pos.latest,
                   decisions: pos.decisions,
                   preExisting: pos.preExisting,
+                  ...(verifies ? { proof: proofRows(definition, setup, pos) } : {}),
                 }),
                 draft: stage.draft,
               }),
             ),
           );
+          const proof = verifies ? proofRows(definition, setup, pos) : [];
+          if (proof.length > 0) {
+            // Every push gets the table of the commit it carries, with its images uploaded.
+            yield* step(
+              `pr:describe:${n}`,
+              { returns: nothing },
+              port_.describePullRequest(
+                p,
+                opened,
+                pullRequestBody({
+                  setup,
+                  latest: pos.latest,
+                  decisions: pos.decisions,
+                  preExisting: pos.preExisting,
+                  proof,
+                }),
+                proof.flatMap((row) => (row.image === null ? [] : [row.image])),
+              ),
+            );
+          }
           if (pos.pullRequest === null) {
             yield* subject(opened.url);
             yield* event(p, run.id, `ev:pr:opened:${n}`, {
@@ -1295,6 +1609,62 @@ export const factoryTask = (port: FactoryStepPort["Service"], version: 1 | 2 | 3
           threadId: record.threadId,
         },
       });
+
+      if (verifies && record.kind === "agent" && pos.taskClass === null) {
+        const given = (record.output as Pick<AgentStageResult, "classification"> | null)
+          ?.classification;
+        if (given !== undefined && given !== null) {
+          pos.taskClass = yield* step(
+            `classify:${stage.name}:${n}`,
+            { returns: json<FactoryTaskClass>() },
+            port_.classify(p, run.id, `classify:${stage.name}:${n}`, {
+              stage: stage.title,
+              ...given,
+            }),
+          );
+        }
+      }
+
+      if (verifies && record.outcome === "pass" && provesChange(stage) && pos.worktree !== null) {
+        // A verifier proves the commit it ran on; any other stage the head it passed on.
+        const verified = (record.output as { readonly verifiedCommit?: string } | null)
+          ?.verifiedCommit;
+        const commit =
+          verified ??
+          (yield* step(
+            `head:proof:${stage.name}:${n}`,
+            { returns: json<{ readonly commit: string; readonly dirty: boolean }>() },
+            port_.head(pos.worktree),
+          )).commit;
+        pos.proof.set(stage.name, commit);
+      }
+
+      const skippedRun = (record.output as { readonly skipped?: boolean } | null)?.skipped;
+      if (
+        verifies &&
+        stage.verify === "before" &&
+        record.outcome === "pass" &&
+        skippedRun !== true &&
+        setup.criteria.length > 0 &&
+        !record.criteria.some((criterion) => criterion.verdict === "fail")
+      ) {
+        // Nothing failed before the change: the bug is not there, or the feature already is.
+        const type = pos.taskClass?.type ?? "feature";
+        const reason = type === "bug" ? "cannot-reproduce" : "wrong-premise";
+        yield* event(p, run.id, `ev:premise:${stage.name}:${n}`, {
+          kind: "verify.premise",
+          actor: "factory",
+          data: {
+            stage: stage.name,
+            title: stage.title,
+            type,
+            reason,
+            summary: record.summary.split("\n")[0],
+            threadId: record.threadId,
+          },
+        });
+        return yield* stop(reason);
+      }
 
       if (record.outcome === "pass") {
         pos.sendBack = null;

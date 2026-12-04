@@ -1,6 +1,10 @@
 import {
   type AgentProfile,
   type ChatAttachment,
+  type FactoryEvidenceKind,
+  type FactoryRisk,
+  type FactoryTaskClass,
+  type FactoryTaskType,
   RuntimeMode,
   type ThreadToolOverrides,
 } from "@t3tools/contracts";
@@ -200,6 +204,42 @@ export interface RunEnd {
   readonly reason: string | undefined;
 }
 
+export interface WorktreeHead {
+  readonly commit: string;
+  readonly dirty: boolean;
+}
+
+/** What a verifier run hands over to be kept as evidence (D41). */
+export interface EvidenceInput {
+  readonly stage: string;
+  readonly agent: string | null;
+  readonly phase: "before" | "after";
+  readonly commit: string;
+  readonly folder: string;
+  readonly threadId: string | null;
+  readonly check: string;
+  readonly items: ReadonlyArray<{
+    readonly file: string;
+    readonly kind: FactoryEvidenceKind;
+    readonly criterion: string | null;
+    readonly note: string;
+  }>;
+  readonly verdicts: ReadonlyArray<{
+    readonly id: string;
+    readonly verdict: "pass" | "fail" | "not-verified";
+    readonly method: string;
+  }>;
+}
+
+/** A piece of evidence as kept: only files that exist are. */
+export interface KeptEvidence {
+  readonly criterion: string | null;
+  readonly kind: FactoryEvidenceKind | "check";
+  /** Where the data volume keeps it. */
+  readonly path: string;
+  readonly name: string;
+}
+
 type Op<A> = Effect.Effect<A, FactoryStepError>;
 
 /**
@@ -313,5 +353,41 @@ export class FactoryStepPort extends Context.Service<
     ) => Op<boolean>;
     /** Stops the task's container while the task waits on someone; its files stay. */
     readonly pause: (p: FactoryRunPayload) => Effect.Effect<void>;
+    /** The task's type and risk as they stand now: the owner's, else a stage's (D41). */
+    readonly taskClass: (p: FactoryRunPayload) => Op<FactoryTaskClass | null>;
+    /** Keeps a stage's classification unless the task has a type already; the class that stands. */
+    readonly classify: (
+      p: FactoryRunPayload,
+      runId: string,
+      step: string,
+      input: {
+        readonly stage: string;
+        readonly type: FactoryTaskType;
+        readonly risk: FactoryRisk;
+        readonly reason: string;
+      },
+    ) => Op<FactoryTaskClass>;
+    /** The worktree's head commit, and whether it holds changes not committed yet. */
+    readonly head: (worktree: string) => Op<WorktreeHead>;
+    /** Commits what the agents left uncommitted, by the task's commit identity; the new head. */
+    readonly commitWork: (worktree: string, message: string) => Op<string>;
+    /** An empty folder of the task's own, outside its worktree, for one verifier run's files. */
+    readonly evidenceFolder: (p: FactoryRunPayload, runId: string, step: string) => Op<string>;
+    /** Keeps a verifier run's files on the data volume with one record each (D41). */
+    readonly keepEvidence: (
+      p: FactoryRunPayload,
+      runId: string,
+      step: string,
+      input: EvidenceInput,
+    ) => Op<ReadonlyArray<KeptEvidence>>;
+    /** Marks the task's evidence from any other commit stale; how many records it marked. */
+    readonly markStale: (p: FactoryRunPayload, runId: string, commit: string) => Op<number>;
+    /** Writes the pull request's body again, with its images uploaded where the forge allows. */
+    readonly describePullRequest: (
+      p: FactoryRunPayload,
+      pullRequest: PullRequestOpened,
+      body: string,
+      images: ReadonlyArray<{ readonly path: string; readonly name: string }>,
+    ) => Op<void>;
   }
 >()("t3/factory/run/FactoryStepPort") {}
