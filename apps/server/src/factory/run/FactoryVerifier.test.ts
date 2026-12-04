@@ -34,11 +34,18 @@ it.effect(
             const runs = yield* FactoryRunStore.FactoryRunStore;
             assert.deepInclude(yield* runs.taskClass(TASK), { type: "bug", by: "agent" });
             const evidence = yield* runs.evidence(TASK);
+            // The run before the fix proves nothing about the commit the pull request carries.
             assert.deepStrictEqual(
-              evidence.map((item) => [item.phase, item.criterion, item.verdict, item.commit]),
+              evidence.map((item) => [
+                item.phase,
+                item.criterion,
+                item.verdict,
+                item.commit,
+                item.stale,
+              ]),
               [
-                ["before", "AC1", "fail", "c1"],
-                ["after", "AC1", "pass", "c2"],
+                ["before", "AC1", "fail", "c1", true],
+                ["after", "AC1", "pass", "c2", false],
               ],
             );
             const prompts = promptsOf(harness.agents.started);

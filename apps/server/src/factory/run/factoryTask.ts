@@ -1250,16 +1250,17 @@ export const factoryTask = (
           port.commitWork(worktree, `${setup.key} ${setup.title}`),
         )
       : head.commit;
-    const stale = definition.stages.filter((stage) => {
-      const proved = pos.proof.get(stage.name);
-      return proved !== undefined && proved !== commit;
-    });
-    if (stale.length === 0) return null;
+    // Whatever reran on the way here, evidence of any other commit no longer proves this one.
     const marked = yield* step(
       `stale:pr:${n}`,
       { returns: Schema.Number },
       port.markStale(p, runId, commit),
     );
+    const stale = definition.stages.filter((stage) => {
+      const proved = pos.proof.get(stage.name);
+      return proved !== undefined && proved !== commit;
+    });
+    if (stale.length === 0) return null;
     for (const stage of stale) pos.proof.delete(stage.name);
     const first = stale[0]!;
     yield* event(p, runId, `ev:stale:pr:${n}`, {

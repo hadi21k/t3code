@@ -53,6 +53,44 @@ export interface StageResult {
   readonly decisions?: ReadonlyArray<string>;
 }
 
+/**
+ * A verifier turn (D41): one command-output file per criterion in the folder its brief names.
+ * Before the change every criterion fails, unless `[replay:already-works]`; after it every
+ * criterion passes, unless `[replay:verify-fail]`. `[replay:type:<type>]` classifies the task.
+ */
+export function scriptedVerification(text: string, write: (path: string, body: string) => void) {
+  const ids = [...new Set([...text.matchAll(/^\s*-\s+(AC[\w.-]*):/gm)].map((match) => match[1]!))];
+  const folder = /Save every piece of evidence as a file in (\S+) and/.exec(text)?.[1];
+  const before = text.includes("This run is before");
+  const holds = before
+    ? text.includes("[replay:already-works]")
+    : !text.includes("[replay:verify-fail]");
+  const verdict = holds ? "pass" : "fail";
+  const evidence = ids.map((id) => {
+    const file = `${id.toLowerCase()}.txt`;
+    if (folder !== undefined) write(`${folder}/${file}`, `$ replay check ${id}\n${verdict}\n`);
+    return { file, kind: "command-output", criterion: id, note: `The replay check for ${id}.` };
+  });
+  const type = /\[replay:type:(bug|feature|refactor|docs|config)\]/.exec(text)?.[1] ?? "feature";
+  return {
+    outcome: "pass" as const,
+    summary: `Replay verifier ran the check ${before ? "before" : "after"} the change.`,
+    check: ids.map((id) => `- ${id}: run \`replay check ${id}\`; it prints pass.`).join("\n"),
+    criteria: ids.map((id) => ({
+      id,
+      verdict,
+      method: "command output",
+      evidence: `The replay check printed ${verdict}.`,
+    })),
+    evidence,
+    findings: [],
+    question: null,
+    ...(text.includes("This task has no type yet")
+      ? { classification: { type, risk: "low", reason: "Replay verifier classified it." } }
+      : {}),
+  };
+}
+
 /** The run's answer to a question that was not the owner's (D39). */
 const TOLD_TO_DECIDE = "This is not the owner's to answer.";
 
@@ -458,7 +496,9 @@ function runAgent(): void {
         ? scriptedMove(text)
         : isFixerBrief(text)
           ? scriptedFix(text, runShell(session.cwd))
-          : scriptedResult(text, notes);
+          : text.includes("You are the verifier of this task")
+            ? scriptedVerification(text, (file, body) => NodeFS.writeFileSync(file, body))
+            : scriptedResult(text, notes);
       if (session.mcp === undefined) {
         reply.push("No t3-code MCP server reached this session, so no result was submitted.");
       } else {
