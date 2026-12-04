@@ -100,6 +100,28 @@ it.effect("stores a launch's agent profile, also when read by a fresh projection
   }).pipe(Effect.provide(layerTest)),
 );
 
+it.effect("keeps a launched thread's room tools when a client changes its tool switches", () =>
+  Effect.gen(function* () {
+    const orchestrator = yield* Orchestrator.OrchestratorV2;
+    yield* orchestrator.dispatch({
+      ...create("room", "profiled", profile),
+      toolOverrides: { mcpServers: { wiki: true }, factoryTools: ["deploy"] },
+    });
+    yield* orchestrator.dispatch({
+      type: "thread.tool-overrides.set",
+      commandId: CommandId.make("switch:room"),
+      threadId: ThreadId.make("thread:room"),
+      toolOverrides: { mcpServers: { wiki: false }, factoryTools: ["deploy", "billing"] },
+    });
+    const projections = yield* ProjectionStore.ProjectionStoreV2;
+    const { thread } = yield* projections.getThreadProjection(ThreadId.make("thread:room"));
+    assert.deepEqual(thread.toolOverrides, {
+      mcpServers: { wiki: false },
+      factoryTools: ["deploy"],
+    });
+  }).pipe(Effect.provide(layerTest)),
+);
+
 it.effect("refuses a profile for a provider that does not apply one, writing no thread", () =>
   Effect.gen(function* () {
     const orchestrator = yield* Orchestrator.OrchestratorV2;

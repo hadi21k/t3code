@@ -48,7 +48,7 @@ const HELD_RETRY = "15 seconds";
 // A folder that could not be listed is looked at again, since no file event may follow.
 const LIST_RETRY = "30 seconds";
 /** Where definitions compiled into the server are listed, before any file's. */
-const BUILT_IN = "(built-in)";
+export const BUILT_IN = "(built-in)";
 
 /** Definitions compiled into the server, registered whatever the workflows folder holds. */
 export class WorkflowBuiltIns extends Context.Service<
@@ -267,7 +267,7 @@ const loadProblem = (
  * What is wrong between files that each loaded, given the runs that have not ended, with the
  * files that could each be the cause.
  */
-const definitionProblems = (
+export const definitionProblems = (
   files: ReadonlyArray<{
     readonly name: string;
     readonly definitions: ReadonlyArray<WorkflowDefinition>;
@@ -285,6 +285,19 @@ const definitionProblems = (
       where.set(engineTag(definition), [...(where.get(engineTag(definition)) ?? []), file.name]);
     }
   }
+  // A built-in's name is the server's at every version: a file using it is held back.
+  const builtInNames = new Set(
+    files
+      .filter((file) => file.name === BUILT_IN)
+      .flatMap((file) => file.definitions.map((definition) => definition.name)),
+  );
+  const takenNames = files.flatMap((file) =>
+    file.name === BUILT_IN
+      ? []
+      : file.definitions
+          .filter((definition) => builtInNames.has(definition.name))
+          .map((definition) => ({ file: file.name, name: definition.name })),
+  );
   const waiting = new Map<string, number>();
   for (const run of unfinished) {
     const tag = engineTag({ name: run.workflow, version: run.version });
@@ -300,6 +313,14 @@ const definitionProblems = (
         files: [...new Set(names)],
         clash: true,
       })),
+    ...takenNames.map(({ file, name }) => ({
+      problem: {
+        message: `${file} defines ${name}, a workflow built into this server. Give it another name.`,
+      },
+      // Naming the built-ins too makes the file the one held back, never the built-ins.
+      files: [BUILT_IN, file],
+      clash: true,
+    })),
     ...[...waiting].map(([tag, runs]) => ({
       problem: {
         message: `${tag} is no longer defined, and ${runs} of its runs ${runs === 1 ? "has" : "have"} not ended. Keep that version until they end, or cancel them first.`,

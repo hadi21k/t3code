@@ -12,6 +12,7 @@ import {
   TrimmedNonEmptyString,
   TrimmedString,
 } from "./baseSchemas.ts";
+import { FactoryTools } from "./factoryTools.ts";
 import { RuntimeMode } from "./providerPolicy.ts";
 import { PullRequestCheckStatus } from "./pullRequest.ts";
 
@@ -983,6 +984,8 @@ export const FactorySetupExport = Schema.Struct({
   knowledge: Schema.optionalKey(
     Schema.Array(FactoryKnowledgeExport).check(Schema.isMaxLength(MAX_FACTORY_KNOWLEDGE)),
   ),
+  /** The project's Tool Room (D56), every key's value left out. */
+  tools: Schema.optionalKey(FactoryTools),
 });
 export type FactorySetupExport = typeof FactorySetupExport.Type;
 

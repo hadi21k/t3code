@@ -25,6 +25,7 @@ import {
 } from "./baseSchemas.ts";
 import { UsageLimitSourceId } from "./usageLimitSourceId.ts";
 import { UsageModelFilter } from "./usage.ts";
+import { FactoryTools } from "./factoryTools.ts";
 import { SecretProviderId, SecretProviderSlug } from "./secretReference.ts";
 import { containsSecretReference, SettingsSecretValue } from "./settingsSecretValue.ts";
 import { EnvironmentMachineKind, ThreadEnvMode, WorktreeSubmodules } from "./environment.ts";
@@ -1301,7 +1302,9 @@ export const ProjectSettingsOverrides = Schema.Struct({
   // Sparse: merged per name over the environment's value, not a replacement.
   mcpServers: ForwardCompatibleOptional(McpServerProjectOverrides),
   disabledSkills: ForwardCompatibleOptional(DisabledSkillsProjectOverride),
-} satisfies Record<ProjectScopedServerSettingKey | "providerInstances", unknown>);
+  // The project's factory Tool Room (D56): its own, never inherited, so not a scoped setting.
+  factoryTools: ForwardCompatibleOptional(FactoryTools),
+} satisfies Record<ProjectScopedServerSettingKey | "providerInstances" | "factoryTools", unknown>);
 export type ProjectSettingsOverrides = typeof ProjectSettingsOverrides.Type;
 
 // Whole-entry writers must round-trip unknown keys; keep the type closed to catch misspellings.
@@ -2182,9 +2185,13 @@ export function requiredScopesForServerSettingsPatch(
     changesSettings = true;
   }
   // A project's own server is a command too. Switching an inherited one on or off is a setting.
+  // So is a factory room tool, whose keys reach the project's agents.
   if (
-    Object.values(patch.projectSettingsOverrides ?? {}).some((entry) =>
-      Object.values(entry?.mcpServers ?? {}).some((server) => server.transport !== undefined),
+    Object.values(patch.projectSettingsOverrides ?? {}).some(
+      (entry) =>
+        Object.values(entry?.mcpServers ?? {}).some((server) => server.transport !== undefined) ||
+        // Present at all, empty included: an empty room removes every tool and its keys.
+        entry?.factoryTools !== undefined,
     )
   ) {
     changesProviders = true;

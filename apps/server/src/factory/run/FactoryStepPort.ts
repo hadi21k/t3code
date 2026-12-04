@@ -91,6 +91,8 @@ export interface StageLaunch {
    * in older journals and for the coordinator.
    */
   readonly knowledge?: string | null;
+  /** The Tool Room's lines for that note: the project's tools, by name and one line (D46). */
+  readonly toolNote?: string | null;
   /** The task's images for the stage's first message, as copies its thread claims. */
   readonly attachments?: ReadonlyArray<ChatAttachment>;
   /** Every task file by name and where it is stored, for the brief. */
