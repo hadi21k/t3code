@@ -1,6 +1,7 @@
 import {
   editFactoryYaml,
   FACTORY_PROJECT_PATH,
+  readFactoryReviewModels,
   readFactoryWorkflow,
 } from "@t3tools/shared/factorySetupFile";
 
@@ -17,11 +18,6 @@ const REVIEW_MODELS = {
   high: { instanceId: "claudeAgent", model: "claude-opus-5-5", options: { effort: "high" } },
 };
 
-// The file reader does not expose a stage's `review` or `criteria`, so each is asked of the
-// editor: setting a value that is already held returns the text untouched.
-const holds = (content: string, stage: string, key: string, value: unknown) =>
-  editFactoryYaml(content, [{ path: ["stages", stage, key], value }]) === content;
-
 /**
  * The files an older setup changes to adopt the whole-run review, or null when it needs no
  * notice: a stage already reviews the whole run, or none of its stages is a reviewer. Comments
@@ -30,26 +26,22 @@ const holds = (content: string, stage: string, key: string, value: unknown) =>
 export function factoryReviewUpgrade(
   files: ReadonlyArray<SetupFile>,
 ): ReadonlyArray<SetupFile> | null {
-  const workflows = files.filter((file) => WORKFLOW_PATH.test(file.path));
-  const reviewers = workflows.flatMap((file) =>
-    readFactoryWorkflow(file.content)
-      .stages.filter(
+  const workflows = files
+    .filter((file) => WORKFLOW_PATH.test(file.path))
+    .map((file) => ({ file, stages: readFactoryWorkflow(file.content).stages }));
+  if (workflows.some(({ stages }) => stages.some((stage) => stage.review))) return null;
+  const reviewers = workflows.flatMap(({ file, stages }) =>
+    stages
+      .filter(
         (stage) =>
           stage.kind === "agent" &&
-          (stage.name === "review" ||
-            (stage.agent !== "verifier" &&
-              stage.name !== "verify" &&
-              holds(file.content, stage.name, "criteria", "required"))),
+          stage.verify.length === 0 &&
+          (stage.name === "review" || stage.criteriaRequired),
       )
       .map((stage) => ({ file, name: stage.name })),
   );
-  const reviewing = workflows.some((file) =>
-    readFactoryWorkflow(file.content).stages.some((stage) =>
-      holds(file.content, stage.name, "review", true),
-    ),
-  );
   const target = reviewers.find((entry) => entry.name === "review") ?? reviewers[0];
-  if (reviewing || target === undefined) return null;
+  if (target === undefined) return null;
 
   const workflow = editFactoryYaml(target.file.content, [
     { path: ["stages", target.name, "review"], value: true },
@@ -59,13 +51,12 @@ export function factoryReviewUpgrade(
   const changes: SetupFile[] = [{ path: target.file.path, content: workflow }];
 
   const project = files.find((file) => file.path === FACTORY_PROJECT_PATH);
-  if (project !== undefined) {
-    const hasBlock =
-      editFactoryYaml(project.content, [{ path: ["review"], value: undefined }]) !==
-      project.content;
-    const settings = hasBlock
-      ? null
-      : editFactoryYaml(project.content, [{ path: ["review", "models"], value: REVIEW_MODELS }]);
+  const models =
+    project === undefined ? null : Object.values(readFactoryReviewModels(project.content));
+  if (project !== undefined && models !== null && models.every((model) => model === null)) {
+    const settings = editFactoryYaml(project.content, [
+      { path: ["review", "models"], value: REVIEW_MODELS },
+    ]);
     if (settings !== null) changes.push({ path: project.path, content: settings });
   }
   return changes;

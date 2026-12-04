@@ -536,7 +536,11 @@ function runAgent(): void {
         NodePath.join(session.cwd, "replay-change.txt"),
         `${stage} stage, prompt ${session.promptCount}\n`,
       );
-      notes.push("Wrote replay-change.txt.");
+      // A builder commits its work; nothing reaches the pull request uncommitted (D41).
+      const committed = runShell(session.cwd)(
+        "git add replay-change.txt && git commit -q --no-verify -m 'Replay build'",
+      );
+      notes.push(committed ? "Wrote and committed replay-change.txt." : "Wrote replay-change.txt.");
     }
     const reply: Array<string> = [];
     // `[replay:slow]` holds a Build turn long enough to stop the server in the middle of it.

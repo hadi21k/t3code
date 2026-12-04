@@ -7,28 +7,9 @@ import {
   FINDING_CATEGORY_LABEL,
   PROCESS_FINDING_LABEL,
   REVIEW_OUTCOME_LABEL,
-  reviewModelName,
   reviewRiskLabel,
   reviewSeverityLabel,
 } from "./factoryReview.logic";
-
-describe("reviewModelName", () => {
-  it("turns a Claude model id into its name", () => {
-    expect(reviewModelName("claude-opus-5-5")).toBe("Claude Opus 5.5");
-    expect(reviewModelName("claude-sonnet-4-6")).toBe("Claude Sonnet 4.6");
-    expect(reviewModelName("claude-haiku-5")).toBe("Claude Haiku 5");
-  });
-
-  it("drops a date suffix", () => {
-    expect(reviewModelName("claude-opus-4-1-20250805")).toBe("Claude Opus 4.1");
-  });
-
-  it("keeps an id it does not know as written", () => {
-    expect(reviewModelName("gpt-5-codex")).toBe("gpt-5-codex");
-    expect(reviewModelName("claude-")).toBe("claude-");
-    expect(reviewModelName("")).toBe("");
-  });
-});
 
 describe("review labels", () => {
   it("names every category, process kind and route in words", () => {

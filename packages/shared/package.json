@@ -15,6 +15,10 @@
       "types": "./src/factoryAgentFile.ts",
       "import": "./src/factoryAgentFile.ts"
     },
+    "./factoryModelName": {
+      "types": "./src/factoryModelName.ts",
+      "import": "./src/factoryModelName.ts"
+    },
     "./factorySetupFile": {
       "types": "./src/factorySetupFile.ts",
       "import": "./src/factorySetupFile.ts"

@@ -1,4 +1,5 @@
 import { type FactoryTimelineEntry, ThreadId } from "@t3tools/contracts";
+import { factoryModelName } from "@t3tools/shared/factoryModelName";
 
 type Base = Omit<FactoryTimelineEntry, "tone" | "text">;
 
@@ -73,7 +74,7 @@ export function factoryRunEntryOf(
       return {
         ...base,
         tone: route === "pass" ? "ok" : route === "not-verified" ? "warn" : "muted",
-        text: `Review rated the risk ${str(data.risk, "unknown")}, with ${findings} ${findings === 1 ? "finding" : "findings"} and ${missing} missing ${missing === 1 ? "piece" : "pieces"} of evidence${str(data.model).length === 0 ? "" : `, on ${str(data.model)}`}`,
+        text: `Review rated the risk ${str(data.risk, "unknown")}, with ${findings} ${findings === 1 ? "finding" : "findings"} and ${missing} missing ${missing === 1 ? "piece" : "pieces"} of evidence${str(data.model).length === 0 ? "" : `, on ${factoryModelName(str(data.model))}`}`,
         link: linkThread,
       };
     }

@@ -1,4 +1,5 @@
 import type { FactoryReview } from "@t3tools/contracts";
+import { factoryModelName } from "@t3tools/shared/factoryModelName";
 import { T, useGT, useMessages } from "gt-react";
 
 import { Badge } from "~/components/ui/badge";
@@ -9,7 +10,6 @@ import {
   FINDING_CATEGORY_LABEL,
   PROCESS_FINDING_LABEL,
   REVIEW_OUTCOME_LABEL,
-  reviewModelName,
   reviewRiskLabel,
   reviewRiskWord,
   reviewSeverityLabel,
@@ -39,7 +39,8 @@ export function FactoryTaskReview(props: { readonly review: FactoryReview | null
   const resolve = useMessages();
   const review = props.review;
   if (review === null || review === undefined) return null;
-  const model = review.model === null || review.model === "" ? null : reviewModelName(review.model);
+  const model =
+    review.model === null || review.model === "" ? null : factoryModelName(review.model);
   const modelLine =
     model === null
       ? null

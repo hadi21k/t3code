@@ -78,6 +78,12 @@ export interface FactoryStageDraft {
   readonly enabled: boolean;
   /** Pull request stages: opened as a draft. */
   readonly draft: boolean;
+  /** Agent stages: it judges every acceptance criterion. */
+  readonly criteriaRequired: boolean;
+  /** Agent stages: a verifier's run, before or after the change; empty for any other. */
+  readonly verify: string;
+  /** Agent stages: it reviews the whole run (D42). */
+  readonly review: boolean;
 }
 
 export interface FactoryWorkflowDraft {
@@ -115,6 +121,9 @@ export function readFactoryWorkflow(content: string): FactoryWorkflowDraft {
         optional: stage.optional === true,
         enabled: stage.enabled !== false,
         draft: stage.draft === true,
+        criteriaRequired: stage.criteria === "required",
+        verify: text(stage.verify),
+        review: stage.review === true,
       };
     }),
   };

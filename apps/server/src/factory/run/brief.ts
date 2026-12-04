@@ -8,6 +8,7 @@ import {
   FactoryTaskType,
   type FactoryTaskClass,
 } from "@t3tools/contracts";
+import { factoryModelName } from "@t3tools/shared/factoryModelName";
 import * as Schema from "effect/Schema";
 
 import { KNOWLEDGE_SAVE_TEXT } from "../knowledge.ts";
@@ -798,7 +799,7 @@ const VERDICT_TEXT = { pass: "Pass", fail: "Fail", "not-verified": "Not verified
 /** The review's part of the pull request (D42): its risk, what it found and what it missed. */
 const reviewSectionOf = (review: ReviewResult, model: string | null) => [
   "## Review of the run",
-  `Risk: **${review.risk.rating}**${model === null ? "" : ` (reviewed on ${model})`}.`,
+  `Risk: **${review.risk.rating}**${model === null ? "" : ` (reviewed on ${factoryModelName(model)})`}.`,
   ...review.risk.reasons.map((reason) => `- ${reason}`),
   ...(review.findings.length === 0
     ? []

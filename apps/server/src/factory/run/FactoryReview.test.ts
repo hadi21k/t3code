@@ -3,6 +3,7 @@ import * as Effect from "effect/Effect";
 import * as SqlClient from "effect/sql/SqlClient";
 
 import type { CoordinatorMove } from "./coordinator.ts";
+import { factoryRunEntryOf } from "./timeline.ts";
 import { DEFAULT_SETUP, GATED_SETUP, REVIEWED_SETUP, run, setup } from "./FactoryRun.testkit.ts";
 
 /** Every event of the task with its data, oldest first. */
@@ -292,6 +293,23 @@ it.effect("a review that commits and ends with no result is undone all the same"
     }),
   ),
 );
+
+it("the review's history line names its model, never the model's id", () => {
+  const line = factoryRunEntryOf(
+    {
+      sequence: 1,
+      at: "2026-01-01T00:00:00.000Z",
+      kind: "review.finished",
+      actor: "agent",
+      link: null,
+      data: null,
+    },
+    "review.finished",
+    { route: "pass", risk: "low", findings: 0, missing: 0, model: "claude-sonnet-5-5" },
+  );
+  assert.include(line?.text, "on Claude Sonnet 5.5");
+  assert.notInclude(line?.text, "claude-sonnet-5-5");
+});
 
 it.effect("the review's model follows the task's risk", () =>
   Effect.gen(function* () {
