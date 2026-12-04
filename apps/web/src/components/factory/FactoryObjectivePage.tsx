@@ -292,7 +292,7 @@ function FactoryObjectiveView({
     ],
     [
       gt("Milestones"),
-      objective.checkpoints.milestoneReview ? gt("You review each") : gt("Go on on their own"),
+      objective.checkpoints.milestoneReview ? gt("You review each") : gt("Each starts on its own"),
     ],
   ];
 
@@ -1114,7 +1114,9 @@ function FactoryBreakdownTaskDialog({
                 >
                   <SelectTrigger id="factory-breakdown-milestone" className="w-full">
                     <SelectValue>
-                      {options.find((option) => option.value === milestone)?.label ?? ""}
+                      {milestone === NEW_MILESTONE
+                        ? gt("A new milestone after the others")
+                        : gt("Milestone {number}", { number: placed + 1 })}
                     </SelectValue>
                   </SelectTrigger>
                   <SelectPopup>
@@ -1125,6 +1127,10 @@ function FactoryBreakdownTaskDialog({
                     ))}
                   </SelectPopup>
                 </Select>
+                {/* A milestone's title can be long: it wraps here rather than being cut above. */}
+                {milestone === NEW_MILESTONE ? null : (
+                  <p className="text-pretty text-muted-foreground text-xs">{milestones[placed]}</p>
+                )}
               </Field>
               <fieldset className="flex min-w-0 flex-col gap-1.5">
                 <legend className="mb-1.5 text-sm font-medium">
