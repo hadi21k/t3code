@@ -26,7 +26,7 @@ export function readFactoryBenchSearch(raw: Record<string, unknown>): FactoryBen
 
 export const BENCH_MEASURE_WORDS: Record<FactoryBenchMeasure, string> = {
   solved: msg("Solved", { $context: "share of benchmark runs whose saved checks all passed" }),
-  verdict: msg("Reference review passed"),
+  verdict: msg("Passed the independent review"),
   regressions: msg("Checks broken by the change"),
   minutes: msg("Time to finish"),
   waitMinutes: msg("Time waiting"),
@@ -34,10 +34,38 @@ export const BENCH_MEASURE_WORDS: Record<FactoryBenchMeasure, string> = {
   tokens: msg("Tokens"),
   ownerStops: msg("Stops for you"),
   autonomous: msg("Finished on its own"),
-  sendBacks: msg("Sent back by the review"),
-  verifierAgreed: msg("Its verifier agreed with the grade"),
-  reviewerAgreed: msg("Its reviewer agreed with the grade"),
+  sendBacks: msg("Sent back by its own review"),
+  verifierAgreed: msg("Its own checks agreed with the grade"),
+  reviewerAgreed: msg("Its own review agreed with the grade"),
 };
+
+/** The comparison's measures in the groups a reader takes in at once. */
+export const BENCH_GROUPS: ReadonlyArray<{
+  readonly id: string;
+  readonly title: string;
+  readonly measures: ReadonlyArray<FactoryBenchMeasure>;
+}> = [
+  {
+    id: "outcome",
+    title: msg("Outcome", { $context: "a group of benchmark measures" }),
+    measures: ["solved", "verdict", "regressions", "ownerStops", "autonomous"],
+  },
+  {
+    id: "effort",
+    title: msg("Effort", { $context: "a group of benchmark measures" }),
+    measures: ["minutes", "waitMinutes", "sendBacks"],
+  },
+  {
+    id: "cost",
+    title: msg("Cost", { $context: "a group of benchmark measures" }),
+    measures: ["costUsd", "tokens"],
+  },
+  {
+    id: "grading",
+    title: msg("How well its own checks judged the work"),
+    measures: ["verifierAgreed", "reviewerAgreed"],
+  },
+];
 
 export const BENCH_RESULT_WORDS: Record<FactoryBenchRow["result"], string> = {
   better: msg("Better", { $context: "a benchmark result: the candidate did better" }),

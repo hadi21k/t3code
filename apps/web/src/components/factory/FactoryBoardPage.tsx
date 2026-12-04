@@ -476,7 +476,11 @@ export function FactoryBoard({
           <FactoryOwnerStops stops={state.project.ownerStops} />
         )}
         {state === null ? null : (
-          <FactoryBenchUsage environmentId={environmentId} projectId={projectId} />
+          <FactoryBenchUsage
+            environmentId={environmentId}
+            projectId={projectId}
+            projectKey={projectKey}
+          />
         )}
       </div>
     </div>
