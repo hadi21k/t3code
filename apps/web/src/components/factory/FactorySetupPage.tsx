@@ -37,6 +37,7 @@ import { FactorySetupHistory, FactorySetupImportButton } from "./FactorySetupHis
 import {
   FactoryChecksSection,
   FactoryProjectSection,
+  FactoryReviewSection,
   FactorySkillsSection,
   FactoryWorkflowSection,
 } from "./FactorySetupSections";
@@ -450,6 +451,13 @@ function FactorySetup({
               }
             />
             <FactoryEvidenceSection files={data.files} readOnly={readOnly} save={save} />
+            <FactoryReviewSection
+              environmentId={environmentId}
+              projectId={projectId}
+              files={data.files}
+              readOnly={readOnly}
+              save={save}
+            />
             <FactoryAgentsPanel
               environmentId={environmentId}
               projectId={projectId}
