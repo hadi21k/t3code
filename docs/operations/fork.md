@@ -46,6 +46,8 @@ The brief steers it: one `pass` verdict per `- AC<n>:` line; `[replay:fail:<stag
 
 A verifier turn (a stage with `verify: before` or `verify: after`) writes one output file per criterion into the evidence folder its brief names: before the change every criterion fails unless the task says `[replay:already-works]`, and after it every criterion passes unless `[replay:verify-fail]`; `[replay:type:<bug|feature|refactor|docs|config>]` is the type it gives a task that has none.
 
+A review turn (a stage with `review: true`) writes one output file and passes every criterion at low risk; `[replay:review-missing]` makes the first review find the first criterion's evidence missing, so the work goes back to the verifier, and `[replay:review-defect]` makes it find a defect, so the work goes back to the builder.
+
 A coordinator turn takes the default next stage its brief names. In the task's description, `[replay:skip]` skips an optional stage, `[replay:question:<text>]` asks the owner that question at the first decision, and `[replay:wrong-move]` names a stage that does not exist at the first decision, so the run refuses it three times and takes the default.
 
 A dev server restarts its server when a source file changes, and a running factory task then resumes on the new code: finish a proof run before changing the run engine, or the run mixes both.
