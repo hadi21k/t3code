@@ -57,6 +57,8 @@ import {
 } from "./FactoryStepPort.ts";
 import { lowerMode } from "./factoryTask.ts";
 import { cleanEntries, knowledgeBriefOf } from "../knowledge.ts";
+import { objectiveBriefOf } from "../objectives/objectiveRecord.ts";
+import { ObjectiveStore } from "../objectives/ObjectiveStore.ts";
 import { probeInstance } from "./instanceNote.ts";
 import { roomOf } from "./toolRoom.ts";
 import { factoryDeniedToolNames } from "./t3ToolPolicy.ts";
@@ -110,6 +112,7 @@ export const layer = Layer.effect(
     const fileSystem = yield* FileSystem.FileSystem;
     const path = yield* Path.Path;
     const record = yield* FactoryRunRecord;
+    const objectives = yield* ObjectiveStore;
     const files = yield* FactoryFileStore;
     const factoryHome = path.join(config.stateDir, "factory");
     /** The run record is kept beside the run (D40); a failure to keep it never fails a stage. */
@@ -522,6 +525,10 @@ export const layer = Layer.effect(
         const knowledge = yield* store
           .receiveKnowledge(ProjectId.make(p.projectId))
           .pipe(Effect.mapError(failed("read the project's knowledge")));
+        const objective = yield* objectiveBriefOf(
+          { objectives, store },
+          FactoryTaskId.make(p.taskId),
+        ).pipe(Effect.mapError(failed("read the task's objective")));
         const probed = yield* probeInstance(runner, {
           runtimeMode: launch.runtimeMode,
           fakeForge: FAKE_FORGE,
@@ -529,6 +536,7 @@ export const layer = Layer.effect(
         return {
           ...launch,
           knowledge: knowledgeBriefOf(knowledge),
+          ...(objective === null ? {} : { objective }),
           instanceNote:
             launch.toolNote === undefined || launch.toolNote === null
               ? probed

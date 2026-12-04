@@ -33,6 +33,9 @@ import { FactoryStore } from "../FactoryStore.ts";
 import { FACTORY_WORKFLOW } from "./factoryTask.ts";
 import { FactoryRunStore, type StartedTask } from "./FactoryRunStore.ts";
 import { layerFactoryOverrides, storedFactoryOverrides } from "../FactoryOverrides.ts";
+import { FACTORY_OBJECTIVE_PLAN_WORKFLOW } from "../objectives/objectivePlan.ts";
+import { advanceObjectives } from "../objectives/objectiveRecord.ts";
+import { ObjectiveStore } from "../objectives/ObjectiveStore.ts";
 import { runOverridesOf, storeFiles } from "./frozen.ts";
 
 /** Who answered, as the WebSocket handler knows the session. */
@@ -119,6 +122,7 @@ const make = Effect.gen(function* () {
   const projects = yield* ProjectStore.ProjectStoreV2;
   const engine = yield* Orchestrator.OrchestratorV2;
   const projections = yield* ProjectionStore.ProjectionStoreV2;
+  const objectives = yield* ObjectiveStore;
   const tickLock = yield* Semaphore.make(1);
 
   const enabled = settings.getSettings.pipe(
@@ -197,6 +201,12 @@ const make = Effect.gen(function* () {
     .withPermits(1)(
       Effect.gen(function* () {
         if (!(yield* enabled)) return;
+        // Objectives first: a task whose blockers just merged is Ready before slots are filled.
+        yield* advanceObjectives({ objectives, store }).pipe(
+          Effect.catchCause((cause) =>
+            Effect.logWarning("The factory could not move its objectives on", { cause }),
+          ),
+        );
         const current = yield* settings.getSettings.pipe(Effect.orDie);
         const started = yield* runs.startedTasks;
         let holding = 0;
@@ -654,6 +664,29 @@ const make = Effect.gen(function* () {
     }
   });
 
+  /**
+   * A breakdown whose Planner run was never recorded (the server stopped between asking and
+   * starting it) is started again under the same key, so it runs once.
+   */
+  const resumePlans = Effect.fn("FactoryRuns.resumePlans")(function* () {
+    for (const objective of yield* objectives.active) {
+      if (objective.state !== "planning" || objective.planRunId !== null) continue;
+      yield* workflows
+        .start(
+          FACTORY_OBJECTIVE_PLAN_WORKFLOW,
+          {
+            objectiveId: objective.objectiveId,
+            projectId: objective.projectId,
+            attempt: objective.planAttempt,
+          },
+          {
+            idempotencyKey: `${FACTORY_OBJECTIVE_PLAN_WORKFLOW}:${objective.objectiveId}:${objective.planAttempt}`,
+          },
+        )
+        .pipe(Effect.ignore);
+    }
+  });
+
   const start = Effect.gen(function* () {
     const wakeUps = yield* PubSub.subscribe(store.wakeUps);
     yield* forkParked(
@@ -662,6 +695,7 @@ const make = Effect.gen(function* () {
         yield* store.ready.pipe(Effect.ignore);
         yield* refuseWaiting().pipe(Effect.ignore);
         yield* reconcile().pipe(Effect.ignore);
+        yield* resumePlans().pipe(Effect.ignore);
         yield* tick;
       }),
     );

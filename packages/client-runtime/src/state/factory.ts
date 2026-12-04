@@ -2,6 +2,7 @@ import {
   FACTORY_WS_METHODS,
   type FactoryBoardStreamItem,
   type FactoryCard,
+  type FactoryObjective,
   type FactoryProjectState,
   type FactoryTaskDetail,
   type FactoryTaskStreamItem,
@@ -22,6 +23,8 @@ export interface FactoryBoardState {
   readonly project: FactoryProjectState;
   /** Newest task first, as a new card lands at the top of its column. */
   readonly cards: ReadonlyArray<FactoryCard>;
+  /** The project's objectives, newest first; re-sent whole when one changes. */
+  readonly objectives: ReadonlyArray<FactoryObjective>;
   /** The highest sequence applied; an item at or below it is already shown. */
   readonly lastSequence: number;
   /** False from a snapshot until the server says the catch-up is complete. */
@@ -40,6 +43,7 @@ export function applyFactoryBoardItem(
       return {
         project: item.project,
         cards: [...item.cards].sort(byNewest),
+        objectives: item.objectives ?? [],
         lastSequence: item.snapshotSequence,
         live: false,
       };
@@ -47,6 +51,8 @@ export function applyFactoryBoardItem(
       return state === undefined ? state : { ...state, live: true };
     case "project.updated":
       return state === undefined ? state : { ...state, project: item.project };
+    case "objectives.updated":
+      return state === undefined ? state : { ...state, objectives: item.objectives };
     case "card.upserted": {
       if (state === undefined || item.sequence <= state.lastSequence) return state;
       const others = state.cards.filter((card) => card.taskId !== item.card.taskId);
@@ -166,6 +172,10 @@ export function createFactoryAtoms<R, E>(
     resumeTask: createEnvironmentRpcCommand(runtime, {
       label: "environment-data:factory:resume-task",
       tag: FACTORY_WS_METHODS.taskResume,
+    }),
+    objectiveCommand: createEnvironmentRpcCommand(runtime, {
+      label: "environment-data:factory:objective-command",
+      tag: FACTORY_WS_METHODS.objectiveCommand,
     }),
     answerApproval: createEnvironmentRpcCommand(runtime, {
       label: "environment-data:factory:answer-approval",

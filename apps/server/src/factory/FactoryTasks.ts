@@ -365,6 +365,14 @@ const make = Effect.gen(function* () {
       const key = factoryTaskKey(row.taskPrefix, task.number);
       const from = factoryColumnOf(task);
       const decision = factoryMoveDecision(from, input.to);
+      // An objective moves its own tasks to Ready once their blockers merged (D47).
+      if (decision.kind === "allowed" && task.objective !== null)
+        return yield* new FactoryRequestError({
+          reason: "move-refused",
+          refusal: "moves-on-its-own",
+          taskId: task.taskId,
+          message: `${key} belongs to an objective, which moves it to Ready once the tasks it waits on are merged.`,
+        });
       if (decision.kind === "refused")
         return yield* new FactoryRequestError({
           reason: "move-refused",

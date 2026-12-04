@@ -28,10 +28,14 @@ import {
 import * as FactoryDefinitions from "./FactoryDefinitions.ts";
 import * as FactoryStore from "./FactoryStore.ts";
 import * as FactoryRunView from "./run/FactoryRunView.ts";
+import { objectiveViewsOf } from "./objectives/objectiveRecord.ts";
+import { ObjectiveStore } from "./objectives/ObjectiveStore.ts";
 import { OWNER_ASK_EVENTS, ownerStopsOf } from "./run/runView.ts";
 
 /** The window of the board's owner-stop count (D39). */
 export const OWNER_STOP_DAYS = 30;
+/** What the board last sent of the objectives, to send them again only when they changed. */
+const signatureOf = (value: unknown): string => JSON.stringify(value) ?? "";
 /** Past this many missed events a board gets a fresh snapshot instead of a replay. */
 const REPLAY_LIMIT = 500;
 
@@ -86,6 +90,9 @@ const make = Effect.gen(function* () {
   const store = yield* FactoryStore.FactoryStore;
   const definitions = yield* FactoryDefinitions.FactoryDefinitions;
   const runView = yield* Effect.serviceOption(FactoryRunView.FactoryRunView);
+  const objectiveStore = yield* ObjectiveStore;
+  const objectivesOf = (projectId: ProjectId) =>
+    objectiveViewsOf({ objectives: objectiveStore, store }, projectId);
   const cardOf = (task: FactoryStore.FactoryTaskRow, prefix: string) =>
     Option.match(runView, {
       onNone: () => Effect.succeed(factoryCardOf(task, prefix)),
@@ -145,6 +152,9 @@ const make = Effect.gen(function* () {
         const header = yield* projectState(context);
         const high = yield* store.highWater({ projectId });
         const lastSent = yield* Ref.make(high);
+        const objectives = yield* objectivesOf(projectId);
+        // Sent again only when they changed: a run's every event wakes the board.
+        const lastObjectives = yield* Ref.make(signatureOf(objectives));
 
         const cardsFor = Effect.fn("FactoryBoard.cards")(function* () {
           const [tasks, project] = yield* Effect.all([
@@ -194,6 +204,7 @@ const make = Effect.gen(function* () {
               project: header.state,
               cards,
               counts: factoryBoardCounts(cards),
+              objectives,
             },
             { kind: "synchronized" },
           ];
@@ -202,6 +213,7 @@ const make = Effect.gen(function* () {
           initial = [
             ...items,
             { kind: "project.updated", project: header.state },
+            { kind: "objectives.updated", objectives },
             { kind: "synchronized" },
           ];
         }
@@ -223,6 +235,12 @@ const make = Effect.gen(function* () {
                 items.push({ kind: "project.updated", project: project.state });
               }
               items.push(...changed.items);
+              const objectivesNow = yield* objectivesOf(projectId);
+              const text = signatureOf(objectivesNow);
+              if (text !== (yield* Ref.get(lastObjectives))) {
+                yield* Ref.set(lastObjectives, text);
+                items.push({ kind: "objectives.updated", objectives: objectivesNow });
+              }
               return items;
             }),
           ),

@@ -36,8 +36,23 @@ export interface FactoryDefinitionContent {
   readonly maxRuntimeMode: RuntimeMode;
   readonly autoStart: boolean;
   readonly backlogToReady: boolean;
+  /** An objective's checkpoints (D47), both on unless the setup turns one off. */
+  readonly objectives?: FactoryObjectiveCheckpoints;
   readonly files: { readonly [path: string]: Json };
 }
+
+export interface FactoryObjectiveCheckpoints {
+  readonly approveBreakdown: boolean;
+  readonly milestoneReview: boolean;
+}
+
+/** A version stored before objectives existed reads with both checkpoints on. */
+export const objectiveCheckpointsOf = (
+  content: Pick<FactoryDefinitionContent, "objectives"> | null,
+): FactoryObjectiveCheckpoints => ({
+  approveBreakdown: content?.objectives?.approveBreakdown !== false,
+  milestoneReview: content?.objectives?.milestoneReview !== false,
+});
 
 export interface FactoryDefinitionCheck {
   readonly valid: boolean;
@@ -292,6 +307,11 @@ const factoryShape: Shape = {
     ),
     runs: deep((p, f, a, v) =>
       checkObject(p, f, a, v, { fields: { autoStart: plain(bool), backlogToReady: plain(bool) } }),
+    ),
+    objectives: deep((p, f, a, v) =>
+      checkObject(p, f, a, v, {
+        fields: { approveBreakdown: plain(bool), milestoneReview: plain(bool) },
+      }),
     ),
     defaults: deep((p, f, a, v) =>
       checkObject(p, f, a, v, {
@@ -1106,6 +1126,7 @@ export function checkFactoryDefinition(
   );
   const valid = !problems.list.some((problem) => problem.severity === "error");
   const runs = isObj(factoryObj.runs) ? factoryObj.runs : {};
+  const objectives = isObj(factoryObj.objectives) ? factoryObj.objectives : {};
   return {
     valid,
     problems: problems.list,
@@ -1124,6 +1145,10 @@ export function checkFactoryDefinition(
             maxRuntimeMode: cap,
             autoStart: runs.autoStart !== false,
             backlogToReady: runs.backlogToReady === true,
+            objectives: {
+              approveBreakdown: objectives.approveBreakdown !== false,
+              milestoneReview: objectives.milestoneReview !== false,
+            },
             files: parsed,
           }
         : null,
