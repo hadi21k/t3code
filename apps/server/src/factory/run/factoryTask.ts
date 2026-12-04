@@ -121,6 +121,8 @@ interface Position {
   savedCheck: string | null;
   /** Each verifier stage's kept evidence from its latest run. */
   readonly evidence: Map<string, ReadonlyArray<KeptEvidence>>;
+  /** The commit the first run before the change checked, before anything was built. */
+  beforeCommit: string | null;
 }
 
 /** A task type whose change gets one check after it and none before (D41). */
@@ -1373,6 +1375,7 @@ export const factoryTask = (
       proof: new Map(),
       savedCheck: null,
       evidence: new Map(),
+      beforeCommit: null,
     };
     if (verifies) {
       pos.taskClass = yield* step(
@@ -1679,11 +1682,14 @@ export const factoryTask = (
       }
 
       const skippedRun = (record.output as { readonly skipped?: boolean } | null)?.skipped;
-      // Once a stage that writes has run, a passing check proves the work, not a wrong premise.
-      const built = pos.history.some((earlier) => {
-        const ran = stageOf(definition, earlier.stage);
-        return earlier.kind === "agent" && ran?.verify == null && ran?.interactionMode !== "plan";
-      });
+      // Once the branch moved past the commit the first run before the change saw, a passing
+      // check proves the work, not a wrong premise.
+      const verifiedAt = (record.output as { readonly verifiedCommit?: string } | null)
+        ?.verifiedCommit;
+      if (stage.verify === "before" && pos.beforeCommit === null && verifiedAt !== undefined) {
+        pos.beforeCommit = verifiedAt;
+      }
+      const built = verifiedAt !== undefined && verifiedAt !== pos.beforeCommit;
       if (
         verifies &&
         !built &&

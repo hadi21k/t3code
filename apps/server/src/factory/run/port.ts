@@ -133,13 +133,21 @@ export const layer = Layer.effect(
         Effect.provideService(Path.Path, path),
         Effect.orElseSucceed(() => null),
       );
+      // Without the folders the server made, git would follow a pointer the task may have
+      // written, and a config of its choosing could run commands here.
+      if (taskGit === null) {
+        return yield* new FactoryStepError({
+          operation,
+          detail: "the project's repository does not list the task's worktree",
+        });
+      }
       return (args: ReadonlyArray<string>) =>
         runner
           .run({
             command: "git",
             args: ["-c", "core.hooksPath=/dev/null", "-c", "core.fsmonitor=false", ...args],
             cwd: worktree,
-            ...(taskGit === null ? {} : { env: taskGitEnv(taskGit, worktree) }),
+            env: taskGitEnv(taskGit, worktree),
           })
           .pipe(
             Effect.mapError(failed(operation)),

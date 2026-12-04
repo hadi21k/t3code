@@ -17,6 +17,7 @@ import {
   SelectValue,
 } from "~/components/ui/select";
 import { useAssetUrlState } from "~/assets/assetUrls";
+import { cn } from "~/lib/utils";
 import { factory } from "~/state/factory";
 import { useAtomCommand } from "~/state/use-atom-command";
 
@@ -175,12 +176,12 @@ export function FactoryTaskEvidence(props: {
                 </span>
               )}
               {run.stale ? (
-                <Badge variant="secondary">
+                <Badge variant="warning">
                   <T>Out of date</T>
                 </Badge>
               ) : null}
             </div>
-            <ul className="flex flex-col gap-0.5">
+            <ul className={cn("flex flex-col gap-0.5", run.stale && "opacity-60")}>
               {run.items.map((item) => (
                 <li key={item.id} className="flex min-w-0 items-center gap-2 text-xs">
                   <span className="w-10 shrink-0 font-mono text-muted-foreground">
@@ -196,7 +197,10 @@ export function FactoryTaskEvidence(props: {
                     )}
                   </span>
                   {item.verdict === null ? null : (
-                    <Badge variant={VERDICT_VARIANT[item.verdict]}>
+                    // Before the change a failure is what the check should show, so it stays quiet.
+                    <Badge
+                      variant={run.phase === "before" ? "outline" : VERDICT_VARIANT[item.verdict]}
+                    >
                       {verdictLabel[item.verdict]}
                     </Badge>
                   )}

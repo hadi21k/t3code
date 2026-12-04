@@ -238,7 +238,7 @@ function RuleDialog(props: {
                 <legend className="font-medium text-sm">
                   <T>Evidence it needs</T>
                 </legend>
-                <div className="flex flex-wrap gap-x-4 gap-y-1.5">
+                <div className="grid grid-cols-2 gap-x-4 gap-y-1.5">
                   {EVIDENCE_KINDS.map((kind) => (
                     <label
                       key={kind.id}
