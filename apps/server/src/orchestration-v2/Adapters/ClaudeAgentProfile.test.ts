@@ -266,6 +266,146 @@ describe("applyClaudeAgentProfile", () => {
       assert.equal(decision(await bash(guard, command)), "allow", command);
   });
 
+  const tool = (guard: HookCallback, tool_name: string, tool_input: Record<string, unknown>) =>
+    guard(
+      {
+        hook_event_name: "PreToolUse",
+        tool_name,
+        tool_input,
+        tool_use_id: "tool-1",
+        session_id: "s",
+        transcript_path: "/t",
+        cwd: "/workspace",
+        permission_mode: "bypassPermissions",
+      } as PreToolUseHookInput,
+      "tool-1",
+      { signal: new AbortController().signal },
+    );
+
+  const refusedWriteCommands = [
+    "git commit -am x",
+    "git commit --amend --no-edit",
+    "git push origin HEAD",
+    "git merge origin/main",
+    "git rebase origin/main",
+    "git reset --hard HEAD~1",
+    "git revert HEAD",
+    "git cherry-pick abc123",
+    "git am patch.mbox",
+    "git apply fix.patch",
+    "git checkout -- src/a.ts",
+    "git checkout main",
+    "git checkout -b other",
+    "git switch main",
+    "git restore src/a.ts",
+    "git stash",
+    "git stash pop",
+    "git rm src/a.ts",
+    "git mv a b",
+    "git add -A",
+    "git tag v1",
+    "git branch -D old",
+    "git branch -m new",
+    "git branch newbranch",
+    "git update-ref refs/heads/x HEAD",
+    "git clean -fd",
+    "git worktree add ../w",
+    "git worktree remove ../w",
+    "git config user.name x",
+    "git -C repo commit -m x",
+    "/usr/bin/git commit -m x",
+    "git.exe commit -m x",
+    "git status && git commit -m x",
+    'bash -c "git commit -m x"',
+    "eval 'git add .'",
+    "echo $(git add .)",
+    "timeout 60 git push",
+    "git \\\ncommit -m x",
+    "gh pr create --fill",
+    "gh pr merge 3",
+    "gh pr edit 3 --title x",
+    "gh pr close 3",
+    "gh pr comment 3 -b hi",
+    "gh pr review 3 --approve",
+    "gh api -X POST repos/o/r/issues",
+    "gh api repos/o/r/issues --method PATCH",
+    "gh api repos/o/r/issues -f title=x",
+    "gh repo edit --description x",
+    "gh release create v1",
+  ];
+  const allowedWriteCommands = [
+    "git status",
+    "git diff main...HEAD",
+    "git log --oneline -5",
+    "git show HEAD",
+    "git blame src/a.ts",
+    "git rev-parse HEAD",
+    "git ls-files",
+    "git branch",
+    "git branch --list",
+    "git branch --show-current",
+    "git branch -a",
+    "git fetch origin main",
+    "git config --get user.name",
+    "git config --list",
+    "git worktree list",
+    "git stash list",
+    "git tag --list",
+    "gh pr view 12",
+    "gh pr diff 12",
+    "gh pr checks 12",
+    "gh api repos/o/r/pulls/12",
+    "gh api -X GET repos/o/r/pulls/12",
+    "gh repo view",
+    "vp test run x",
+    "npm run test",
+    "docker compose up -d db",
+    "echo hi > /tmp/out.txt",
+    "curl -s http://localhost:3000/health",
+  ];
+
+  it.each(refusedWriteCommands)("reads %s as a repository write", (command) => {
+    assert.isTrue(ClaudeAgentProfile.isRepositoryWriteCommand(command), command);
+  });
+
+  it.each(allowedWriteCommands)("reads %s as no repository write", (command) => {
+    assert.isFalse(ClaudeAgentProfile.isRepositoryWriteCommand(command), command);
+  });
+
+  it("refuses file edits and history changes when the profile asks, and lets everything else run", async () => {
+    const options = optionsWith({ instructions: "", refuseWrites: true });
+    const guard = guardOf(options);
+    assert.include(options.hooks?.PreToolUse?.at(-1)?.matcher, "Edit");
+    for (const [name, input] of [
+      ["Edit", { file_path: "/workspace/a.ts" }],
+      ["Write", { file_path: "/workspace/a.ts" }],
+      ["MultiEdit", { file_path: "/workspace/a.ts" }],
+      ["NotebookEdit", { notebook_path: "/workspace/a.ipynb" }],
+      ["Bash", { command: "git commit -am x" }],
+    ] as const) {
+      const output = await tool(guard, name, input);
+      assert.equal(decision(output), "deny", name);
+      assert.include(
+        (output as { hookSpecificOutput: { permissionDecisionReason: string } }).hookSpecificOutput
+          .permissionDecisionReason,
+        ClaudeAgentProfile.WRITE_REFUSED,
+      );
+    }
+    for (const [name, input] of [
+      ["Bash", { command: "git diff main...HEAD" }],
+      ["Bash", { command: "vp test run x" }],
+      ["Read", { file_path: "/workspace/a.ts" }],
+    ] as const)
+      assert.equal(decision(await tool(guard, name, input)), "allow", name);
+  });
+
+  it("keeps the merge guard beside the write guard", () => {
+    const options = optionsWith({ instructions: "", refuseMerges: true, refuseWrites: true });
+    const matchers = options.hooks?.PreToolUse?.map((entry) => entry.matcher) ?? [];
+    assert.include(matchers, "Bash|Monitor|PowerShell");
+    assert.include(matchers, "Edit|Write|MultiEdit|NotebookEdit|Bash|Monitor|PowerShell");
+  });
+
   it("adds no merge guard to a profile that does not ask for one", () => {
     const options = optionsWith({ instructions: "" });
     assert.notInclude(options.hooks?.PreToolUse?.map((matcher) => matcher.matcher) ?? [], "Bash");
