@@ -278,7 +278,13 @@ function FactoryObjectiveView({
     ],
     [
       gt("Tasks"),
-      gt("{merged} of {total} merged", { merged: progress.merged, total: progress.total }),
+      progress.total > 0
+        ? gt("{merged} of {total} merged", { merged: progress.merged, total: progress.total })
+        : objective.breakdown.length > 0
+          ? gt("{count, plural, one {{count} in the breakdown} other {{count} in the breakdown}}", {
+              count: objective.breakdown.length,
+            })
+          : gt("None yet", { $context: "an objective has no tasks yet" }),
     ],
     [
       gt("Breakdown"),
@@ -803,7 +809,8 @@ function FactoryMilestoneDemo({
                 ? gt("No evidence was kept for its last commit.")
                 : gt("Evidence: {kinds}", {
                     kinds: kinds.map((kind) => kindWords[kind]).join(", "),
-                  })}{" "}
+                  })}
+              {" · "}
               <Link
                 to="/projects/$projectKey/factory/$number"
                 params={{ projectKey, number: String(task.number) }}

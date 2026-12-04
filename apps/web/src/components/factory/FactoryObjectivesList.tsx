@@ -49,17 +49,21 @@ export function FactoryObjectivesList({
                   <Badge variant={state.variant} size="sm">
                     {resolve(state.label)}
                   </Badge>
-                  {progress.total === 0
-                    ? null
-                    : gt("{merged} of {total} tasks merged", {
+                  {progress.total === 0 ? null : (
+                    <span>
+                      {gt("{merged} of {total} tasks merged", {
                         merged: progress.merged,
                         total: progress.total,
                       })}
-                  {objective.milestones.length > 1
-                    ? gt("{count, plural, one {{count} milestone} other {{count} milestones}}", {
+                    </span>
+                  )}
+                  {objective.milestones.length > 1 ? (
+                    <span>
+                      {gt("{count, plural, one {{count} milestone} other {{count} milestones}}", {
                         count: objective.milestones.length,
-                      })
-                    : null}
+                      })}
+                    </span>
+                  ) : null}
                 </span>
               </Link>
             </li>

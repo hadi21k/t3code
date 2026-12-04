@@ -5985,6 +5985,8 @@
   "fbdfcbd28bffb3b2": "Objective stopped.",
   "e388af975d51be86": "Could not change the breakdown",
   "e53f45ef635d984c": "{merged} of {total} merged",
+  "09a0f71e34588265": "{count, plural, one {{count} in the breakdown} other {{count} in the breakdown}}",
+  "7bacf511b84a1ce2": "None yet",
   "ef85252c278cb404": "Breakdown",
   "a5913885540e68cd": "You approve it",
   "b39e8e37a840b22a": "Starts on its own",
