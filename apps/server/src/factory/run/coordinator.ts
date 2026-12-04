@@ -291,6 +291,8 @@ export type CoordinatorEvent =
   | { readonly kind: "started" }
   | { readonly kind: "finished"; readonly record: StageRecord }
   | { readonly kind: "approved"; readonly stage: string }
+  /** The owner asked for changes at a gate that names no stage for them (D43). */
+  | { readonly kind: "changes"; readonly stage: string; readonly comment: string }
   | { readonly kind: "resumed"; readonly stage: string }
   | {
       readonly kind: "feedback";
@@ -316,6 +318,8 @@ const eventText = (definition: FrozenDefinition, event: CoordinatorEvent) => {
     }
     case "approved":
       return `The owner approved ${titleOf(definition, event.stage)}.`;
+    case "changes":
+      return `The owner requested changes at ${titleOf(definition, event.stage)}, which stays closed until approved:\n${event.comment}`;
     case "resumed":
       return `The owner resumed the run after ${titleOf(definition, event.stage)} used its retries.`;
     case "feedback":

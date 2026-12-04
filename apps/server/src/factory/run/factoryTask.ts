@@ -52,6 +52,7 @@ import {
   stagesBehind,
 } from "./coordinator.ts";
 import { type FrozenDefinition, type FrozenStage, stageOf } from "./frozen.ts";
+import { changesSince } from "./worktreeSnapshot.ts";
 import {
   type ApprovalRecord,
   type BaselineRun,
@@ -68,6 +69,7 @@ import {
   type StageLaunch,
   type StageRecord,
   type WorktreeDiff,
+  type WorktreeSnapshot,
 } from "./FactoryStepPort.ts";
 
 /** One pool for the whole instance: what the run limit counts (tech-spec 8.1). */
@@ -164,15 +166,20 @@ export const provesChange = (stage: FrozenStage) =>
   stage.review === true ||
   (stage.kind === "agent" && stage.criteria === "required" && stage.verify !== "before");
 
-/** The stage that builds the work: one that may write and neither verifies nor reviews. */
+/** A stage that builds the work: it may write, and neither verifies nor reviews. */
+const writesWork = (definition: FrozenDefinition, stage: FrozenStage | undefined) =>
+  stage?.kind === "agent" &&
+  stage.interactionMode !== "plan" &&
+  definition.agents[stage.agent ?? ""]?.interactionMode !== "plan" &&
+  (stage.verify ?? null) === null &&
+  stage.review !== true;
+
+/** The stage a review's defect goes to: its `onFail` when that builds, else the first builder. */
 const builderOf = (definition: FrozenDefinition, from: FrozenStage): string | null => {
-  const writes = (stage: FrozenStage | undefined) =>
-    stage?.kind === "agent" &&
-    stage.interactionMode !== "plan" &&
-    (stage.verify ?? null) === null &&
-    stage.review !== true;
-  if (from.onFail !== null && writes(stageOf(definition, from.onFail))) return from.onFail;
-  return definition.stages.find(writes)?.name ?? null;
+  if (from.onFail !== null && writesWork(definition, stageOf(definition, from.onFail))) {
+    return from.onFail;
+  }
+  return definition.stages.find((stage) => writesWork(definition, stage))?.name ?? null;
 };
 
 /**
@@ -180,7 +187,7 @@ const builderOf = (definition: FrozenDefinition, from: FrozenStage): string | nu
  * run and its pull request. Every one of them is due, whether it passed on an older commit or
  * never ran.
  */
-const missingProofOf = (
+export const missingProofOf = (
   definition: FrozenDefinition,
   proof: ReadonlyMap<string, string>,
   head: string | null,
@@ -481,7 +488,7 @@ export const factoryTask = (
         free === null || pos.worktree === null
           ? null
           : yield* step(
-              `head:foreman:${t}`,
+              `foreman-head:${t}`,
               { returns: json<WorktreeHead>() },
               port.head(p, pos.worktree),
             );
@@ -489,7 +496,7 @@ export const factoryTask = (
         free === null
           ? null
           : yield* step(
-              `record:foreman:${t}`,
+              `foreman-record:${t}`,
               { returns: json<RunRecordSnapshot>() },
               port.runRecord(p, runId),
             );
@@ -721,6 +728,7 @@ export const factoryTask = (
     record: StageRecord,
     setup: RunSetup,
     run: { readonly commit: string; readonly folder: string },
+    definition: FrozenDefinition,
   ) {
     const output = record.output as VerifierResult;
     const name = `evidence:${stage.name}:${n}`;
@@ -741,7 +749,12 @@ export const factoryTask = (
     );
     pos.evidence.set(stage.name, kept);
     // The before run's check is the one every later run repeats; with none, the first after run's.
-    if (output.check.trim().length > 0 && (phase === "before" || pos.savedCheck === null)) {
+    // Once the change is built, a run before it no longer replaces the check (D41, D43).
+    const replaces =
+      phase === "before" &&
+      (!foreman ||
+        !pos.history.some((entry) => writesWork(definition, stageOf(definition, entry.stage))));
+    if (output.check.trim().length > 0 && (replaces || pos.savedCheck === null)) {
       pos.savedCheck = output.check;
     }
     const backed = new Set(
@@ -794,6 +807,60 @@ export const factoryTask = (
    * routes the work: a defect to the builder, missing evidence to the verifier, and once the
    * verifier's tries are spent the unproven criteria go on as not verified.
    */
+  /**
+   * A review may change nothing (D42). Whatever it returned, a worktree whose branch, commit or
+   * tracked content moved is put back as it was, and the review's result is set aside. New
+   * untracked files alone (a test run's output) are removed without setting it aside.
+   */
+  const undoReview = Effect.fn("factory.undoReview")(function* (
+    p: FactoryRunPayload,
+    runId: string,
+    stage: FrozenStage,
+    n: number,
+    pos: Position,
+    record: StageRecord,
+    before: WorktreeSnapshot,
+  ) {
+    const worktree = pos.worktree ?? "";
+    const after = yield* step(
+      `snapshot-after:${stage.name}:${n}`,
+      { returns: json<WorktreeSnapshot>() },
+      port.snapshot(p, worktree),
+    );
+    const { moved: committed, edited, added } = changesSince(before, after);
+    if (!committed && !edited && added.length === 0) return null;
+    yield* step(
+      `restore:${stage.name}:${n}`,
+      { returns: nothing },
+      port.restore(p, worktree, before),
+    );
+    if (!committed && !edited) return null;
+    const changed = committed
+      ? after.branch === before.branch
+        ? `it committed ${after.commit.slice(0, 12)}`
+        : "it moved the task's branch"
+      : "it changed files of the work";
+    yield* event(p, runId, `ev:review-wrote:${stage.name}:${n}`, {
+      kind: "review.wrote",
+      actor: "factory",
+      data: {
+        stage: stage.name,
+        title: stage.title,
+        iteration: n,
+        changed,
+        threadId: record.threadId,
+      },
+    });
+    return {
+      ...record,
+      outcome: "fail",
+      summary: `The review changed the work (${changed}), which a review may not do. Its changes were undone and its result set aside.`,
+      findings: [],
+      criteria: [],
+      output: { wrote: changed },
+    } satisfies StageRecord;
+  });
+
   const keepReview = Effect.fn("factory.keepReview")(function* (
     p: FactoryRunPayload,
     runId: string,
@@ -804,58 +871,12 @@ export const factoryTask = (
     setup: RunSetup,
     launch: StageLaunch,
     run: {
-      readonly before: WorktreeHead;
+      readonly before: WorktreeSnapshot;
       readonly folder: string;
       readonly definition: FrozenDefinition;
     },
   ) {
-    const worktree = pos.worktree ?? "";
     const { before, definition } = run;
-    const after = yield* step(
-      `head-after:${stage.name}:${n}`,
-      { returns: json<WorktreeHead>() },
-      port.head(p, worktree),
-    );
-    // Files a test run leaves behind are not the review's work; tracked changes and commits are.
-    const tracked = (head: WorktreeHead) =>
-      (head.changes ?? []).filter((line) => !line.startsWith("??")).join("\n");
-    const committed = after.commit !== before.commit;
-    const edited = tracked(after) !== tracked(before);
-    if (committed || edited || (!before.dirty && after.dirty)) {
-      yield* step(
-        `restore:${stage.name}:${n}`,
-        { returns: nothing },
-        port.restoreHead(p, worktree, before),
-      );
-    }
-    if (committed || edited) {
-      const changed = committed
-        ? `it committed ${after.commit.slice(0, 12)}`
-        : `it changed ${(after.changes ?? [])
-            .filter((line) => !line.startsWith("??"))
-            .slice(0, 5)
-            .map((line) => line.slice(3))
-            .join(", ")}`;
-      yield* event(p, runId, `ev:review-wrote:${stage.name}:${n}`, {
-        kind: "review.wrote",
-        actor: "factory",
-        data: {
-          stage: stage.name,
-          title: stage.title,
-          iteration: n,
-          changed,
-          threadId: record.threadId,
-        },
-      });
-      return {
-        ...record,
-        outcome: "fail",
-        summary: `The review changed the work (${changed}), which a review may not do. Its changes were undone and its result set aside.`,
-        findings: [],
-        criteria: [],
-        output: { wrote: changed },
-      } satisfies StageRecord;
-    }
     const output = record.output as ReviewResult;
     if (record.outcome === "blocked") return record;
     const kept = yield* step(
@@ -889,7 +910,8 @@ export const factoryTask = (
       output.missingEvidence.length > 0 ||
       criteria.some((criterion) => criterion.verdict === "not-verified");
     const verifier = definition.stages.filter((entry) => entry.verify === "after").at(-1);
-    const rounds = pos.evidenceRounds.get(stage.name) ?? 0;
+    // The verifier gets its rounds again on every new commit.
+    const rounds = pos.evidenceRounds.get(`${stage.name}:${before.commit}`) ?? 0;
     const route: FactoryReviewRoute =
       defect || (output.outcome === "fail" && !unproven)
         ? "builder"
@@ -1070,7 +1092,7 @@ export const factoryTask = (
       verifyRun = { commit: head.commit, folder };
     }
     let reviewRun: {
-      readonly before: WorktreeHead;
+      readonly before: WorktreeSnapshot;
       readonly folder: string;
       readonly snapshot: RunRecordSnapshot;
       readonly diff: WorktreeDiff;
@@ -1078,9 +1100,9 @@ export const factoryTask = (
     if (reviewing) {
       // The worktree as the review found it: a review that changes it is set aside (D42).
       const before = yield* step(
-        `head:${stage.name}:${n}`,
-        { returns: json<WorktreeHead>() },
-        port.head(p, worktree),
+        `snapshot:${stage.name}:${n}`,
+        { returns: json<WorktreeSnapshot>() },
+        port.snapshot(p, worktree),
       );
       const folder = yield* step(
         `evidence-folder:${stage.name}:${n}`,
@@ -1329,11 +1351,15 @@ export const factoryTask = (
               : machineResumeBrief(tried.reason);
       }
     }
-    if (reviewRun !== null && record.output !== null) {
-      record = yield* keepReview(p, runId, stage, n, pos, record, setup, launch, {
-        ...reviewRun,
-        definition,
-      });
+    if (reviewRun !== null) {
+      const undone = yield* undoReview(p, runId, stage, n, pos, record, reviewRun.before);
+      if (undone !== null) record = undone;
+      else if (record.output !== null) {
+        record = yield* keepReview(p, runId, stage, n, pos, record, setup, launch, {
+          ...reviewRun,
+          definition,
+        });
+      }
     }
     if (verifyRun !== null && verifying !== null && record.output !== null) {
       record = yield* keepVerification(
@@ -1346,6 +1372,7 @@ export const factoryTask = (
         record,
         setup,
         verifyRun,
+        definition,
       );
     }
     yield* step(
@@ -1666,7 +1693,9 @@ export const factoryTask = (
     // Only an agent stage that may write can commit the changes; anything else gets them committed.
     const builder = stage.next.find((name) => {
       const next = stageOf(definition, name);
-      return next?.kind === "agent" && next.interactionMode !== "plan" && next.verify == null;
+      return foreman
+        ? writesWork(definition, next)
+        : next?.kind === "agent" && next.interactionMode !== "plan" && next.verify == null;
     });
     if (head.dirty && builder !== undefined) {
       const files = head.changes ?? [];
@@ -1894,6 +1923,13 @@ export const factoryTask = (
           if (approval.decision === "request-changes" && stage.onChanges !== null) {
             pos.sendBack = { kind: "gate", stage: stage.title, comment: approval.comment ?? "" };
             pos.stage = stage.onChanges;
+          } else if (foreman && approval.decision === "request-changes") {
+            // The gate stays closed: the Foreman reads the owner's comment and picks who acts on it.
+            pos.sendBack = { kind: "gate", stage: stage.title, comment: approval.comment ?? "" };
+            pos.stage = yield* next(
+              { after: stage.name, failed: false },
+              { kind: "changes", stage: stage.name, comment: approval.comment ?? "" },
+            );
           } else {
             pos.sendBack = null;
             if (foreman) pos.approved.set(stage.name, stagesBehind(definition, stage.name));
@@ -2163,17 +2199,30 @@ export const factoryTask = (
           readonly missingEvidence?: ReviewResult["missingEvidence"];
         } | null;
         if (reviewed?.wrote !== undefined) {
-          // The review runs again, within its budget, told why its last result was set aside.
-          if (bump(pos.failures, stage.name) <= allowanceOf(stage, pos)) {
-            pos.sendBack = { kind: "wrote", changed: reviewed.wrote };
-            pos.stage = stage.name;
-            continue;
+          // The review runs again, told why its last result was set aside; past its budget the
+          // owner decides, since no fixer can change how a review behaves.
+          const failures = bump(pos.failures, stage.name);
+          const allowance = allowanceOf(stage, pos);
+          if (failures > allowance) {
+            yield* askOwner(p, run.id, `budget:${stage.name}:${n}`, {
+              title: `${stage.title} failed (${allowance} of ${allowance}). Run paused`,
+              kind: "budget",
+              reason: "retries-spent",
+              choices: [{ value: "retry" }],
+              data: { stage: stage.name, failures },
+            });
+            bump(pos.grants, stage.name);
           }
+          pos.sendBack = { kind: "wrote", changed: reviewed.wrote };
+          pos.stage = stage.name;
+          continue;
         }
         const verifier = definition.stages.filter((entry) => entry.verify === "after").at(-1);
         if (reviewed?.route === "verifier" && verifier !== undefined) {
           // Missing evidence is the verifier's to produce, on the same commit (D42).
-          bump(pos.evidenceRounds, stage.name);
+          const reviewedAt = (record.output as { readonly verifiedCommit?: string } | null)
+            ?.verifiedCommit;
+          bump(pos.evidenceRounds, `${stage.name}:${reviewedAt ?? ""}`);
           const missing = reviewed.missingEvidence ?? [];
           yield* event(p, run.id, `ev:review-back:${stage.name}:${n}`, {
             kind: "review.sent-back",
@@ -2272,8 +2321,17 @@ export const factoryTask = (
         ? (pos.failures.get(stage.name) ?? 0)
         : bump(pos.failures, stage.name);
       const allowance = allowanceOf(stage, pos);
-      if (stage.onFail === null || failures > allowance) {
+      // A review's defect goes to the builder by cause (D42), whatever its `onFail`; past its
+      // budget the owner decides, never the environment's fixer.
+      const reviewRoute = (record.output as { readonly route?: FactoryReviewRoute } | null)?.route;
+      const builder =
+        foreman && stage.review === true && reviewRoute === "builder"
+          ? builderOf(definition, stage)
+          : null;
+      const routedToBuilder = builder !== null;
+      if ((stage.onFail === null && !routedToBuilder) || failures > allowance) {
         if (
+          !routedToBuilder &&
           sealedRuns &&
           setup.sealed === true &&
           (pos.fixes.get(stage.name) ?? 0) < FIXER_ROUNDS
@@ -2340,8 +2398,6 @@ export const factoryTask = (
         continue;
       }
       pos.sendBack = { kind: "result", record };
-      const reviewRoute = (record.output as { readonly route?: FactoryReviewRoute } | null)?.route;
-      const builder = foreman && reviewRoute === "builder" ? builderOf(definition, stage) : null;
       if (builder !== null) {
         // A defect or a failed criterion is the builder's to fix (D42).
         yield* event(p, run.id, `ev:review-back:${stage.name}:${n}`, {

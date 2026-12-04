@@ -50,7 +50,7 @@ import {
   type RunRecordSnapshot,
   type StageLaunch,
   type WorktreeDiff,
-  type WorktreeHead,
+  type WorktreeSnapshot,
 } from "./FactoryStepPort.ts";
 import { commitIdentityCommands, identityToSet } from "./commitIdentity.ts";
 import { factoryTask } from "./factoryTask.ts";
@@ -117,6 +117,8 @@ export interface Turn {
   readonly uncommitted?: true;
   /** The turn commits a change, whatever its stage (a reviewer that must not, for one). */
   readonly commits?: true;
+  /** The turn ends with a result that fits no schema. */
+  readonly noResult?: true;
   /** A review of the whole run (D42): what it found; it passes clean when absent. */
   readonly review?: {
     readonly findings?: ReadonlyArray<FactoryReviewFinding>;
@@ -333,6 +335,14 @@ const scriptedAgents = (script: Script, heads: Heads) => {
                   reason: `It is a ${scripted.classify}.`,
                 },
               };
+        if (scripted.noResult === true) {
+          return Effect.succeed<AgentResult>({
+            ending: "completed",
+            detail: "",
+            reply: "",
+            output: {} as never,
+          });
+        }
         const reviewFolder = /that bears on your verdict as files in (\S+) and/.exec(prompt)?.[1];
         if (reviewFolder !== undefined) {
           const verdicts = scripted.verdicts ?? { AC1: outcome === "pass" ? "pass" : "fail" };
@@ -532,8 +542,8 @@ export const setup = Effect.fn("setup")(function* (files: Record<string, string>
     readonly role: string;
     readonly risk: string | null;
   }> = [];
-  /** The heads a stage that may not change the worktree was put back to. */
-  const restored: Array<WorktreeHead> = [];
+  /** The snapshots a stage that may not change the worktree was put back to. */
+  const restored: Array<WorktreeSnapshot> = [];
   /** The reviews kept, as the port was given them. */
   const reviews: Array<ReviewRecordInput & { readonly step: string }> = [];
 
@@ -828,11 +838,19 @@ export const setup = Effect.fn("setup")(function* (files: Record<string, string>
               truncated: false,
             },
           ),
-        restoreHead: (_p, _worktree, head) =>
+        snapshot: () =>
+          Effect.sync(() => ({
+            commit: `c${heads.count}`,
+            branch: "factory/task",
+            tree: `t${heads.count}${heads.dirty ? "+changes" : ""}`,
+            stash: heads.dirty ? `s${heads.count}` : null,
+            untracked: [],
+          })),
+        restore: (_p, _worktree, snapshot) =>
           Effect.sync(() => {
-            restored.push(head);
-            heads.count = Number(head.commit.slice(1));
-            heads.dirty = head.dirty;
+            restored.push(snapshot);
+            heads.count = Number(snapshot.commit.slice(1));
+            heads.dirty = snapshot.stash !== null;
           }),
         recordReview: (p, runId, step, review) =>
           runs

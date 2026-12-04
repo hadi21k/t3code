@@ -28,6 +28,7 @@ import { FactoryTaskFiles } from "../FactoryTaskFiles.ts";
 import { FactoryFileStore } from "../record/FactoryFileStore.ts";
 import { FactoryRunRecord } from "../record/FactoryRunRecord.ts";
 import { commitIdentityCommands, identityFromForgeUser, identityToSet } from "./commitIdentity.ts";
+import { restoreTo, snapshotOf } from "./worktreeSnapshot.ts";
 import {
   coordinatorStageOf,
   fixerStageOf,
@@ -1090,24 +1091,11 @@ export const layer = Layer.effect(
           truncated: patch.length > limit,
         };
       }),
-      restoreHead: Effect.fn("FactoryStepPort.restoreHead")(function* (p, worktree, head) {
-        const git = yield* serverGit(p, worktree, "restore the task's commit");
-        const current = (yield* git(["rev-parse", "HEAD"])).trim();
-        if (current !== head.commit) {
-          if (head.dirty) {
-            yield* git(["reset", "--mixed", head.commit]);
-          } else {
-            yield* git(["reset", "--hard", head.commit]);
-            yield* git(["clean", "-fd"]);
-          }
-          return;
-        }
-        if (head.dirty) return;
-        const status = yield* git(["status", "--porcelain"]);
-        if (status.trim().length > 0) {
-          yield* git(["reset", "--hard", "HEAD"]);
-          yield* git(["clean", "-fd"]);
-        }
+      snapshot: Effect.fn("FactoryStepPort.snapshot")(function* (p, worktree) {
+        return yield* snapshotOf(yield* serverGit(p, worktree, "read the task's worktree"));
+      }),
+      restore: Effect.fn("FactoryStepPort.restore")(function* (p, worktree, snapshot) {
+        yield* restoreTo(yield* serverGit(p, worktree, "restore the task's worktree"), snapshot);
       }),
       recordReview: Effect.fn("FactoryStepPort.recordReview")(function* (p, runId, step, review) {
         yield* runs

@@ -293,9 +293,10 @@ const attemptText = (
     }>;
     readonly verifiedCommit?: string;
   } | null;
-  const row = snapshot.stages.find(
-    (entry) => entry.stage === record.stage && entry.iteration === record.iteration,
-  );
+  // A machine retry keeps a row per try; the last one is the attempt's result.
+  const row = snapshot.stages
+    .filter((entry) => entry.stage === record.stage && entry.iteration === record.iteration)
+    .at(-1);
   const tools = (row?.tools ?? [])
     .map((tool) => `${tool.tool} ${tool.calls}${tool.failed > 0 ? ` (${tool.failed} failed)` : ""}`)
     .join(", ");

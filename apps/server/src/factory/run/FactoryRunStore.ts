@@ -1025,9 +1025,10 @@ const make = Effect.gen(function* () {
             readonly on_base: number;
             readonly log_path: string | null;
           }>`
-            SELECT step_name, name, commit_sha, exit_code, on_base, log_path
-            FROM factory_check_runs WHERE task_id = ${taskId} AND run_id = ${runId}
-            ORDER BY ran_at, step_name, name LIMIT ${CHECK_ROWS_LIMIT}
+            SELECT step_name, name, commit_sha, exit_code, on_base, log_path FROM (
+              SELECT * FROM factory_check_runs WHERE task_id = ${taskId} AND run_id = ${runId}
+              ORDER BY ran_at DESC, step_name DESC, name DESC LIMIT ${CHECK_ROWS_LIMIT}
+            ) ORDER BY ran_at, step_name, name
           `;
           const evidence = yield* sql<{
             readonly stage: string;
@@ -1040,9 +1041,12 @@ const make = Effect.gen(function* () {
             readonly file: string | null;
             readonly stale_at: string | null;
           }>`
-            SELECT stage, phase, commit_sha, kind, criterion, verdict, note, file, stale_at
-            FROM factory_evidence WHERE task_id = ${taskId}
-            ORDER BY created_at, evidence_id LIMIT ${EVIDENCE_ROWS_LIMIT}
+            SELECT * FROM (
+              SELECT stage, phase, commit_sha, kind, criterion, verdict, note, file, stale_at,
+                created_at, evidence_id
+              FROM factory_evidence WHERE task_id = ${taskId}
+              ORDER BY created_at DESC, evidence_id DESC LIMIT ${EVIDENCE_ROWS_LIMIT}
+            ) ORDER BY created_at, evidence_id
           `;
           const waits = yield* sql<{
             readonly kind: string;
@@ -1050,12 +1054,14 @@ const make = Effect.gen(function* () {
             readonly step_name: string | null;
             readonly ms: number | null;
           }>`
-            SELECT kind, cause, step_name,
-              CASE WHEN ended_at IS NULL THEN NULL ELSE
-                CAST(round((julianday(ended_at) - julianday(started_at)) * 86400000) AS INTEGER)
-              END AS ms
-            FROM factory_waits WHERE task_id = ${taskId} AND run_id = ${runId}
-            ORDER BY started_at LIMIT ${WAIT_ROWS_LIMIT}
+            SELECT kind, cause, step_name, ms FROM (
+              SELECT kind, cause, step_name, started_at,
+                CASE WHEN ended_at IS NULL THEN NULL ELSE
+                  CAST(round((julianday(ended_at) - julianday(started_at)) * 86400000) AS INTEGER)
+                END AS ms
+              FROM factory_waits WHERE task_id = ${taskId} AND run_id = ${runId}
+              ORDER BY started_at DESC LIMIT ${WAIT_ROWS_LIMIT}
+            ) ORDER BY started_at
           `;
           const snapshot: RunRecordSnapshot = {
             stages: stages.map((row) => ({

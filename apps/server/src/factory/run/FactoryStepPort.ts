@@ -215,6 +215,19 @@ export interface WorktreeHead {
   readonly changes?: ReadonlyArray<string>;
 }
 
+/** A worktree's content by git's own hashes: the same content gives the same snapshot. */
+export interface WorktreeSnapshot {
+  readonly commit: string;
+  /** The branch HEAD is on; null when detached. */
+  readonly branch: string | null;
+  /** The tree of every tracked file as it stands, committed or not. */
+  readonly tree: string;
+  /** A stash commit of the uncommitted changes, which no ref names; null when there are none. */
+  readonly stash: string | null;
+  /** Each untracked file with its content's blob; null past the number kept by content. */
+  readonly untracked: ReadonlyArray<{ readonly path: string; readonly blob: string | null }>;
+}
+
 /** What a verifier run hands over to be kept as evidence (D41). */
 export interface EvidenceInput {
   readonly stage: string;
@@ -487,11 +500,17 @@ export class FactoryStepPort extends Context.Service<
       baseBranch: string,
       limit: number,
     ) => Op<WorktreeDiff>;
+    /** The worktree's content as it stands, to compare and return to after a review (D42). */
+    readonly snapshot: (p: FactoryRunPayload, worktree: string) => Op<WorktreeSnapshot>;
     /**
-     * Puts the worktree back to `head` after a stage that may not change it did (D42): its
-     * commits are dropped and, when `head` was clean, its changes are discarded.
+     * Puts the worktree back to `snapshot` after a stage that may not change it did (D42): its
+     * branch, commit, uncommitted changes and untracked files as they were.
      */
-    readonly restoreHead: (p: FactoryRunPayload, worktree: string, head: WorktreeHead) => Op<void>;
+    readonly restore: (
+      p: FactoryRunPayload,
+      worktree: string,
+      snapshot: WorktreeSnapshot,
+    ) => Op<void>;
     /** Keeps one review of the whole run with its risk rating (D42). */
     readonly recordReview: (
       p: FactoryRunPayload,

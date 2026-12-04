@@ -169,6 +169,65 @@ it.effect(
     ),
 );
 
+it.effect("the verifier gets its rounds for missing evidence again on every new commit", () =>
+  run(
+    Effect.gen(function* () {
+      const unproven = {
+        outcome: "fail" as const,
+        verdicts: { AC1: "not-verified" as const },
+        review: { missing: [{ criterion: "AC1", what: "A recording of the export" }] },
+      };
+      const defect = {
+        outcome: "fail" as const,
+        review: {
+          findings: [
+            {
+              severity: "high" as const,
+              category: "correctness" as const,
+              file: null,
+              line: null,
+              text: "The export drops the last row.",
+              fix: "Include the last row.",
+            },
+          ],
+        },
+      };
+      const harness = yield* setup(
+        {
+          ...REVIEWED_SETUP,
+          "workflows/default.yaml": REVIEWED_SETUP["workflows/default.yaml"]!.replace(
+            "review: true\n    criteria: required",
+            "review: true\n    retries: 1\n    criteria: required",
+          ),
+        },
+        {
+          agents: {
+            reproduce: [{ classify: "feature", verdicts: { AC1: "fail" } }],
+            review: [unproven, defect, unproven, "pass"],
+          },
+          checks: [],
+        },
+      );
+      harness.approvedCommands.hash = harness.definition.commandsHash;
+      yield* harness.boot(
+        Effect.gen(function* () {
+          const runId = yield* harness.startTask;
+          yield* harness.waiting(runId, "sleep pr:wait:1:1");
+          assert.deepStrictEqual(
+            harness.reviews.map((review) => [review.route, review.commit]),
+            [
+              ["verifier", "c2"],
+              ["builder", "c2"],
+              ["verifier", "c3"],
+              ["pass", "c3"],
+            ],
+          );
+        }),
+      );
+    }),
+  ),
+);
+
 it.effect("a review that commits is set aside, its commit undone, and it reviews again", () =>
   run(
     Effect.gen(function* () {
@@ -187,13 +246,43 @@ it.effect("a review that commits is set aside, its commit undone, and it reviews
           const wrote = (yield* events).find((entry) => entry.kind === "review.wrote");
           assert.include(String(wrote?.data.changed), "committed");
           assert.deepStrictEqual(
-            harness.restored.map((head) => head.commit),
+            harness.restored.map((snapshot) => snapshot.commit),
             ["c2"],
           );
           const review = promptsOf(harness.agents.started, "review");
           assert.lengthOf(review, 2);
           assert.include(review[1]!, "Your last review changed the work");
           // Only the second review is recorded: the first one's result was set aside.
+          assert.deepStrictEqual(
+            harness.reviews.map((entry) => [entry.route, entry.commit]),
+            [["pass", "c2"]],
+          );
+        }),
+      );
+    }),
+  ),
+);
+
+it.effect("a review that commits and ends with no result is undone all the same", () =>
+  run(
+    Effect.gen(function* () {
+      const harness = yield* setup(REVIEWED_SETUP, {
+        agents: {
+          reproduce: [{ classify: "feature", verdicts: { AC1: "fail" } }],
+          review: [{ commits: true, noResult: true }, "pass"],
+        },
+        checks: [],
+      });
+      harness.approvedCommands.hash = harness.definition.commandsHash;
+      yield* harness.boot(
+        Effect.gen(function* () {
+          const runId = yield* harness.startTask;
+          yield* harness.waiting(runId, "sleep pr:wait:1:1");
+          assert.deepStrictEqual(
+            harness.restored.map((snapshot) => snapshot.commit),
+            ["c2"],
+          );
+          assert.isDefined((yield* events).find((entry) => entry.kind === "review.wrote"));
           assert.deepStrictEqual(
             harness.reviews.map((entry) => [entry.route, entry.commit]),
             [["pass", "c2"]],

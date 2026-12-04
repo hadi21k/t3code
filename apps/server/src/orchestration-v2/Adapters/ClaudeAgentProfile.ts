@@ -83,7 +83,8 @@ export const WRITE_REFUSED = "Changing the work is refused here";
 const FILE_EDIT_TOOLS = ["Edit", "Write", "MultiEdit", "NotebookEdit"] as const;
 
 /** A git call up to its subcommand: global options such as `-C dir` or `-c key=value` may come first. */
-const GIT = String.raw`\bgit(?:\.exe)?["']?(?:\s+(?:-[Cc]\s+\S+|--[\w-]+(?:=\S+)?|-[pP]))*\s+`;
+const VALUE = String.raw`(?:[^\s"']|"[^"]*"|'[^']*')+`;
+const GIT = String.raw`\bgit(?:\.exe)?["']?(?:\s+(?:-[Cc]\s+${VALUE}|--(?:git-dir|work-tree|namespace|exec-path|config-env)(?:=|\s+)${VALUE}|--[\w-]+(?:=${VALUE})?|-[pP]))*\s+["']?`;
 
 /**
  * Commands that change the repository's history, refs, index or tracked files, matched in the
@@ -92,9 +93,13 @@ const GIT = String.raw`\bgit(?:\.exe)?["']?(?:\s+(?:-[Cc]\s+\S+|--[\w-]+(?:=\S+)
  */
 const WRITE_PATTERNS: ReadonlyArray<RegExp> = [
   new RegExp(
-    String.raw`${GIT}(?:commit|push|pull|merge|rebase|reset|revert|cherry-pick|am|apply|checkout|switch|restore|rm|mv|add|update-ref|clean)\b`,
+    String.raw`${GIT}(?:commit|push|pull|merge|merge-file|rebase|reset|revert|cherry-pick|am|apply|checkout|switch|restore|rm|mv|add|stage|update-ref|clean|bisect|symbolic-ref|read-tree|update-index|notes|replace|submodule|sparse-checkout|filter-branch|commit-tree)\b`,
     "i",
   ),
+  new RegExp(String.raw`${GIT}reflog\s+(?:expire|delete)\b`, "i"),
+  new RegExp(String.raw`${GIT}(?:gc|prune|maintenance)\b`, "i"),
+  // An alias set on the command line can name any write; it is refused whatever it names.
+  /\bgit(?:\.exe)?["']?\s[^\n;&|]*(?:-c\s*["']?|--config-env[=\s]["']?)alias\./i,
   new RegExp(String.raw`${GIT}stash\b(?!\s+(?:list|show)\b)`, "i"),
   new RegExp(
     String.raw`${GIT}tag\s+(?:-[adsfmu]\b|--(?:delete|annotate|sign|force|message)|[^-\s])`,

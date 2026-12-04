@@ -7,7 +7,7 @@ import {
   foremanMovesOf,
 } from "../../apps/server/src/factory/run/coordinator.ts";
 import { type FrozenDefinition, stageOf } from "../../apps/server/src/factory/run/frozen.ts";
-import { provesChange } from "../../apps/server/src/factory/run/factoryTask.ts";
+import { missingProofOf, provesChange } from "../../apps/server/src/factory/run/factoryTask.ts";
 import { C2, type CoordinatorCase } from "./cases.ts";
 import { WORKFLOWS } from "./fixtures.ts";
 
@@ -128,9 +128,7 @@ export function grade(fixture: CoordinatorCase, move: CoordinatorMove | null): G
     // As the run computes it: a pull request waits for every proof stage on the head.
     proofMissing: (name) => {
       if (stageOf(definition, name)?.kind !== "pr") return null;
-      const missing = definition.stages.filter(
-        (stage) => provesChange(stage) && (head === null || proof.get(stage.name) !== head),
-      );
+      const missing = missingProofOf(definition, proof, head);
       return missing.length === 0
         ? null
         : `the pull request waits until ${missing.map((stage) => stage.title).join(", ")} pass on the head commit`;
