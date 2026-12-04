@@ -6,7 +6,7 @@ import * as Layer from "effect/Layer";
 import * as Path from "effect/Path";
 
 import * as ProcessRunner from "../../processRunner.ts";
-import { startOnBlockers } from "./blockers.ts";
+import { remoteBaseOf, startOnBlockers } from "./blockers.ts";
 
 const IDENTITY = { name: "Test", email: "test@example.invalid" };
 
@@ -55,18 +55,28 @@ it.effect("a task's new branch starts with the work of every task it waits on", 
     const started = yield* startOnBlockers(
       runner,
       worktree,
-      ["factory/sf-1-a1", "factory/sf-2-a1", "factory/sf-9-a1"],
+      ["factory/sf-1-a1", "factory/sf-2-a1"],
       IDENTITY,
     );
     assert.deepStrictEqual(started, {
       merged: ["factory/sf-1-a1", "factory/sf-2-a1"],
-      conflict: null,
+      stopped: null,
     });
     assert.strictEqual(
       yield* fileSystem.readFileString(path.join(worktree, "counts.txt")),
       "counts\n",
     );
     assert.strictEqual(yield* fileSystem.readFileString(path.join(worktree, "docs.txt")), "docs\n");
+    // Done again, as a retry does, it merges nothing twice.
+    assert.deepStrictEqual(
+      yield* startOnBlockers(runner, worktree, ["factory/sf-1-a1", "factory/sf-2-a1"], IDENTITY),
+      { merged: [], stopped: null },
+    );
+    // A blocker whose branch the repository lacks stops the start rather than being skipped.
+    assert.deepStrictEqual(
+      yield* startOnBlockers(runner, worktree, ["factory/sf-9-a1"], IDENTITY),
+      { merged: [], stopped: { branch: "factory/sf-9-a1", why: "missing" } },
+    );
   }).pipe(Effect.scoped, Effect.provide(services)),
 );
 
@@ -82,7 +92,10 @@ it.effect("blockers whose work conflicts are named, and the worktree is left cle
       ["factory/sf-1-a1", "factory/sf-2-a1"],
       IDENTITY,
     );
-    assert.deepStrictEqual(started, { merged: ["factory/sf-1-a1"], conflict: "factory/sf-2-a1" });
+    assert.deepStrictEqual(started, {
+      merged: ["factory/sf-1-a1"],
+      stopped: { branch: "factory/sf-2-a1", why: "conflict" },
+    });
     assert.strictEqual(
       yield* fileSystem.readFileString(path.join(worktree, "shared.txt")),
       "one\n",
@@ -94,4 +107,41 @@ it.effect("blockers whose work conflicts are named, and the worktree is left cle
     });
     assert.strictEqual(status.stdout.trim(), "");
   }).pipe(Effect.scoped, Effect.provide(services)),
+);
+
+it.effect(
+  "a base with a remote starts from the remote's base, which holds the squash-merged work",
+  () =>
+    Effect.gen(function* () {
+      const fileSystem = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const runner = yield* ProcessRunner.ProcessRunner;
+      const home = yield* fileSystem.makeTempDirectoryScoped({ prefix: "t3-factory-remote-" });
+      const git = (cwd: string, ...args: Array<string>) =>
+        runner.run({
+          command: "git",
+          args: ["-c", "user.name=Test", "-c", "user.email=test@example.invalid", ...args],
+          cwd,
+        });
+      const forge = path.join(home, "forge.git");
+      const checkout = path.join(home, "checkout");
+      const other = path.join(home, "other");
+      yield* git(home, "init", "-q", "--bare", "-b", "main", forge);
+      yield* git(home, "clone", "-q", forge, checkout);
+      yield* fileSystem.writeFileString(path.join(checkout, "a.txt"), "a\n");
+      yield* git(checkout, "add", "-A");
+      yield* git(checkout, "commit", "-q", "-m", "base");
+      yield* git(checkout, "push", "-q", "origin", "main");
+      // The forge squash-merges a blocker: a commit on its main the checkout has not fetched.
+      yield* git(home, "clone", "-q", forge, other);
+      yield* fileSystem.writeFileString(path.join(other, "b.txt"), "b\n");
+      yield* git(other, "add", "-A");
+      yield* git(other, "commit", "-q", "-m", "squashed blocker");
+      yield* git(other, "push", "-q", "origin", "main");
+
+      assert.strictEqual(yield* remoteBaseOf(runner, checkout, "main"), "origin/main");
+      const fetched = yield* git(checkout, "show", "origin/main:b.txt");
+      assert.strictEqual(fetched.stdout, "b\n");
+      assert.isNull(yield* remoteBaseOf(runner, checkout, "no-such-branch"));
+    }).pipe(Effect.scoped, Effect.provide(services)),
 );

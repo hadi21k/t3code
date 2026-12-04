@@ -690,11 +690,12 @@ export const FactoryBoardStreamItem = Schema.Union([
   Schema.Struct({
     kind: Schema.Literal("project.updated"),
     project: FactoryProjectState,
-  }),
-  /** Every objective of the project as it is now, re-sent whole when one changes. */
-  Schema.Struct({
-    kind: Schema.Literal("objectives.updated"),
-    objectives: Schema.Array(FactoryObjective),
+    /**
+     * Every objective of the project as it is now, when they changed; absent when they did not.
+     * Carried here rather than as an item of its own, so a client that predates them still reads
+     * the stream.
+     */
+    objectives: Schema.optionalKey(Schema.Array(FactoryObjective)),
   }),
 ]);
 export type FactoryBoardStreamItem = typeof FactoryBoardStreamItem.Type;

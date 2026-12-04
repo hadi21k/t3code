@@ -57,7 +57,12 @@ import {
 } from "./FactoryStepPort.ts";
 import { lowerMode } from "./factoryTask.ts";
 import { cleanEntries, knowledgeBriefOf } from "../knowledge.ts";
-import { blockerBranchesOf, startOnBlockers } from "../objectives/blockers.ts";
+import {
+  blockerBranchesOf,
+  remoteBaseOf,
+  startedOnBlockersKey,
+  startOnBlockers,
+} from "../objectives/blockers.ts";
 import { objectiveBriefOf } from "../objectives/objectiveRecord.ts";
 import { ObjectiveStore } from "../objectives/ObjectiveStore.ts";
 import { probeInstance } from "./instanceNote.ts";
@@ -572,47 +577,67 @@ export const layer = Layer.effect(
           runner
             .run({ command: "git", args, cwd: root })
             .pipe(Effect.mapError(failed(`run git ${args[0]}`)));
-        if (
-          yield* fileSystem
-            .exists(path.join(target, ".git"))
-            .pipe(Effect.orElseSucceed(() => false))
-        ) {
-          return target;
-        }
-        const branch = yield* git([
-          "rev-parse",
-          "--verify",
-          "--quiet",
-          `refs/heads/${setup.branch}`,
-        ]);
-        const added = yield* git(
-          Number(branch.code ?? 1) === 0
-            ? ["worktree", "add", target, setup.branch]
-            : ["worktree", "add", "-b", setup.branch, target, setup.baseBranch],
+        // A task of an objective starts on the work of the tasks it waits on (D47).
+        const blockers = yield* blockerBranchesOf(store, FactoryTaskId.make(p.taskId)).pipe(
+          Effect.mapError(failed("read the tasks it waits on")),
         );
-        if (Number(added.code ?? 1) !== 0) {
-          return yield* new FactoryStepError({
-            operation: "make the worktree",
-            detail: added.stderr.trim(),
-          });
-        }
-        // The pull request opens against the task's base, which T3 reads from this key.
-        yield* git(["config", `branch.${setup.branch}.t3-merge-base`, setup.baseBranch]);
-        if (Number(branch.code ?? 1) !== 0) {
-          const blockers = yield* blockerBranchesOf(store, FactoryTaskId.make(p.taskId)).pipe(
-            Effect.mapError(failed("read the tasks it waits on")),
+        const startedKey = startedOnBlockersKey(setup.branch);
+        if (
+          !(yield* fileSystem
+            .exists(path.join(target, ".git"))
+            .pipe(Effect.orElseSucceed(() => false)))
+        ) {
+          const branch = yield* git([
+            "rev-parse",
+            "--verify",
+            "--quiet",
+            `refs/heads/${setup.branch}`,
+          ]);
+          const fresh = Number(branch.code ?? 1) !== 0;
+          const remoteBase =
+            fresh && blockers.length > 0
+              ? yield* remoteBaseOf(runner, root, setup.baseBranch)
+              : null;
+          const added = yield* git(
+            fresh
+              ? ["worktree", "add", "-b", setup.branch, target, remoteBase ?? setup.baseBranch]
+              : ["worktree", "add", target, setup.branch],
           );
-          const started = yield* startOnBlockers(
-            runner,
-            target,
-            blockers,
-            identityToSet(setup.commitIdentity ?? null, { name: "", email: "" })!,
-          ).pipe(Effect.mapError(failed("start on the tasks it waits on")));
-          if (started.conflict !== null) {
+          if (Number(added.code ?? 1) !== 0) {
             return yield* new FactoryStepError({
-              operation: "start on the tasks it waits on",
-              detail: `the work of ${started.conflict} does not merge cleanly with the others it waits on`,
+              operation: "make the worktree",
+              detail: added.stderr.trim(),
             });
+          }
+          // The pull request opens against the task's base, which T3 reads from this key.
+          yield* git(["config", `branch.${setup.branch}.t3-merge-base`, setup.baseBranch]);
+          if (remoteBase !== null) yield* git(["config", startedKey, "remote"]);
+        }
+        if (blockers.length > 0) {
+          // Unset until the blockers' branches merged in, so a retry after a failure does it again.
+          const started = yield* git(["config", "--get", startedKey]);
+          if (Number(started.code ?? 1) !== 0) {
+            const value = (key: string) =>
+              git(["config", "--get", key]).pipe(
+                Effect.map((out) => (Number(out.code ?? 1) === 0 ? out.stdout.trim() : "")),
+              );
+            const own = { name: yield* value("user.name"), email: yield* value("user.email") };
+            const merged = yield* startOnBlockers(
+              runner,
+              target,
+              blockers,
+              identityToSet(setup.commitIdentity ?? null, own) ?? own,
+            ).pipe(Effect.mapError(failed("start on the tasks it waits on")));
+            if (merged.stopped !== null) {
+              return yield* new FactoryStepError({
+                operation: "start on the tasks it waits on",
+                detail:
+                  merged.stopped.why === "missing"
+                    ? `the branch of ${merged.stopped.branch}, which this task waits on, is not in the repository`
+                    : `the work of ${merged.stopped.branch} does not merge cleanly with the others it waits on`,
+              });
+            }
+            yield* git(["config", startedKey, "merged"]);
           }
         }
         return target;

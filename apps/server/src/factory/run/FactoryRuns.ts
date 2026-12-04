@@ -671,7 +671,7 @@ const make = Effect.gen(function* () {
   const resumePlans = Effect.fn("FactoryRuns.resumePlans")(function* () {
     for (const objective of yield* objectives.active) {
       if (objective.state !== "planning" || objective.planRunId !== null) continue;
-      yield* workflows
+      const started = yield* workflows
         .start(
           FACTORY_OBJECTIVE_PLAN_WORKFLOW,
           {
@@ -683,7 +683,12 @@ const make = Effect.gen(function* () {
             idempotencyKey: `${FACTORY_OBJECTIVE_PLAN_WORKFLOW}:${objective.objectiveId}:${objective.planAttempt}`,
           },
         )
-        .pipe(Effect.ignore);
+        .pipe(Effect.option);
+      // Recorded, so a stop can cancel it.
+      if (Option.isSome(started))
+        yield* objectives
+          .change(objective.objectiveId, null, { planRunId: started.value.runId }, null)
+          .pipe(Effect.ignore);
     }
   });
 

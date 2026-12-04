@@ -2,6 +2,7 @@ import {
   type FactoryBoardCounts,
   type FactoryBoardStreamItem,
   type FactoryCard,
+  type FactoryObjective,
   FactoryRequestError,
   type FactoryTaskStreamItem,
   type ProjectId,
@@ -212,8 +213,7 @@ const make = Effect.gen(function* () {
           const { items } = yield* changedCards(afterSequence, REPLAY_LIMIT);
           initial = [
             ...items,
-            { kind: "project.updated", project: header.state },
-            { kind: "objectives.updated", objectives },
+            { kind: "project.updated", project: header.state, objectives },
             { kind: "synchronized" },
           ];
         }
@@ -230,17 +230,31 @@ const make = Effect.gen(function* () {
               const finished = changed.items.some(
                 (item) => item.kind === "card.upserted" && item.card.column === "done",
               );
-              if (wakeUp.taskId === null || finished) {
+              // Objectives are read again only when the change could touch one: a project-level
+              // change, or a card of an objective's task.
+              const touchesObjective =
+                wakeUp.taskId === null ||
+                changed.items.some(
+                  (item) => item.kind === "card.upserted" && item.card.objective !== undefined,
+                );
+              let objectives: ReadonlyArray<FactoryObjective> | undefined;
+              if (touchesObjective) {
+                const now = yield* objectivesOf(projectId);
+                const text = signatureOf(now);
+                if (text !== (yield* Ref.get(lastObjectives))) {
+                  yield* Ref.set(lastObjectives, text);
+                  objectives = now;
+                }
+              }
+              if (wakeUp.taskId === null || finished || objectives !== undefined) {
                 const project = yield* projectState(context);
-                items.push({ kind: "project.updated", project: project.state });
+                items.push({
+                  kind: "project.updated",
+                  project: project.state,
+                  ...(objectives === undefined ? {} : { objectives }),
+                });
               }
               items.push(...changed.items);
-              const objectivesNow = yield* objectivesOf(projectId);
-              const text = signatureOf(objectivesNow);
-              if (text !== (yield* Ref.get(lastObjectives))) {
-                yield* Ref.set(lastObjectives, text);
-                items.push({ kind: "objectives.updated", objectives: objectivesNow });
-              }
               return items;
             }),
           ),

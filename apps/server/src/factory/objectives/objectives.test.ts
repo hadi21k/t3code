@@ -290,10 +290,25 @@ it.effect("a stop archives the tasks that never started and leaves running ones 
       const [first] = yield* objectives.tasks(created.objectiveId);
       yield* sql`UPDATE factory_tasks SET started_at = ${AT} WHERE task_id = ${first!.taskId}`;
       const running = Option.getOrThrow(yield* objectives.get(created.objectiveId));
-      const stopped = Option.getOrThrow(
-        yield* objectives.change(created.objectiveId, running.revision, { state: "stopped" }, null),
+      const stopped = yield* objectives.stop(created.objectiveId, running.revision, {
+        kind: "objective.stopped",
+        actor: "owner",
+        data: {},
+        dedupeKey: "cmd:3",
+      });
+      assert.strictEqual(Option.getOrThrow(stopped).state, "stopped");
+      assert.isTrue(yield* objectives.hasEvent(created.objectiveId, "cmd:3"));
+      // The same stop again finds the objective moved on and changes nothing.
+      assert.isTrue(
+        Option.isNone(
+          yield* objectives.stop(created.objectiveId, running.revision, {
+            kind: "objective.stopped",
+            actor: "owner",
+            data: {},
+            dedupeKey: "cmd:3",
+          }),
+        ),
       );
-      yield* objectives.archiveUnstarted(stopped);
       assert.deepStrictEqual(
         (yield* objectives.tasks(created.objectiveId)).map((task) => task.state),
         ["backlog", "archived"],

@@ -14,6 +14,7 @@ import { factoryProjectUnavailable } from "../factoryCards.ts";
 import * as FactoryDefinitions from "../FactoryDefinitions.ts";
 import { FactoryStore, type FactoryStoreError } from "../FactoryStore.ts";
 import type { FactorySession } from "../FactoryTasks.ts";
+import { diffRangeOf } from "../run/FactoryChanges.ts";
 import { checkBreakdown } from "./objectiveLogic.ts";
 import { FACTORY_OBJECTIVE_PLAN_WORKFLOW } from "./objectivePlan.ts";
 import { approveBreakdown, breakdownOffsetOf } from "./objectiveRecord.ts";
@@ -124,6 +125,12 @@ const make = Effect.gen(function* () {
   return FactoryObjectives.of({
     command: Effect.fn("FactoryObjectives.command")(function* (projectOf, input, session) {
       const dedupeKey = `cmd:${input.requestId}`;
+      // A retry of a command whose answer was lost finds its own event and answers as it did.
+      if (input.action !== "create") {
+        const found = yield* objectives.get(input.objectiveId);
+        if (Option.isSome(found) && (yield* objectives.hasEvent(input.objectiveId, dedupeKey)))
+          return resultOf(found.value);
+      }
       switch (input.action) {
         case "create": {
           const project = yield* projectOf(input.projectId);
@@ -132,6 +139,11 @@ const make = Effect.gen(function* () {
           if (Option.isSome(before)) return resultOf(before.value);
           const baseBranch =
             input.baseBranch ?? (yield* definitions.currentBranch(project.workspaceRoot));
+          if (diffRangeOf(baseBranch, "HEAD") === null)
+            return yield* new FactoryRequestError({
+              reason: "invalid-input",
+              message: `Tasks open their pull requests into a branch, and ${baseBranch} is not a plain branch name.`,
+            });
           const created = yield* objectives.create({
             projectId: project.projectId,
             title: input.title,
@@ -166,7 +178,10 @@ const make = Effect.gen(function* () {
           );
           const offset = breakdownOffsetOf(objective);
           const kept = objective.milestones.slice(0, offset);
-          if (input.milestones.slice(0, offset).some((title, index) => title !== kept[index]))
+          if (
+            input.milestones.length < offset ||
+            input.milestones.slice(0, offset).some((title, index) => title !== kept[index])
+          )
             return yield* new FactoryRequestError({
               reason: "invalid-input",
               message: "A milestone already reviewed cannot change.",
@@ -280,20 +295,14 @@ const make = Effect.gen(function* () {
             ["planning", "breakdown", "running", "milestone-review"],
             "This objective has already ended.",
           );
-          const changed = yield* objectives.change(
-            objective.objectiveId,
-            input.expectedRevision,
-            { state: "stopped" },
-            {
-              kind: "objective.stopped",
-              actor: "owner",
-              sessionId: session.sessionId,
-              data: { from: objective.state },
-              dedupeKey,
-            },
-          );
+          const changed = yield* objectives.stop(objective.objectiveId, input.expectedRevision, {
+            kind: "objective.stopped",
+            actor: "owner",
+            sessionId: session.sessionId,
+            data: { from: objective.state },
+            dedupeKey,
+          });
           if (Option.isNone(changed)) return yield* stale();
-          yield* objectives.archiveUnstarted(changed.value);
           if (objective.state === "planning" && objective.planRunId !== null)
             yield* workflows
               .cancel(objective.planRunId, "the owner stopped the objective")

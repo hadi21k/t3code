@@ -50,9 +50,13 @@ export function applyFactoryBoardItem(
     case "synchronized":
       return state === undefined ? state : { ...state, live: true };
     case "project.updated":
-      return state === undefined ? state : { ...state, project: item.project };
-    case "objectives.updated":
-      return state === undefined ? state : { ...state, objectives: item.objectives };
+      return state === undefined
+        ? state
+        : {
+            ...state,
+            project: item.project,
+            ...(item.objectives === undefined ? {} : { objectives: item.objectives }),
+          };
     case "card.upserted": {
       if (state === undefined || item.sequence <= state.lastSequence) return state;
       const others = state.cards.filter((card) => card.taskId !== item.card.taskId);

@@ -152,8 +152,20 @@ export class ObjectiveStore extends Context.Service<
       taskId: FactoryTaskId,
       reason: string,
     ) => Effect.Effect<void, StoreError>;
-    /** Archives the objective's tasks that never started, as a stop does. */
-    readonly archiveUnstarted: (objective: ObjectiveRow) => Effect.Effect<void, StoreError>;
+    /**
+     * Stops the objective and archives its tasks that never started, in one transaction, so no
+     * stopped objective leaves a task to start; none when it moved on meanwhile.
+     */
+    readonly stop: (
+      objectiveId: FactoryObjectiveId,
+      expectedRevision: number,
+      event: ObjectiveEvent,
+    ) => Effect.Effect<Option.Option<ObjectiveRow>, StoreError>;
+    /** Whether a command or engine step already wrote its event for the objective. */
+    readonly hasEvent: (
+      objectiveId: FactoryObjectiveId,
+      dedupeKey: string,
+    ) => Effect.Effect<boolean, StoreError>;
     /** Keeps the summary the engine wrote for a merged task, once. */
     readonly setSummary: (
       taskId: FactoryTaskId,
@@ -588,19 +600,41 @@ const make = Effect.gen(function* () {
         }),
       );
     }),
-    archiveUnstarted: Effect.fn("ObjectiveStore.archiveUnstarted")(function* (objective) {
-      yield* commit(
-        "archive an objective's tasks",
-        (touched) => touched.map((taskId) => ({ projectId: objective.projectId, taskId })),
+    stop: Effect.fn("ObjectiveStore.stop")(function* (objectiveId, expectedRevision, event) {
+      return yield* commit(
+        "stop an objective",
+        (result) =>
+          Option.match(result, {
+            onNone: () => [],
+            onSome: ({ row, touched }) => [
+              { projectId: row.projectId, taskId: null },
+              ...touched.map((taskId) => ({ projectId: row.projectId, taskId })),
+            ],
+          }),
         Effect.gen(function* () {
           const at = yield* nowIso;
-          return yield* archive(
-            objective.projectId,
-            objective.objectiveId,
-            at,
-            "the objective stopped",
-          );
+          const updated = yield* sql<{ readonly project_id: string }>`
+            UPDATE factory_objectives
+            SET state = 'stopped', finished_at = ${at}, revision = revision + 1, updated_at = ${at}
+            WHERE objective_id = ${objectiveId} AND revision = ${expectedRevision}
+            RETURNING project_id
+          `;
+          const [row] = updated;
+          if (row === undefined) return Option.none();
+          const touched = yield* archive(row.project_id, objectiveId, at, "the objective stopped");
+          yield* insertEvent(objectiveId, event, at);
+          const stopped = Option.getOrThrow(yield* selectObjective(objectiveId));
+          return Option.some({ row: stopped, touched });
         }),
+      ).pipe(Effect.map(Option.map(({ row }) => row)));
+    }),
+    hasEvent: Effect.fn("ObjectiveStore.hasEvent")(function* (objectiveId, dedupeKey) {
+      return yield* read(
+        "read an objective's history",
+        sql<{ readonly n: number }>`
+          SELECT count(*) AS n FROM factory_objective_events
+          WHERE objective_id = ${objectiveId} AND dedupe_key = ${dedupeKey}
+        `.pipe(Effect.map((rows) => (rows[0]?.n ?? 0) > 0)),
       );
     }),
     setSummary: Effect.fn("ObjectiveStore.setSummary")(function* (taskId, summary) {

@@ -20,7 +20,7 @@ import {
 import { plannerBrief, tidyBreakdown } from "./objectiveLogic.ts";
 import { ObjectivePlanPort } from "./objectivePlan.ts";
 import { approveBreakdown, breakdownOffsetOf, checkpointsOf } from "./objectiveRecord.ts";
-import { ObjectiveStore } from "./ObjectiveStore.ts";
+import { type ObjectiveRow, ObjectiveStore } from "./ObjectiveStore.ts";
 
 const CONTEXT_TEXT_LIMIT = 20_000;
 
@@ -95,6 +95,28 @@ export const layer = Layer.effect(
         Effect.map((text) => [{ path: file, text: text.slice(0, CONTEXT_TEXT_LIMIT) }]),
         Effect.orElseSucceed(() => []),
       );
+
+    /** The owner turned the approval checkpoint off: the breakdown goes on the board as planned. */
+    const approveIfRelaxed = Effect.fn("ObjectivePlanPort.approveIfRelaxed")(function* (
+      p: { readonly projectId: string; readonly attempt: number },
+      objective: ObjectiveRow,
+    ) {
+      if (objective.breakdown.length === 0 || objective.planFailure !== null) return;
+      const { approveBreakdown: asks } = yield* checkpointsOf(
+        store,
+        ProjectId.make(p.projectId),
+      ).pipe(Effect.mapError(failed("read the project's checkpoints")));
+      if (asks) return;
+      const project = yield* projectOf(p.projectId);
+      yield* approveBreakdown(deps, {
+        objective,
+        expectedRevision: objective.revision,
+        repository: project.title,
+        actor: "engine",
+        sessionId: null,
+        dedupeKey: `plan:${p.attempt}:approved`,
+      }).pipe(Effect.mapError(failed("approve the breakdown")));
+    });
 
     return ObjectivePlanPort.of({
       prepare: Effect.fn("ObjectivePlanPort.prepare")(function* (p, runId) {
@@ -181,7 +203,19 @@ export const layer = Layer.effect(
       }),
       write: Effect.fn("ObjectivePlanPort.write")(function* (p, runId, outcome) {
         const waiting = yield* waitingOn(p.objectiveId, p.attempt);
-        if (Option.isNone(waiting)) return;
+        if (Option.isNone(waiting)) {
+          // Saved before a restart cut the step short: only the approval may be left to do.
+          const saved = yield* objectives
+            .get(p.objectiveId as never)
+            .pipe(Effect.mapError(failed("read the objective")));
+          if (
+            Option.isSome(saved) &&
+            saved.value.state === "breakdown" &&
+            saved.value.planAttempt === p.attempt
+          )
+            yield* approveIfRelaxed(p, saved.value);
+          return;
+        }
         const objective = waiting.value;
         if ("failed" in outcome) {
           yield* objectives
@@ -231,21 +265,7 @@ export const layer = Layer.effect(
           )
           .pipe(Effect.mapError(failed("keep the breakdown")));
         if (Option.isNone(changed) || !tidy.ok) return;
-        const { approveBreakdown: asks } = yield* checkpointsOf(
-          store,
-          ProjectId.make(p.projectId),
-        ).pipe(Effect.mapError(failed("read the project's checkpoints")));
-        if (asks) return;
-        // The owner turned this checkpoint off: the breakdown goes on the board as planned.
-        const project = yield* projectOf(p.projectId);
-        yield* approveBreakdown(deps, {
-          objective: changed.value,
-          expectedRevision: changed.value.revision,
-          repository: project.title,
-          actor: "engine",
-          sessionId: null,
-          dedupeKey: `plan:${p.attempt}:approved`,
-        }).pipe(Effect.mapError(failed("approve the breakdown")));
+        yield* approveIfRelaxed(p, changed.value);
       }),
       finish: Effect.fn("ObjectivePlanPort.finish")(function* (p, end) {
         const waiting = yield* waitingOn(p.objectiveId, p.attempt).pipe(

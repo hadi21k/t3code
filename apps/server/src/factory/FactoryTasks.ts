@@ -316,6 +316,14 @@ const make = Effect.gen(function* () {
       // An archived task comes back to Backlog this way, and only this way.
       if (Option.isSome(stored) && stored.value.state === "archived" && input.to === "backlog") {
         yield* enabledProject(stored.value.projectId);
+        // Its objective planned it; a new breakdown, not a restore, brings its work back (D47).
+        if (stored.value.objective !== null)
+          return yield* new FactoryRequestError({
+            reason: "move-refused",
+            taskId: stored.value.taskId,
+            message:
+              "A task of an objective cannot come back on its own. Adjust the objective to plan the work again.",
+          });
         if (stored.value.revision !== input.expectedRevision) return yield* stale();
         // A restored task goes back where it was archived from: Backlog, or Done for a finished run.
         const archivedFrom = yield* archivedStateOf(stored.value);
