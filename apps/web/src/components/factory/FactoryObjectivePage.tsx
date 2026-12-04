@@ -275,7 +275,7 @@ function FactoryObjectiveView({
       gt("Tasks"),
       progress.total > 0
         ? gt("{merged} of {total} merged", { merged: progress.merged, total: progress.total })
-        : objective.breakdown.length > 0
+        : objective.state === "breakdown" && objective.breakdown.length > 0
           ? gt("{count, plural, one {{count} in the breakdown} other {{count} in the breakdown}}", {
               count: objective.breakdown.length,
             })
