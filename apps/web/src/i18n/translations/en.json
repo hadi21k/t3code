@@ -6476,6 +6476,8 @@
   "73f31bbed81834a2": "This project has no task with that number. Go back to the board to find it.",
   "6262882d60bf59ec": "Could not load the task",
   "6b3dfda6728cbeec": "Archived",
+  "36fc945e5d8cb190": "Its objective plans this work again when you adjust it.",
+  "25df7a24965a66f0": "Its objective starts it once the tasks it waits on are merged.",
   "80dc476458718796": "Restore",
   "6fed84a5e21aed17": "Start task",
   "9b5df864942c7460": "Cancel run",

@@ -600,7 +600,16 @@ function FactoryTask({
               resolve(column.name)
             )}
           </Badge>
-          {task.archived ? (
+          {card.objective !== undefined && (task.archived || card.column === "backlog") ? (
+            // Its objective starts it, and plans it again when it is adjusted (D47).
+            <span className="ms-auto text-muted-foreground text-xs">
+              {task.archived ? (
+                <T>Its objective plans this work again when you adjust it.</T>
+              ) : (
+                <T>Its objective starts it once the tasks it waits on are merged.</T>
+              )}
+            </span>
+          ) : task.archived ? (
             <Button
               size="sm"
               variant="outline"

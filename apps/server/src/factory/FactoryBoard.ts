@@ -156,6 +156,10 @@ const make = Effect.gen(function* () {
         const objectives = yield* objectivesOf(projectId);
         // Sent again only when they changed: a run's every event wakes the board.
         const lastObjectives = yield* Ref.make(signatureOf(objectives));
+        /** Of each objective's task, what its objective shows of it; most run events change none. */
+        const shownOf = (card: FactoryCard) =>
+          `${card.column}|${card.pullRequest?.state ?? ""}|${card.pullRequest?.number ?? ""}`;
+        const lastShown = yield* Ref.make(new Map<string, string>());
 
         const cardsFor = Effect.fn("FactoryBoard.cards")(function* () {
           const [tasks, project] = yield* Effect.all([
@@ -232,11 +236,20 @@ const make = Effect.gen(function* () {
               );
               // Objectives are read again only when the change could touch one: a project-level
               // change, or a card of an objective's task.
-              const touchesObjective =
-                wakeUp.taskId === null ||
-                changed.items.some(
-                  (item) => item.kind === "card.upserted" && item.card.objective !== undefined,
-                );
+              const shown = new Map(yield* Ref.get(lastShown));
+              let touchesObjective = wakeUp.taskId === null;
+              for (const item of changed.items) {
+                if (item.kind === "card.removed") {
+                  touchesObjective ||= shown.delete(item.taskId);
+                } else if (item.kind === "card.upserted" && item.card.objective !== undefined) {
+                  const now = shownOf(item.card);
+                  if (shown.get(item.card.taskId) !== now) {
+                    shown.set(item.card.taskId, now);
+                    touchesObjective = true;
+                  }
+                }
+              }
+              yield* Ref.set(lastShown, shown);
               let objectives: ReadonlyArray<FactoryObjective> | undefined;
               if (touchesObjective) {
                 const now = yield* objectivesOf(projectId);

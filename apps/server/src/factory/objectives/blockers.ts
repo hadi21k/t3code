@@ -12,8 +12,15 @@ import type { ProcessRunner } from "../../processRunner.ts";
 import type { FactoryStore } from "../FactoryStore.ts";
 import type { CommitIdentity } from "../run/FactoryStepPort.ts";
 
-/** Set on a task's branch once it started on its blockers' work, by which way. */
+/**
+ * Set on a task's branch once it started on its blockers' work: the remote base it started from,
+ * or `merged` when it merged their branches.
+ */
 export const startedOnBlockersKey = (branch: string) => `branch.${branch}.t3-started-on-blockers`;
+
+/** What a task's change is measured against: the remote base it started from, else its base. */
+export const diffBaseOf = (started: string, base: string) =>
+  started.length > 0 && started !== "merged" ? started : base;
 
 /** The branches of the tasks a task waits on, in its order; none for a task of its own. */
 export const blockerBranchesOf = Effect.fn("FactoryObjectives.blockerBranches")(function* (

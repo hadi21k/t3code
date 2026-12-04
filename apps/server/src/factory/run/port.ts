@@ -59,6 +59,7 @@ import { lowerMode } from "./factoryTask.ts";
 import { cleanEntries, knowledgeBriefOf } from "../knowledge.ts";
 import {
   blockerBranchesOf,
+  diffBaseOf,
   remoteBaseOf,
   startedOnBlockersKey,
   startOnBlockers,
@@ -598,6 +599,8 @@ export const layer = Layer.effect(
             fresh && blockers.length > 0
               ? yield* remoteBaseOf(runner, root, setup.baseBranch)
               : null;
+          // Set first: a branch made from the remote's base must never get its blockers merged in.
+          if (remoteBase !== null) yield* git(["config", startedKey, remoteBase]);
           const added = yield* git(
             fresh
               ? ["worktree", "add", "-b", setup.branch, target, remoteBase ?? setup.baseBranch]
@@ -611,7 +614,6 @@ export const layer = Layer.effect(
           }
           // The pull request opens against the task's base, which T3 reads from this key.
           yield* git(["config", `branch.${setup.branch}.t3-merge-base`, setup.baseBranch]);
-          if (remoteBase !== null) yield* git(["config", startedKey, "remote"]);
         }
         if (blockers.length > 0) {
           // Unset until the blockers' branches merged in, so a retry after a failure does it again.
@@ -1125,7 +1127,22 @@ export const layer = Layer.effect(
           });
         }
         const git = yield* serverGit(p, worktree, "read the task's change");
-        const base = (yield* git(["merge-base", baseBranch, "HEAD"])).trim();
+        // A task that started from the remote's base is measured against it, not a stale local one.
+        const started = yield* runner
+          .run({
+            command: "git",
+            args: [
+              "config",
+              "--get",
+              startedOnBlockersKey((yield* git(["rev-parse", "--abbrev-ref", "HEAD"])).trim()),
+            ],
+            cwd: yield* rootOf(p),
+          })
+          .pipe(
+            Effect.map((out) => (Number(out.code ?? 1) === 0 ? out.stdout.trim() : "")),
+            Effect.orElseSucceed(() => ""),
+          );
+        const base = (yield* git(["merge-base", diffBaseOf(started, baseBranch), "HEAD"])).trim();
         const flags = ["--no-color", "--no-ext-diff", "--no-textconv"];
         const stat = yield* git(["diff", ...flags, "--stat", base]);
         const patch = yield* git(["diff", ...flags, base]);

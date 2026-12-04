@@ -45,6 +45,16 @@ const notFound = () =>
   new FactoryRequestError({ reason: "not-found", message: "This objective does not exist." });
 const refusedNow = (message: string) => new FactoryRequestError({ reason: "stale", message });
 
+/** The event each command writes, which a retry of it finds. */
+const COMMAND_EVENT = {
+  edit: "breakdown.edited",
+  approve: "breakdown.approved",
+  "plan-again": "breakdown.asked",
+  "go-on": "milestone.approved",
+  adjust: "milestone.adjusted",
+  stop: "objective.stopped",
+} as const;
+
 const resultOf = (row: ObjectiveRow): FactoryObjectiveCommandResult => ({
   objectiveId: row.objectiveId,
   number: row.number,
@@ -108,6 +118,26 @@ const make = Effect.gen(function* () {
     return Option.getOrElse(named, () => changed.value);
   });
 
+  /** Starts, or finds, the Planner run of the objective's current attempt and records it. */
+  const startRecordedPlan = Effect.fn("FactoryObjectives.startRecordedPlan")(function* (
+    objective: ObjectiveRow,
+  ) {
+    const { runId } = yield* workflows
+      .start(
+        FACTORY_OBJECTIVE_PLAN_WORKFLOW,
+        {
+          objectiveId: objective.objectiveId,
+          projectId: objective.projectId,
+          attempt: objective.planAttempt,
+        },
+        {
+          idempotencyKey: `${FACTORY_OBJECTIVE_PLAN_WORKFLOW}:${objective.objectiveId}:${objective.planAttempt}`,
+        },
+      )
+      .pipe(Effect.orDie);
+    yield* objectives.change(objective.objectiveId, null, { planRunId: runId }, null);
+  });
+
   /** The objective in one of the states a command acts in, at the revision the owner saw. */
   const objectiveIn = Effect.fn("FactoryObjectives.objectiveIn")(function* (
     input: { readonly objectiveId: ObjectiveRow["objectiveId"]; readonly expectedRevision: number },
@@ -125,18 +155,34 @@ const make = Effect.gen(function* () {
   return FactoryObjectives.of({
     command: Effect.fn("FactoryObjectives.command")(function* (projectOf, input, session) {
       const dedupeKey = `cmd:${input.requestId}`;
-      // A retry of a command whose answer was lost finds its own event and answers as it did.
+      // A retry of a command whose answer was lost finds its own event and answers with the
+      // objective as it is now; the client reads only its number from it.
       if (input.action !== "create") {
         const found = yield* objectives.get(input.objectiveId);
-        if (Option.isSome(found) && (yield* objectives.hasEvent(input.objectiveId, dedupeKey)))
+        if (Option.isSome(found)) yield* enabledProject(found.value.projectId);
+        const kind = Option.isSome(found)
+          ? yield* objectives.eventKind(input.objectiveId, dedupeKey)
+          : null;
+        if (Option.isSome(found) && kind !== null) {
+          if (kind !== COMMAND_EVENT[input.action])
+            return yield* new FactoryRequestError({
+              reason: "request-reused",
+              message: "This request id was already used for a different change.",
+            });
           return resultOf(found.value);
+        }
       }
       switch (input.action) {
         case "create": {
           const project = yield* projectOf(input.projectId);
           yield* enabledProject(project.projectId);
           const before = yield* objectives.byRequest(project.projectId, dedupeKey);
-          if (Option.isSome(before)) return resultOf(before.value);
+          if (Option.isSome(before)) {
+            // The first try stopped before its Planner run was started: start it under its key.
+            if (before.value.state === "planning" && before.value.planRunId === null)
+              yield* startRecordedPlan(before.value);
+            return resultOf(before.value);
+          }
           const baseBranch =
             input.baseBranch ?? (yield* definitions.currentBranch(project.workspaceRoot));
           if (diffRangeOf(baseBranch, "HEAD") === null)

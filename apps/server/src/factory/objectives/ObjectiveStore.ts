@@ -166,6 +166,11 @@ export class ObjectiveStore extends Context.Service<
       objectiveId: FactoryObjectiveId,
       dedupeKey: string,
     ) => Effect.Effect<boolean, StoreError>;
+    /** The kind of the event a command or engine step wrote, if it did. */
+    readonly eventKind: (
+      objectiveId: FactoryObjectiveId,
+      dedupeKey: string,
+    ) => Effect.Effect<string | null, StoreError>;
     /** Keeps the summary the engine wrote for a merged task, once. */
     readonly setSummary: (
       taskId: FactoryTaskId,
@@ -627,6 +632,15 @@ const make = Effect.gen(function* () {
           return Option.some({ row: stopped, touched });
         }),
       ).pipe(Effect.map(Option.map(({ row }) => row)));
+    }),
+    eventKind: Effect.fn("ObjectiveStore.eventKind")(function* (objectiveId, dedupeKey) {
+      return yield* read(
+        "read an objective's history",
+        sql<{ readonly kind: string }>`
+          SELECT kind FROM factory_objective_events
+          WHERE objective_id = ${objectiveId} AND dedupe_key = ${dedupeKey}
+        `.pipe(Effect.map((rows) => rows[0]?.kind ?? null)),
+      );
     }),
     hasEvent: Effect.fn("ObjectiveStore.hasEvent")(function* (objectiveId, dedupeKey) {
       return yield* read(

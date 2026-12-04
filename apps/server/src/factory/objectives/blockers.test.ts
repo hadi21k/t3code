@@ -6,7 +6,7 @@ import * as Layer from "effect/Layer";
 import * as Path from "effect/Path";
 
 import * as ProcessRunner from "../../processRunner.ts";
-import { remoteBaseOf, startOnBlockers } from "./blockers.ts";
+import { diffBaseOf, remoteBaseOf, startOnBlockers } from "./blockers.ts";
 
 const IDENTITY = { name: "Test", email: "test@example.invalid" };
 
@@ -145,3 +145,9 @@ it.effect(
       assert.isNull(yield* remoteBaseOf(runner, checkout, "no-such-branch"));
     }).pipe(Effect.scoped, Effect.provide(services)),
 );
+
+it("a task that started from the remote's base is measured against it", () => {
+  assert.strictEqual(diffBaseOf("origin/main", "main"), "origin/main");
+  assert.strictEqual(diffBaseOf("merged", "main"), "main");
+  assert.strictEqual(diffBaseOf("", "main"), "main");
+});

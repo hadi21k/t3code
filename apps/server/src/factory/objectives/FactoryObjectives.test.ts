@@ -115,6 +115,14 @@ it.effect("a command sent again with its request id answers as it did and change
       // Its answer was lost: the same request again finds its approval and answers the same.
       const retried = yield* send(approve);
       assert.strictEqual(retried.revision, approved.revision);
+      // The same request id for a different change is refused, never answered as done.
+      const reused = yield* send({
+        action: "stop",
+        requestId: request("req-2"),
+        objectiveId: first.objectiveId,
+        expectedRevision: approved.revision,
+      }).pipe(Effect.flip);
+      assert.strictEqual((reused as { readonly reason: string }).reason, "request-reused");
       assert.strictEqual((yield* store.tasks(first.objectiveId)).length, 1);
     }).pipe(Effect.provide(services));
   }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
