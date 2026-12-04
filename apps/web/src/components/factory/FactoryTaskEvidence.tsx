@@ -9,6 +9,8 @@ import {
 import { T, useGT, useMessages } from "gt-react";
 
 import { Badge } from "~/components/ui/badge";
+import { InlineButton } from "~/components/ui/button";
+import { Tooltip, TooltipPopup, TooltipTrigger } from "~/components/ui/tooltip";
 import {
   Select,
   SelectItem,
@@ -126,23 +128,22 @@ function EvidenceOpen(props: {
   // The slot keeps its width while the link loads, so the rows stay in columns.
   if (resource === null || link._tag !== "Success") return <span className="w-10 shrink-0" />;
   return (
-    <a
-      href={link.url}
-      target="_blank"
-      rel="noreferrer"
-      aria-label={
-        plays
-          ? gt("Play {evidence}", { evidence: props.label })
-          : gt("Open {evidence}", { evidence: props.label })
-      }
-      className="w-10 shrink-0 text-end text-foreground underline-offset-4 hover:underline"
-    >
-      {plays ? (
-        <T context="plays a recording kept as evidence">Play</T>
-      ) : (
-        <T context="opens a file kept as evidence">Open</T>
-      )}
-    </a>
+    <span className="flex w-10 shrink-0 justify-end">
+      <InlineButton
+        render={<a href={link.url} target="_blank" rel="noreferrer" />}
+        aria-label={
+          plays
+            ? gt("Play {evidence}", { evidence: props.label })
+            : gt("Open {evidence}", { evidence: props.label })
+        }
+      >
+        {plays ? (
+          <T context="plays a recording kept as evidence">Play</T>
+        ) : (
+          <T context="opens a file kept as evidence">Open</T>
+        )}
+      </InlineButton>
+    </span>
   );
 }
 
@@ -207,18 +208,28 @@ export function FactoryTaskEvidence(props: {
               )}
             >
               {run.items.toSorted(savedCheckFirst).map((item) => (
-                <li key={item.id} className="flex min-w-0 items-baseline gap-2 text-xs">
+                <li key={item.id} className="flex min-w-0 items-center gap-2 text-xs">
                   <span className="w-10 shrink-0 font-mono text-muted-foreground">
                     {item.criterion ?? ""}
                   </span>
                   <span className="w-32 shrink-0 text-muted-foreground">
                     {resolve(evidenceKindLabel(item.kind))}
                   </span>
-                  <span className="min-w-0 flex-1">
-                    {item.kind === "check"
-                      ? gt("The steps the verifier runs again on every new commit.")
-                      : (item.note ?? resolve(evidenceKindLabel(item.kind)))}
-                  </span>
+                  {/* One line per piece; the whole note shows on hover. */}
+                  {item.kind !== "check" && item.note !== null ? (
+                    <Tooltip>
+                      <TooltipTrigger render={<span className="min-w-0 flex-1 truncate" />}>
+                        {item.note}
+                      </TooltipTrigger>
+                      <TooltipPopup className="max-w-96">{item.note}</TooltipPopup>
+                    </Tooltip>
+                  ) : (
+                    <span className="min-w-0 flex-1 truncate">
+                      {item.kind === "check"
+                        ? gt("The steps the verifier runs again on every new commit.")
+                        : resolve(evidenceKindLabel(item.kind))}
+                    </span>
+                  )}
                   <EvidenceOpen
                     environmentId={props.environmentId}
                     item={item}
