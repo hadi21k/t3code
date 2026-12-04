@@ -322,7 +322,9 @@ export const layer = Layer.effect(
      * which is saved as the setting so the owner sees and can change it. Null when neither names
      * anyone; the worktree then keeps git's own identity, or the fallback when git has none.
      */
-    const commitIdentity = Effect.fn("FactoryStepPort.commitIdentity")(function* () {
+    const commitIdentity = Effect.fn("FactoryStepPort.commitIdentity")(function* (
+      readOnly: boolean,
+    ) {
       const current = yield* settings.getSettings.pipe(
         Effect.mapError(failed("read the settings")),
       );
@@ -330,7 +332,7 @@ export const layer = Layer.effect(
       if (typed.name.length > 0 && typed.email.length > 0) return typed;
       // What the owner typed stays; the forge login, then git in the worktree, fill the rest.
       const partial = typed.name.length > 0 || typed.email.length > 0 ? typed : null;
-      if (FAKE_FORGE) return partial;
+      if (FAKE_FORGE || readOnly) return partial;
       const login = yield* runner
         .run({ command: "gh", args: ["api", "user"], timeout: "20 seconds" })
         .pipe(Effect.option);
@@ -414,7 +416,7 @@ export const layer = Layer.effect(
           attachments: task.value.attachments,
           context,
           lookEvery: LOOK_EVERY,
-          commitIdentity: yield* commitIdentity(),
+          commitIdentity: yield* commitIdentity(p.bench !== undefined),
         };
       }),
       event: Effect.fn("FactoryStepPort.event")(function* (p, runId, step, write) {
@@ -523,9 +525,11 @@ export const layer = Layer.effect(
         // The coordinator only reads the record; a stage that does the work gets the note.
         if (role === "coordinator" || launch.blocked !== null) return launch;
         const stageFiles = yield* taskFiles.forStage(setup.attachments ?? []);
-        const knowledge = yield* store
-          .receiveKnowledge(ProjectId.make(p.projectId))
-          .pipe(Effect.mapError(failed("read the project's knowledge")));
+        const knowledge = yield* (
+          p.bench === undefined
+            ? store.receiveKnowledge(ProjectId.make(p.projectId))
+            : store.knowledge(ProjectId.make(p.projectId))
+        ).pipe(Effect.mapError(failed("read the project's knowledge")));
         const probed = yield* probeInstance(runner, {
           runtimeMode: launch.runtimeMode,
           fakeForge: FAKE_FORGE || p.bench !== undefined,
@@ -658,6 +662,7 @@ export const layer = Layer.effect(
         function* (p, runId, step, worktree, check, definition) {
           yield* containers.enter({
             taskId: p.taskId,
+            local: p.bench !== undefined,
             runId,
             stage: check,
             kind: "check",
@@ -733,6 +738,7 @@ export const layer = Layer.effect(
           );
           yield* containers.enter({
             taskId: p.taskId,
+            local: p.bench !== undefined,
             runId,
             stage: check,
             kind: "baseline",
@@ -941,6 +947,7 @@ export const layer = Layer.effect(
           });
           return yield* containers.enter({
             taskId: p.taskId,
+            local: p.bench !== undefined,
             runId,
             stage,
             kind,

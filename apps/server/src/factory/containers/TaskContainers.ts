@@ -46,6 +46,22 @@ const homeConfig = Config.String("HOME").pipe(Config.withDefault("/data/home"));
 
 /** What a task's own home gets from the server's: its logins and config, never its Claude folder. */
 const HOME_COPIES = [".gitconfig", ".config/git", ".config/gh", ".ssh", ".claude.json"];
+/** A task whose work must stay on the instance (a benchmark's run, D44) gets no forge sign-in. */
+const LOCAL_HOME_COPIES = [".gitconfig", ".config/git", ".claude.json"];
+/**
+ * And no way to sign in from its environment: git and gh find no token and never prompt. The
+ * server's own pull request for such a task goes to its in-memory forge.
+ */
+const LOCAL_TASK_ENV: Readonly<Record<string, string>> = {
+  GH_TOKEN: "",
+  GITHUB_TOKEN: "",
+  GH_ENTERPRISE_TOKEN: "",
+  GLAB_TOKEN: "",
+  GIT_TERMINAL_PROMPT: "0",
+  GIT_ASKPASS: "/bin/false",
+  SSH_ASKPASS: "/bin/false",
+  SSH_AUTH_SOCK: "",
+};
 /** Parts of the shared Claude folder every session obeys or runs: read-only in a task. */
 const CLAUDE_READ_ONLY = [
   "plugins",
@@ -87,6 +103,8 @@ export interface EnterInput {
   readonly worktree: string;
   /** Files and folders the task's stages are handed by path: its files, skills. */
   readonly readOnly: ReadonlyArray<string>;
+  /** Its work stays on the instance (a benchmark's run): no forge or SSH sign-in reaches it. */
+  readonly local?: boolean;
 }
 
 /**
@@ -336,6 +354,7 @@ export const layer = Layer.effect(
     const ownHome = Effect.fn("TaskContainers.ownHome")(function* (
       taskId: string,
       worktree: string,
+      local: boolean,
     ) {
       const own = path.join(scratchOf(taskId), "home");
       const ownClaude = path.join(scratchOf(taskId), "claude");
@@ -343,7 +362,7 @@ export const layer = Layer.effect(
         yield* fileSystem.remove(folder, { recursive: true }).pipe(Effect.ignore);
         yield* fileSystem.makeDirectory(folder, { recursive: true });
       }
-      for (const entry of HOME_COPIES) {
+      for (const entry of local ? LOCAL_HOME_COPIES : HOME_COPIES) {
         const from = path.join(home, entry);
         if (!(yield* exists(from))) continue;
         yield* fileSystem.makeDirectory(path.dirname(path.join(own, entry)), { recursive: true });
@@ -416,7 +435,7 @@ export const layer = Layer.effect(
       yield* fileSystem
         .makeDirectory(scratchOf(input.taskId), { recursive: true })
         .pipe(Effect.mapError(failed("make the task's folder")));
-      const homes = yield* ownHome(input.taskId, input.worktree).pipe(
+      const homes = yield* ownHome(input.taskId, input.worktree, input.local === true).pipe(
         Effect.mapError(failed("make the task's home")),
       );
       yield* dockerOk(
@@ -549,7 +568,10 @@ export const layer = Layer.effect(
       wanted.set(input.taskId, input);
       const entry = {
         container: containerNameOf(input.taskId),
-        env: proxyEnvironment(port, token),
+        env: {
+          ...proxyEnvironment(port, token),
+          ...(input.local === true ? LOCAL_TASK_ENV : {}),
+        },
         ensure: ensure(input.taskId),
       };
       yield* registry.register(input.worktree, entry);

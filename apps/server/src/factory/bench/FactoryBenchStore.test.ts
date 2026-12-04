@@ -169,6 +169,80 @@ it.effect("a benchmark stops at its usage cap and says so; the rest is left unru
   ),
 );
 
+it.effect(
+  "a benchmark cancelled before it starts a run starts none, and its tasks are never the board's",
+  () =>
+    withStore(
+      Effect.gen(function* () {
+        const bench = yield* FactoryBenchStore;
+        const sql = yield* SqlClient.SqlClient;
+        const benchId = yield* bench.create({
+          projectId: PROJECT,
+          kind: "candidate",
+          candidate: { version: null, agents: {} },
+          cases: ["task:task-1"],
+          capUsd: null,
+          actor: "owner",
+        });
+        const plan = yield* bench.plan(benchId, "wf-1");
+        // One run started, then the owner cancels: the next one is not started.
+        const first = yield* bench.prepare(plan[0]!);
+        assert.isFalse("failed" in first);
+        yield* bench.cancel(benchId);
+        assert.deepStrictEqual(yield* bench.prepare(plan[1]!), { failed: "cancelled" });
+        const runs = yield* FactoryRunStore.FactoryRunStore;
+        assert.deepStrictEqual(yield* runs.readyCandidates, []);
+        const started = yield* runs.startedTasks;
+        assert.isFalse(
+          started.some((task) => task.taskId === ("failed" in first ? "" : first.taskId)),
+        );
+        const [row] = yield* sql<{ readonly status: string }>`
+          SELECT status FROM factory_bench_runs WHERE bench_id = ${benchId}
+        `;
+        assert.equal(row?.status, "cancelled");
+        assert.deepStrictEqual(yield* bench.ownerOf(benchId), {
+          projectId: PROJECT,
+          runId: "wf-1",
+          status: "cancelled",
+        });
+      }),
+    ),
+);
+
+it.effect("a run that could not finish counts against its side, not as missing", () =>
+  withStore(
+    Effect.gen(function* () {
+      const bench = yield* FactoryBenchStore;
+      const sql = yield* SqlClient.SqlClient;
+      const benchId = yield* bench.create({
+        projectId: PROJECT,
+        kind: "candidate",
+        candidate: { version: null, agents: {} },
+        cases: ["task:task-1"],
+        capUsd: null,
+        actor: "owner",
+      });
+      const plan = yield* bench.plan(benchId, "wf-1");
+      for (const planned of plan) {
+        const started = yield* bench.prepare(planned);
+        const taskId = "failed" in started ? null : started.taskId;
+        if (planned.side === "candidate") {
+          yield* bench.measure(planned.attemptId, { outcome: "stopped", reason: "unknown-stage" });
+          continue;
+        }
+        yield* sql`INSERT INTO factory_stage_results (task_id, run_id, step_name, stage, stage_kind, iteration, outcome, summary, output_json, criteria_json, started_at, ended_at) VALUES (${taskId}, ${`run-${planned.attemptId}`}, 'result:bench-reference:1', 'bench-reference', 'agent', 1, 'pass', '', '{"verdict":"pass","summary":"ok","criteria":[{"id":"AC1","verdict":"pass","evidence":"ran"}]}', '[]', ${AT}, ${AT})`;
+        yield* sql`INSERT INTO factory_task_events (project_id, task_id, run_id, dedupe_key, kind, actor, data_json, at) VALUES (${PROJECT}, ${taskId}, 'r', 'graded', 'bench.graded', 'engine', '{"verdict":"pass","regressions":[]}', ${AT})`;
+        yield* bench.measure(planned.attemptId, { outcome: "completed", reason: "" });
+      }
+      const detail = yield* bench.detail(PROJECT, benchId);
+      const solved = detail?.rows.find((row) => row.measure === "solved");
+      assert.equal(solved?.baseline?.mean, 1);
+      assert.equal(solved?.candidate?.mean, 0);
+      assert.equal(solved?.result, "worse");
+    }),
+  ),
+);
+
 it("a candidate changes only what it names, over the instance's own overrides", () => {
   const instance = {
     models: { reviewer: { instanceId: "claudeAgent", model: "claude-opus-5-5" } },

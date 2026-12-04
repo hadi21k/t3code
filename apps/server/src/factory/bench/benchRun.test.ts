@@ -73,6 +73,27 @@ it.effect("every agent of a benchmark's run is refused any push or forge write",
 );
 
 it.effect(
+  "a reference turn that cannot finish ends the grade as an error, and the run still ends instead of pausing",
+  () =>
+    Effect.gen(function* () {
+      const result = yield* benchRun({
+        sealed: true,
+        agents: {
+          [REFERENCE_STAGE]: Array.from({ length: 6 }, () => ({
+            dies: "Claude Code process terminated by signal SIGKILL",
+          })),
+        },
+        checks: [],
+      });
+      assert.equal(result.end.status, "completed");
+      assert.equal(result.reference?.outcome, "error");
+      const graded = result.events.find((event) => event.kind === "bench.graded");
+      assert.isDefined(graded);
+      assert.isNotNull(JSON.parse(graded!.data_json).error);
+    }),
+);
+
+it.effect(
   "a benchmark's run ends where it would wait for the owner, and the stop is counted and graded",
   () =>
     Effect.gen(function* () {

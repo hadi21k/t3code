@@ -61,13 +61,16 @@ export const FactoryBenchCandidate = Schema.Struct({
 });
 export type FactoryBenchCandidate = typeof FactoryBenchCandidate.Type;
 
+/** A usage cap in US dollars: above zero. */
+const FactoryBenchCap = Schema.Finite.check(Schema.isGreaterThan(0));
+
 export const FactoryBenchSettings = Schema.Struct({
   nightly: Schema.Boolean,
   /** The fixed sample the nightly run takes; empty takes the three newest task cases. */
   nightlyCases: Schema.Array(Schema.String),
   /** Usage caps in US dollars at API prices, as the run record counts cost (D40). */
-  nightCapUsd: Schema.NullOr(Schema.Finite),
-  candidateCapUsd: Schema.NullOr(Schema.Finite),
+  nightCapUsd: Schema.NullOr(FactoryBenchCap),
+  candidateCapUsd: Schema.NullOr(FactoryBenchCap),
 });
 export type FactoryBenchSettings = typeof FactoryBenchSettings.Type;
 
@@ -98,12 +101,26 @@ export const FactoryBenchStatus = Schema.Literals([
 ]);
 export type FactoryBenchStatus = typeof FactoryBenchStatus.Type;
 
+/** One thing a candidate changes from production. */
+export const FactoryBenchChange = Schema.Union([
+  Schema.Struct({ kind: Schema.Literal("version"), version: PositiveInt }),
+  Schema.Struct({
+    kind: Schema.Literal("model"),
+    agent: Schema.String,
+    model: Schema.String,
+    effort: Schema.NullOr(Schema.String),
+  }),
+  Schema.Struct({ kind: Schema.Literal("instructions"), agent: Schema.String }),
+  Schema.Struct({ kind: Schema.Literal("mode"), mode: RuntimeMode }),
+]);
+export type FactoryBenchChange = typeof FactoryBenchChange.Type;
+
 export const FactoryBenchSummary = Schema.Struct({
   benchId: Schema.String,
   kind: Schema.Literals(["candidate", "nightly"]),
   status: FactoryBenchStatus,
-  /** What the candidate changes, one line per change, as the owner chose it. */
-  changes: Schema.Array(Schema.String),
+  /** What the candidate changes, as the owner chose it. */
+  changes: Schema.Array(FactoryBenchChange),
   productionVersion: Schema.NullOr(PositiveInt),
   cases: NonNegativeInt,
   attempts: Schema.Struct({ done: NonNegativeInt, total: NonNegativeInt }),
@@ -176,7 +193,9 @@ export const FactoryBenchAttempt = Schema.Struct({
   repeat: PositiveInt,
   status: Schema.Literals(["waiting", "running", "graded", "failed", "skipped"]),
   /** Why it failed or was skipped, in words people read. */
-  reason: Schema.NullOr(Schema.Literals(["cap", "cancelled", "no-base", "start-failed", "error"])),
+  reason: Schema.NullOr(
+    Schema.Literals(["cap", "cancelled", "no-base", "start-failed", "error", "paused"]),
+  ),
   solved: Schema.NullOr(Schema.Boolean),
   verdict: Schema.NullOr(Schema.Literals(["pass", "fail"])),
   regressions: Schema.NullOr(NonNegativeInt),
@@ -209,7 +228,8 @@ export const FactoryBenchStartInput = FactoryCommand({
   projectId: ProjectId,
   candidate: FactoryBenchCandidate,
   cases: Schema.Array(Schema.String).check(Schema.isMinLength(1)),
-  capUsd: Schema.NullOr(Schema.Finite),
+  /** Null takes the project's cap per benchmark; a cap above that one is lowered to it. */
+  capUsd: Schema.NullOr(FactoryBenchCap),
 });
 export type FactoryBenchStartInput = typeof FactoryBenchStartInput.Type;
 

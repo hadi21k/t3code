@@ -68,7 +68,7 @@ export const factoryBench = <A>(
             const pending = yield* step(
               `pending:${i}:${k}`,
               { returns: Schema.Number },
-              bench.pendingCost(payload.benchId),
+              bench.pendingCost(plan[i - 1]!.attemptId),
             );
             if (pending === 0) break;
             yield* sleep(`settle:${i}:${k}`, SETTLE_WAIT);
@@ -99,6 +99,7 @@ export const factoryBench = <A>(
               reason: ended.outcome === "completed" ? "" : ended.reason,
             }),
           );
+          yield* step(`cleanup:${i}`, { returns: Schema.Void }, bench.cleanup(attempt.attemptId));
         }
       }),
   );

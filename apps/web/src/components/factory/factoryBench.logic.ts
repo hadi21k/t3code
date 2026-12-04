@@ -86,11 +86,15 @@ function formatBenchValue(
   locale: string,
   duration: (ms: number) => string,
 ): string {
-  if (PERCENT_MEASURES.has(measure)) return `${Math.round(value * 100)}%`;
+  if (PERCENT_MEASURES.has(measure)) {
+    return new Intl.NumberFormat(locale, { style: "percent", maximumFractionDigits: 0 }).format(
+      value,
+    );
+  }
   if (measure === "costUsd") return formatUsd(value, locale);
   if (measure === "tokens") return formatTokens(Math.round(value));
   if (measure === "minutes" || measure === "waitMinutes") return duration(value * 60_000);
-  return value.toFixed(value % 1 === 0 ? 0 : 1);
+  return new Intl.NumberFormat(locale, { maximumFractionDigits: 1 }).format(value);
 }
 
 /** A side's figure and its spread (null when every repeat gave the same), or null without one. */
@@ -103,30 +107,4 @@ export function benchFigureText(
   if (figure === null) return null;
   const text = (value: number) => formatBenchValue(measure, value, locale, duration);
   return { mean: text(figure.mean), low: text(figure.low), high: text(figure.high) };
-}
-
-/** A candidate's change, as the server lists it, taken apart for its words. */
-export type BenchChange =
-  | { readonly kind: "version"; readonly version: number }
-  | {
-      readonly kind: "model";
-      readonly agent: string;
-      readonly model: string;
-      readonly effort: string | null;
-    }
-  | { readonly kind: "instructions"; readonly agent: string }
-  | { readonly kind: "mode"; readonly mode: string };
-
-export function readBenchChange(line: string): BenchChange | null {
-  const [kind, ...rest] = line.split(":");
-  if (kind === "version" && rest[0] !== undefined) {
-    const version = Number(rest[0]);
-    return Number.isInteger(version) ? { kind, version } : null;
-  }
-  if (kind === "model" && rest.length >= 2) {
-    return { kind, agent: rest[0]!, model: rest[1]!, effort: rest[2] ?? null };
-  }
-  if (kind === "instructions" && rest[0] !== undefined) return { kind, agent: rest[0] };
-  if (kind === "mode" && rest[0] !== undefined) return { kind, mode: rest[0] };
-  return null;
 }

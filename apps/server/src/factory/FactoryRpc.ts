@@ -717,8 +717,16 @@ const make = Effect.gen(function* () {
     benchStart: Effect.fn("FactoryRpc.benchStart")(function* (input) {
       yield* readableSetup(input.projectId);
       // The request id names the benchmark, so a retried start finds the one it began.
-      const known = yield* benchOp(benches.runOf(input.projectId, input.requestId));
-      if (known !== null) return { sequence: 0, replayed: true, benchId: input.requestId };
+      const known = yield* benchOp(benches.ownerOf(input.requestId));
+      if (known !== null) {
+        if (known.projectId !== input.projectId) {
+          return yield* new FactoryRequestError({
+            reason: "request-reused",
+            message: "This request id was already used for a different change.",
+          });
+        }
+        return { sequence: 0, replayed: true, benchId: input.requestId };
+      }
       const benchId = yield* benchOp(
         benches.create({
           benchId: input.requestId,
@@ -737,11 +745,19 @@ const make = Effect.gen(function* () {
     }),
     benchCancel: Effect.fn("FactoryRpc.benchCancel")(function* (input) {
       yield* readableSetup(input.projectId);
-      const runId = yield* benchOp(benches.runOf(input.projectId, input.benchId));
-      if (runId !== null) {
-        yield* workflows.cancel(runId, "cancelled by the owner").pipe(Effect.ignore);
+      const known = yield* benchOp(benches.ownerOf(input.benchId));
+      if (known === null || known.projectId !== input.projectId) {
+        return yield* new FactoryRequestError({
+          reason: "not-found",
+          message: "This benchmark is not on this instance.",
+        });
       }
-      return { sequence: 0, replayed: false };
+      // Marked first, so a benchmark whose run has not planned yet starts nothing either.
+      yield* benchOp(benches.cancel(input.benchId));
+      if (known.runId !== null) {
+        yield* workflows.cancel(known.runId, "cancelled by the owner").pipe(Effect.ignore);
+      }
+      return { sequence: 0, replayed: known.status !== "running" };
     }),
     benchSettings: Effect.fn("FactoryRpc.benchSettings")(function* (input) {
       yield* readableSetup(input.projectId);

@@ -509,6 +509,7 @@ const make = Effect.gen(function* () {
         SELECT t.task_id, t.project_id, t.number, t.priority, t.ready_at FROM factory_tasks t
         JOIN factory_projects p ON p.project_id = t.project_id
         WHERE t.state = 'ready' AND p.enabled = 1 AND p.current_definition_hash IS NOT NULL
+          AND t.bench_attempt_id IS NULL
         ORDER BY ${sql.literal(PRIORITY_ORDER)}, t.ready_at, t.project_id, t.number
       `.pipe(
         Effect.map((rows) =>
@@ -532,7 +533,7 @@ const make = Effect.gen(function* () {
         readonly definition_hash: string | null;
       }>`
         SELECT task_id, project_id, run_id, attempt, definition_hash FROM factory_tasks
-        WHERE state = 'started' AND finished_at IS NULL
+        WHERE state = 'started' AND finished_at IS NULL AND bench_attempt_id IS NULL
       `.pipe(Effect.map((rows) => rows.map(startedOf))),
     ),
     cancelledOpenRuns: read(

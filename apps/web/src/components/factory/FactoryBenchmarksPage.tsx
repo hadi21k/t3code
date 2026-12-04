@@ -3,6 +3,7 @@ import {
   type EnvironmentId,
   type FactoryBenchAttempt,
   type FactoryBenchCandidate,
+  type FactoryBenchChange,
   type FactoryBenchDetail,
   type FactoryBenchList,
   type FactoryBenchOptions,
@@ -63,9 +64,7 @@ import {
   BENCH_RESULT_WORDS,
   BENCH_STATUS_WORDS,
   BENCH_UNAVAILABLE_WORDS,
-  type BenchChange,
   benchFigureText,
-  readBenchChange,
 } from "./factoryBench.logic";
 import { newFactoryRequestId } from "./factoryBoard.logic";
 import { type FactoryQueryView, useFactoryQuery } from "./factoryFailure";
@@ -290,18 +289,20 @@ function BenchTitle({
   readonly target: Ready;
 }) {
   const gt = useGT();
+  const locale = useLocale();
   const modelName = useFactoryModelName(target.environmentId, target.projectId);
   if (bench.kind === "nightly") return <T>Nightly sample of production</T>;
-  const changes = bench.changes.flatMap((line) => {
-    const change = readBenchChange(line);
-    return change === null ? [] : [changeText(change, gt, modelName)];
-  });
+  const changes = bench.changes.map((change) => changeText(change, gt, modelName));
   if (changes.length === 0) return <T>Production against itself</T>;
-  return <span className="whitespace-normal">{changes.join("; ")}</span>;
+  return (
+    <span className="whitespace-normal">
+      {new Intl.ListFormat(locale, { type: "conjunction" }).format(changes)}
+    </span>
+  );
 }
 
 function changeText(
-  change: BenchChange,
+  change: FactoryBenchChange,
   gt: ReturnType<typeof useGT>,
   modelName: (value: FactoryModelValue) => string,
 ): string {
@@ -649,11 +650,13 @@ function BenchStartForm({
               >
                 <SelectTrigger size="sm" aria-label={gt("Setup to start from")}>
                   <SelectValue>
-                    {(version ?? data.productionVersion) === data.productionVersion
-                      ? gt("Version {number}, in production", {
-                          number: data.productionVersion ?? 0,
-                        })
-                      : gt("Version {number}", { number: version ?? 0 })}
+                    {version === null || version === data.productionVersion
+                      ? data.productionVersion === null
+                        ? gt("Not saved yet")
+                        : gt("Version {number}, in production", {
+                            number: data.productionVersion,
+                          })
+                      : gt("Version {number}", { number: version })}
                   </SelectValue>
                 </SelectTrigger>
                 <SelectPopup>
@@ -1106,7 +1109,11 @@ function BenchRuns({
               <td className="py-2.5 pl-6 whitespace-nowrap">{sideWords[attempt.side]}</td>
               <td className="py-2.5 pl-6 text-right tabular-nums">{attempt.repeat}</td>
               <td className="py-2.5 pr-2 pl-6 whitespace-nowrap">
-                {attempt.status !== "graded" ? (
+                {attempt.reason === "paused" ? (
+                  <span className="block max-w-48 whitespace-normal text-warning-foreground">
+                    <T>Stopped on an error. Cancel the benchmark to end it.</T>
+                  </span>
+                ) : attempt.status !== "graded" ? (
                   m(BENCH_ATTEMPT_WORDS[attempt.status])
                 ) : (
                   <span className="flex flex-col gap-0.5">
@@ -1132,7 +1139,7 @@ function BenchRuns({
                         attempt.costUsd === null ? null : formatUsd(attempt.costUsd, locale),
                       ]
                         .filter((part) => part !== null)
-                        .join(", ")}
+                        .join(" · ")}
                     </span>
                   </span>
                 )}

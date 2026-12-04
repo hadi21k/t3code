@@ -12,6 +12,7 @@ import {
   type FactoryBenchAttempt,
   type FactoryBenchCandidate,
   type FactoryBenchCase,
+  type FactoryBenchChange,
   type FactoryBenchDetail,
   type FactoryBenchList,
   type FactoryBenchOptions,
@@ -40,6 +41,7 @@ import {
   type FactoryRunPayload,
   type RunOverrides,
 } from "../run/FactoryStepPort.ts";
+import { lowerMode } from "../run/factoryTask.ts";
 import { freezeDefinition, runOverridesOf, storeFiles } from "../run/frozen.ts";
 import { type BenchMeasures, compare, type MeasuredAttempt } from "./compare.ts";
 import {
@@ -88,11 +90,20 @@ export class FactoryBenchStore extends Context.Service<
       readonly actor: string;
     }) => Op<string>;
     readonly saveSettings: (projectId: ProjectId, settings: FactoryBenchSettings) => Op<void>;
-    /** The workflow run a benchmark is in, for a cancel. */
-    readonly runOf: (projectId: ProjectId, benchId: string) => Op<string | null>;
+    /** A benchmark's project, workflow run (null until it plans) and state; null when none. */
+    readonly ownerOf: (benchId: string) => Op<{
+      readonly projectId: string;
+      readonly runId: string | null;
+      readonly status: string;
+    } | null>;
+    /** Ends a benchmark by the owner's decision: the runs not started yet are left out. */
+    readonly cancel: (benchId: string) => Op<void>;
     // The benchmark's workflow, one step each.
     readonly plan: (benchId: string, runId: string) => Op<ReadonlyArray<PlannedAttempt>>;
-    readonly pendingCost: (benchId: string) => Op<number>;
+    /** Steps of one attempt whose cost Claude has not written yet. */
+    readonly pendingCost: (attemptId: string) => Op<number>;
+    /** Removes an attempt's worktree and branch from the project once it is measured. */
+    readonly cleanup: (attemptId: string) => Op<void>;
     readonly atCap: (benchId: string) => Op<boolean>;
     readonly stopAtCap: (benchId: string) => Op<void>;
     readonly prepare: (
@@ -123,25 +134,30 @@ const failed = (operation: string) => (cause: unknown) =>
     detail: cause instanceof Error ? cause.message : String(cause),
   });
 
-/** The candidate's changes in words the owner reads, one per line. */
+/** What the candidate changes from production, one entry per change, for the client's words. */
 const changesOf = (
   candidate: FactoryBenchCandidate,
   productionVersion: number | null,
-): ReadonlyArray<string> => {
-  const lines: Array<string> = [];
+): ReadonlyArray<FactoryBenchChange> => {
+  const changes: Array<FactoryBenchChange> = [];
   if (candidate.version !== null && candidate.version !== productionVersion) {
-    lines.push(`version:${candidate.version}`);
+    changes.push({ kind: "version", version: candidate.version });
   }
   for (const [agent, change] of Object.entries(candidate.agents)) {
     if (change.model !== undefined) {
-      lines.push(
-        `model:${agent}:${change.model.model}${change.model.effort === undefined ? "" : `:${change.model.effort}`}`,
-      );
+      changes.push({
+        kind: "model",
+        agent,
+        model: change.model.model,
+        effort: change.model.effort ?? null,
+      });
     }
-    if (change.instructions !== undefined) lines.push(`instructions:${agent}`);
+    if (change.instructions !== undefined) changes.push({ kind: "instructions", agent });
   }
-  if (candidate.maxRuntimeMode !== undefined) lines.push(`mode:${candidate.maxRuntimeMode}`);
-  return lines;
+  if (candidate.maxRuntimeMode !== undefined) {
+    changes.push({ kind: "mode", mode: candidate.maxRuntimeMode });
+  }
+  return changes;
 };
 
 /** The candidate's changes as the run takes them, over the instance's own overrides. */
@@ -164,7 +180,10 @@ export const candidateOverrides = (
   return {
     ...instance,
     models,
-    maxRuntimeMode: candidate.maxRuntimeMode ?? instance.maxRuntimeMode,
+    maxRuntimeMode:
+      candidate.maxRuntimeMode === undefined
+        ? instance.maxRuntimeMode
+        : lowerMode(candidate.maxRuntimeMode, instance.maxRuntimeMode),
     ...(Object.keys(instructions).length === 0 ? {} : { instructions }),
   };
 };
@@ -454,6 +473,7 @@ const make = Effect.gen(function* () {
     readonly side: "production" | "candidate";
     readonly repeat: number;
     readonly task_id: string | null;
+    readonly run_id: string | null;
     readonly status: FactoryBenchAttempt["status"];
     readonly reason: string | null;
     readonly reached_pr: number | null;
@@ -547,6 +567,12 @@ const make = Effect.gen(function* () {
       });
     const benchId = input.benchId ?? NodeCrypto.randomUUID();
     const at = yield* nowIso;
+    const limit =
+      input.kind === "nightly"
+        ? (yield* settingsOf(input.projectId)).nightCapUsd
+        : (yield* settingsOf(input.projectId)).candidateCapUsd;
+    const capUsd =
+      input.capUsd === null ? limit : limit === null ? input.capUsd : Math.min(input.capUsd, limit);
     yield* sql`
       INSERT INTO factory_bench_runs (bench_id, project_id, kind, candidate_json,
         production_hash, production_version, candidate_hash, cases_json, repeats, cap_usd,
@@ -554,7 +580,7 @@ const make = Effect.gen(function* () {
       VALUES (${benchId}, ${input.projectId}, ${input.kind},
         ${jsonText(input.candidate)}, ${production.hash}, ${production.number},
         ${candidate.hash}, ${jsonText(cases)}, ${FACTORY_BENCH_REPEATS},
-        ${input.capUsd}, 'running', ${input.actor}, ${at})
+        ${capUsd}, 'running', ${input.actor}, ${at})
     `;
     const sides =
       input.kind === "nightly" ? (["production"] as const) : (["production", "candidate"] as const);
@@ -687,15 +713,29 @@ const make = Effect.gen(function* () {
             pending += usage.pending;
             if (attempt.status === "graded") {
               sides[attempt.side].push({ repeat: attempt.repeat, measures });
+            } else if (attempt.status === "failed" && attempt.task_id !== null) {
+              sides[attempt.side].push({
+                repeat: attempt.repeat,
+                measures: { ...measures, solved: 0, verdict: 0, autonomous: 0 },
+              });
             }
             const grade = parse<{ readonly summary?: string } | null>(attempt.grade_json, null);
+            const [engine] =
+              attempt.status === "running" && attempt.run_id !== null
+                ? yield* sql<{ readonly status: string }>`
+                    SELECT status FROM workflow_runs WHERE run_id = ${attempt.run_id}
+                  `
+                : [];
             shown.push({
               caseId: attempt.case_id,
               caseTitle: attempt.case_title ?? "",
               side: attempt.side,
               repeat: attempt.repeat,
               status: attempt.status,
-              reason: (attempt.reason ?? null) as FactoryBenchAttempt["reason"],
+              reason:
+                engine?.status === "paused"
+                  ? "paused"
+                  : ((attempt.reason ?? null) as FactoryBenchAttempt["reason"]),
               solved: attempt.solved === null ? null : attempt.solved === 1,
               verdict: attempt.verdict,
               regressions: attempt.regressions,
@@ -767,12 +807,33 @@ const make = Effect.gen(function* () {
       );
     }),
 
-    runOf: Effect.fn("FactoryBenchStore.runOf")(function* (projectId, benchId) {
+    ownerOf: Effect.fn("FactoryBenchStore.ownerOf")(function* (benchId) {
       return yield* db(
         "read the benchmark",
         benchRow(benchId).pipe(
-          Effect.map((row) => (row === null || row.project_id !== projectId ? null : row.run_id)),
+          Effect.map((row) =>
+            row === null
+              ? null
+              : { projectId: row.project_id, runId: row.run_id, status: row.status },
+          ),
         ),
+      );
+    }),
+
+    cancel: Effect.fn("FactoryBenchStore.cancel")(function* (benchId) {
+      return yield* db(
+        "cancel the benchmark",
+        Effect.gen(function* () {
+          const at = yield* nowIso;
+          yield* sql`
+            UPDATE factory_bench_attempts SET status = 'skipped', reason = 'cancelled'
+            WHERE bench_id = ${benchId} AND status = 'waiting'
+          `;
+          yield* sql`
+            UPDATE factory_bench_runs SET status = 'cancelled', reason = 'cancelled', ended_at = ${at}
+            WHERE bench_id = ${benchId} AND status = 'running'
+          `;
+        }),
       );
     }),
 
@@ -803,9 +864,46 @@ const make = Effect.gen(function* () {
       );
     }),
 
-    pendingCost: Effect.fn("FactoryBenchStore.pendingCost")(function* (benchId) {
-      return yield* db("read the benchmark's cost", spentOf(benchId)).pipe(
-        Effect.map((spent) => spent.pending),
+    pendingCost: Effect.fn("FactoryBenchStore.pendingCost")(function* (attemptId) {
+      return yield* db(
+        "read the benchmark's cost",
+        sql<{ readonly pending: number }>`
+          SELECT count(*) AS pending FROM factory_stage_runs s
+          JOIN factory_bench_attempts a ON a.task_id = s.task_id
+          WHERE a.attempt_id = ${attemptId} AND s.usage = 'pending'
+        `.pipe(Effect.map(([row]) => row?.pending ?? 0)),
+      );
+    }),
+
+    cleanup: Effect.fn("FactoryBenchStore.cleanup")(function* (attemptId) {
+      return yield* db(
+        "remove a benchmark run's worktree",
+        Effect.gen(function* () {
+          const [row] = yield* sql<{
+            readonly project_id: string;
+            readonly number: number;
+            readonly attempt: number;
+            readonly task_prefix: string;
+          }>`
+            SELECT t.project_id, t.number, t.attempt, p.task_prefix FROM factory_tasks t
+            JOIN factory_projects p ON p.project_id = t.project_id
+            WHERE t.bench_attempt_id = ${attemptId}
+          `;
+          if (row === undefined || row.attempt < 1) return;
+          const root = yield* rootOf(ProjectId.make(row.project_id));
+          if (root === null) return;
+          const branch = taskBranch(`${row.task_prefix}-${row.number}`, row.attempt);
+          const listed = (yield* git(root, ["worktree", "list", "--porcelain"])) ?? "";
+          // The worktree that holds the branch, as git lists it: `worktree <path>` then `branch <ref>`.
+          const blocks = listed.split("\n\n");
+          const held = blocks.find((block) => block.includes(`branch refs/heads/${branch}`));
+          const folder = held?.split("\n")[0]?.replace(/^worktree /, "");
+          if (folder !== undefined && folder.length > 0) {
+            yield* git(root, ["worktree", "remove", "--force", folder]);
+          }
+          yield* git(root, ["branch", "-D", branch]);
+          yield* git(root, ["config", "--remove-section", `branch.${branch}`]);
+        }),
       );
     }),
 
@@ -856,6 +954,9 @@ const make = Effect.gen(function* () {
           if (attempt === undefined || bench === null || kept === undefined) {
             return yield* markFailed("error");
           }
+          if (bench.status !== "running" || attempt.status !== "waiting") {
+            return { failed: "cancelled" };
+          }
           const base = kept.kind === "task" ? kept.base_commit : kept.base_branch;
           if (base === null) return yield* markFailed("no-base");
           const projectId = ProjectId.make(bench.project_id);
@@ -874,21 +975,18 @@ const make = Effect.gen(function* () {
                   SELECT repository FROM factory_tasks WHERE task_id = ${kept.task_id}
                 `;
           if (filesRow === undefined) return yield* markFailed("start-failed");
-          const [numbered] = yield* sql<{ readonly number: number | null }>`
-            SELECT max(number) AS number FROM factory_tasks
-            WHERE project_id = ${projectId} AND bench_attempt_id IS NOT NULL
-          `;
-          const number = Math.max(numbered?.number ?? 0, BENCH_NUMBER_BASE) + 1;
           const taskId = NodeCrypto.randomUUID();
           const at = yield* nowIso;
           yield* sql`
             INSERT INTO factory_tasks (task_id, project_id, number, title, description,
               acceptance_criteria_json, priority, labels_json, attachments_json, repository,
               base_branch, state, ready_at, created_at, updated_at, bench_attempt_id)
-            VALUES (${taskId}, ${projectId}, ${number}, ${kept.title}, ${kept.description},
-              ${kept.criteria_json}, 'low', '[]', ${kept.attachments_json},
+            SELECT ${taskId}, ${projectId},
+              max(coalesce(max(number), 0), ${BENCH_NUMBER_BASE}) + 1, ${kept.title},
+              ${kept.description}, ${kept.criteria_json}, 'low', '[]', ${kept.attachments_json},
               ${source?.repository ?? ""}, ${base}, 'ready', ${at}, ${at}, ${at},
-              ${planned.attemptId})
+              ${planned.attemptId}
+            FROM factory_tasks WHERE project_id = ${projectId} AND bench_attempt_id IS NOT NULL
           `;
           const started = yield* runs.startTask(
             FactoryTaskId.make(taskId),
@@ -997,10 +1095,11 @@ const make = Effect.gen(function* () {
               ? stop?.expectStop === true
                 ? ownerStops > 0
                 : reached && ownerStops === 0
-              : grade === null
+              : grade === null || grade.verdict === undefined
                 ? null
-                : (grade.criteria?.length ?? 0) > 0 &&
-                  (grade.criteria ?? []).every((criterion) => criterion.verdict === "pass");
+                : (grade.criteria?.length ?? 0) === 0
+                  ? grade.verdict === "pass"
+                  : grade.criteria!.every((criterion) => criterion.verdict === "pass");
           // The candidate's own verifier: its last verdict on each criterion, against the grade.
           const own = yield* sql<{ readonly criterion: string; readonly verdict: string | null }>`
             SELECT criterion, verdict FROM factory_evidence
@@ -1101,12 +1200,14 @@ const make = Effect.gen(function* () {
             WHERE s.nightly = 1 AND p.enabled = 1
           `;
           const started: Array<string> = [];
+          const dayAgo = DateTime.formatIso(DateTime.subtract(yield* DateTime.now, { days: 1 }));
           for (const { project_id } of due) {
             const projectId = ProjectId.make(project_id);
             const [busy] = yield* sql<{ readonly n: number }>`
               SELECT count(*) AS n FROM factory_bench_runs
               WHERE project_id = ${projectId} AND kind = 'nightly'
-                AND (status = 'running' OR (${everyRun ? 0 : 1} = 1
+                AND ((status = 'running' AND created_at > ${dayAgo})
+                  OR (${everyRun ? 0 : 1} = 1
                   AND substr(created_at, 1, 10) = ${dueAt.slice(0, 10)}))
             `;
             if ((busy?.n ?? 0) > 0) continue;
