@@ -48,6 +48,8 @@ A verifier turn (a stage with `verify: before` or `verify: after`) writes one ou
 
 A review turn (a stage with `review: true`) writes one output file and passes every criterion at low risk; `[replay:review-missing]` makes the first review find the first criterion's evidence missing, so the work goes back to the verifier, and `[replay:review-defect]` makes it find a defect, so the work goes back to the builder.
 
+A Planner turn on an objective breaks it into two independent tasks in a first milestone and a third, waiting on the first, in a second; `[replay:breakdown-one]` in the objective's goal gives one task, as does a breakdown of the work left after a milestone was adjusted.
+
 A coordinator turn takes the default next stage its brief names. In the task's description, `[replay:skip]` skips an optional stage, `[replay:question:<text>]` asks the owner that question at the first decision, and `[replay:wrong-move]` names a stage that does not exist at the first decision, so the run refuses it three times and takes the default.
 
 A dev server restarts its server when a source file changes, and a running factory task then resumes on the new code: finish a proof run before changing the run engine, or the run mixes both.

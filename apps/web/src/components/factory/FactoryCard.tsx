@@ -12,6 +12,7 @@ import {
   CirclePlayIcon,
   ClockIcon,
   EllipsisIcon,
+  LinkIcon,
   XIcon,
 } from "lucide-react";
 import { T, useGT, useMessages } from "gt-react";
@@ -97,6 +98,7 @@ export function FactoryCard({
   card,
   environmentId,
   projectKey,
+  waitsOn,
   pending,
   disabled,
   offline,
@@ -106,6 +108,8 @@ export function FactoryCard({
   readonly card: FactoryCardData;
   readonly environmentId: EnvironmentId;
   readonly projectKey: string;
+  /** The keys of the tasks of its objective it still waits on (D47). */
+  readonly waitsOn: ReadonlyArray<string>;
   /** A move of this card waits for the server. */
   readonly pending: boolean;
   readonly disabled: boolean;
@@ -124,7 +128,9 @@ export function FactoryCard({
     data: { card },
     disabled,
   });
-  const movable = card.column === "backlog" || card.column === "ready";
+  // An objective moves its own tasks to Ready as their blockers merge (D47).
+  const movable =
+    card.objective === undefined && (card.column === "backlog" || card.column === "ready");
   const hasActions = movable || archivable;
   // The title link is the card's one tab stop and moving by keyboard is the menu below, so the
   // card keeps its own role instead of the drag library's button.
@@ -140,8 +146,9 @@ export function FactoryCard({
     if (!hasActions || disabled || api === undefined) return;
     event.preventDefault();
     const items: Array<ContextMenuItem<FactoryCardAction>> = [];
-    if (card.column === "backlog") items.push({ id: "move-ready", label: gt("Move to Ready") });
-    if (card.column === "ready")
+    if (movable && card.column === "backlog")
+      items.push({ id: "move-ready", label: gt("Move to Ready") });
+    if (movable && card.column === "ready")
       items.push({ id: "move-backlog", label: gt("Move back to Backlog") });
     if (archivable) items.push({ id: "archive", label: gt("Archive") });
     const action = await api.contextMenu
@@ -165,7 +172,7 @@ export function FactoryCard({
         <EllipsisIcon />
       </MenuTrigger>
       <MenuPopup align="end">
-        {card.column === "backlog" ? (
+        {!movable ? null : card.column === "backlog" ? (
           <MenuItem onClick={() => run("move-ready")}>
             <T>Move to Ready</T>
           </MenuItem>
@@ -275,6 +282,12 @@ export function FactoryCard({
           </span>
         ) : null}
       </div>
+      {waitsOn.length === 0 ? null : (
+        <div className="flex items-center gap-1.5 text-muted-foreground text-xs">
+          <LinkIcon aria-hidden className="size-3 shrink-0" />
+          {gt("Waits on {keys}", { keys: waitsOn.join(", ") })}
+        </div>
+      )}
       {card.attention?.reason === undefined ? null : (
         <div className="flex items-center gap-1.5 text-warning-foreground text-xs">
           <CircleAlertIcon aria-hidden className="size-3 shrink-0" />

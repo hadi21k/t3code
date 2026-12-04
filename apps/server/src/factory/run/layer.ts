@@ -22,6 +22,9 @@ import * as Port from "./port.ts";
 import * as FactoryDefinitions from "../FactoryDefinitions.ts";
 import { factoryStarter, FactoryStarterPort } from "../starter/factoryStarterRun.ts";
 import * as StarterPort from "../starter/starterPort.ts";
+import { objectivePlan, ObjectivePlanPort } from "../objectives/objectivePlan.ts";
+import * as ObjectivePlanPortLayer from "../objectives/objectivePlanPort.ts";
+import * as ObjectiveStore from "../objectives/ObjectiveStore.ts";
 
 /**
  * A file the fake forge keeps its pull requests in, for local walks and scenarios with no
@@ -52,6 +55,7 @@ export const FactoryBuiltIns = Layer.effect(
   Effect.gen(function* () {
     const port = yield* FactoryStepPort;
     const starter = yield* FactoryStarterPort;
+    const objectives = yield* ObjectivePlanPort;
     // Older versions stay registered for runs started under them.
     return [
       factoryTask(port, 1),
@@ -62,9 +66,11 @@ export const FactoryBuiltIns = Layer.effect(
       factoryTask(port, 6),
       factoryTask(port, 7),
       factoryStarter(starter),
+      objectivePlan(objectives),
     ];
   }),
 ).pipe(
+  Layer.provide(ObjectivePlanPortLayer.layer.pipe(Layer.provide(FactoryDefinitions.layer))),
   Layer.provide(
     StarterPort.layer.pipe(Layer.provide(FactoryDefinitions.layer), Layer.provide(containersLayer)),
   ),
@@ -76,6 +82,7 @@ export const FactoryBuiltIns = Layer.effect(
     ),
   ),
   Layer.provide(forgeLayer),
+  Layer.provideMerge(ObjectiveStore.layer),
   Layer.provideMerge(FactoryRunStore.layer),
   Layer.provideMerge(FactoryStore.layer),
 );

@@ -101,3 +101,40 @@ describe("applyFactoryBoardItem", () => {
     expect(view(fold(items))).toEqual(expected);
   });
 });
+
+describe("objectives on the board", () => {
+  const objective = (title: string) =>
+    ({
+      objectiveId: "objective-1",
+      projectId: project.projectId,
+      number: 1,
+      title,
+      goal: "Goal",
+      criteria: [],
+      state: "running",
+      checkpoints: { approveBreakdown: true, milestoneReview: true },
+      milestones: [],
+      breakdown: [],
+      planFailure: null,
+      note: null,
+      review: null,
+      decisions: [],
+      baseBranch: "main",
+      revision: 1,
+      createdAt: "2026-01-01T00:00:00.000Z",
+      updatedAt: "2026-01-01T00:00:00.000Z",
+    }) as unknown as NonNullable<FactoryBoardState["objectives"]>[number];
+
+  it("come with the snapshot, are replaced when the header carries them, and kept when not", () => {
+    const state = fold([
+      { ...snapshot([], 1), objectives: [objective("First")] } as FactoryBoardStreamItem,
+      { kind: "project.updated", project, objectives: [objective("Renamed")] },
+      { kind: "project.updated", project },
+    ]);
+    expect(state?.objectives.map((entry) => entry.title)).toEqual(["Renamed"]);
+  });
+
+  it("are empty from a server that sends none", () => {
+    expect(fold([snapshot([], 1)])?.objectives).toEqual([]);
+  });
+});

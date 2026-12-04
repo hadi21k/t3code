@@ -37,6 +37,7 @@ import { FactorySetupHistory, FactorySetupImportButton } from "./FactorySetupHis
 import {
   FactoryChecksSection,
   FactoryProjectSection,
+  FactoryObjectivesSection,
   FactoryReviewSection,
   FactorySkillsSection,
   FactoryWorkflowSection,
@@ -442,6 +443,7 @@ function FactorySetup({
                 />
               }
             />
+            <FactoryObjectivesSection files={data.files} readOnly={readOnly} save={save} />
             <FactoryWorkflowSection files={data.files} readOnly={readOnly} save={save} />
             <FactoryChecksSection
               files={data.files}

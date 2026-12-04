@@ -16,6 +16,8 @@ import {
   type FactoryKnowledgeUpdateInput,
   MAX_FACTORY_KNOWLEDGE,
   type FactoryKnowledgeUpdateResult,
+  type FactoryObjectiveCommandInput,
+  type FactoryObjectiveCommandResult,
   type FactoryDefinitionReadResult,
   type FactoryReportDays,
   type FactoryReports,
@@ -60,6 +62,8 @@ import { FACTORY_STARTER_WORKFLOW, STARTER_QUESTION } from "./starter/factorySta
 import * as Workflows from "../workflows/Workflows.ts";
 import * as FactoryTaskFiles from "./FactoryTaskFiles.ts";
 import * as FactoryTasks from "./FactoryTasks.ts";
+import * as FactoryObjectives from "./objectives/FactoryObjectives.ts";
+import * as ObjectiveStore from "./objectives/ObjectiveStore.ts";
 import * as FactoryFileStore from "./record/FactoryFileStore.ts";
 import * as FactoryRunRecord from "./record/FactoryRunRecord.ts";
 import * as FactoryChanges from "./run/FactoryChanges.ts";
@@ -156,6 +160,11 @@ export class FactoryRpc extends Context.Service<
     readonly taskChanges: (
       input: FactoryTaskChangesInput,
     ) => Effect.Effect<FactoryTaskChangesResult, FactoryRequestError>;
+    /** The owner's change to an objective (D47): create it, edit or approve its breakdown, review a milestone, stop it. */
+    readonly objectiveCommand: (
+      input: FactoryObjectiveCommandInput,
+      session: FactoryTasks.FactorySession,
+    ) => Effect.Effect<FactoryObjectiveCommandResult, FactoryRequestError>;
   }
 >()("t3/factory/FactoryRpc") {}
 
@@ -175,6 +184,8 @@ const make = Effect.gen(function* () {
   const workflows = yield* Workflows.Workflows;
   const tasks = yield* FactoryTasks.FactoryTasks;
   const board = yield* FactoryBoard.FactoryBoard;
+  const objectives = yield* FactoryObjectives.FactoryObjectives;
+  const objectiveStore = yield* ObjectiveStore.ObjectiveStore;
   const runs = yield* FactoryRuns.FactoryRuns;
   const changes = yield* FactoryChanges.FactoryChanges;
   const record = yield* FactoryRunRecord.FactoryRunRecord;
@@ -661,6 +672,30 @@ const make = Effect.gen(function* () {
       const project = yield* projectOf(input.projectId);
       return yield* changes.read(project, input.number);
     }),
+    objectiveCommand: Effect.fn("FactoryRpc.objectiveCommand")(function* (input, session) {
+      yield* open();
+      return yield* once(
+        input.requestId,
+        input,
+        Effect.gen(function* () {
+          const result = yield* objectives.command(projectOf, input, session);
+          const row = yield* objectiveStore.get(result.objectiveId);
+          if (Option.isSome(row)) {
+            yield* store.recordReceipt({
+              projectId: row.value.projectId,
+              receipt: {
+                requestId: input.requestId,
+                method: "factory.objective.command",
+                sessionId: session.sessionId,
+                payload: input,
+              },
+              response: result,
+            });
+          }
+          return result;
+        }),
+      );
+    }),
   });
 });
 
@@ -682,9 +717,11 @@ export const layer = Layer.mergeAll(
 ).pipe(
   Layer.provideMerge(FactoryRunRecord.layer.pipe(Layer.provide(FactoryFileStore.layer))),
   Layer.provide(FactoryTasks.layer.pipe(Layer.provide(FactoryTaskFiles.layer))),
+  Layer.provide(FactoryObjectives.layer),
   Layer.provide(FactoryBoard.layer.pipe(Layer.provide(FactoryRunView.layer))),
   Layer.provide(FactoryChanges.layer),
   Layer.provideMerge(FactoryRuns.layer),
+  Layer.provideMerge(ObjectiveStore.layer),
   Layer.provideMerge(FactoryRunStore.layer),
   Layer.provideMerge(FactoryDefinitions.layer),
   Layer.provideMerge(FactoryStore.layer),

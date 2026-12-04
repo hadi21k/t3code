@@ -596,6 +596,78 @@ const step009FactoryReviews = Effect.gen(function* () {
   `;
 });
 
+const step010FactoryObjectives = Effect.gen(function* () {
+  const sql = yield* SqlClient.SqlClient;
+  // An objective above tasks (D47). It is the memory its tasks' Foremen do not keep (D3):
+  // `reviewed_through` is the last milestone the owner reviewed (-1 before the first), and
+  // `breakdown_json` the draft waiting for approval, emptied once its tasks exist.
+  yield* sql`
+    CREATE TABLE factory_objectives (
+      objective_id TEXT PRIMARY KEY,
+      project_id TEXT NOT NULL REFERENCES factory_projects(project_id) ON DELETE CASCADE,
+      number INTEGER NOT NULL CHECK (number >= 1),
+      title TEXT NOT NULL CHECK (length(trim(title)) BETWEEN 1 AND 200),
+      goal TEXT NOT NULL,
+      criteria_json TEXT NOT NULL DEFAULT '[]' CHECK (json_valid(criteria_json)),
+      milestones_json TEXT NOT NULL DEFAULT '[]' CHECK (json_valid(milestones_json)),
+      breakdown_json TEXT NOT NULL DEFAULT '[]' CHECK (json_valid(breakdown_json)),
+      state TEXT NOT NULL CHECK (
+        state IN ('planning', 'breakdown', 'running', 'milestone-review', 'done', 'stopped')
+      ),
+      base_branch TEXT NOT NULL,
+      note TEXT,
+      plan_run_id TEXT,
+      plan_attempt INTEGER NOT NULL DEFAULT 0,
+      plan_failure TEXT,
+      reviewed_through INTEGER NOT NULL DEFAULT -1,
+      revision INTEGER NOT NULL DEFAULT 0,
+      created_at TEXT NOT NULL,
+      updated_at TEXT NOT NULL,
+      finished_at TEXT,
+      UNIQUE (project_id, number)
+    )
+  `;
+  // Who did what to an objective and when (D40): its creation, plans, approvals, reviews, stops.
+  yield* sql`
+    CREATE TABLE factory_objective_events (
+      seq INTEGER PRIMARY KEY AUTOINCREMENT,
+      objective_id TEXT NOT NULL REFERENCES factory_objectives(objective_id) ON DELETE CASCADE,
+      kind TEXT NOT NULL,
+      actor TEXT NOT NULL CHECK (actor IN ('owner', 'factory', 'agent', 'engine')),
+      session_id TEXT,
+      dedupe_key TEXT,
+      data_json TEXT NOT NULL DEFAULT '{}' CHECK (json_valid(data_json)),
+      at TEXT NOT NULL,
+      UNIQUE (objective_id, dedupe_key)
+    )
+  `;
+  yield* sql`ALTER TABLE factory_tasks ADD COLUMN objective_id TEXT`;
+  yield* sql`ALTER TABLE factory_tasks ADD COLUMN objective_milestone INTEGER`;
+  yield* sql`
+    ALTER TABLE factory_tasks ADD COLUMN blocked_by_json TEXT NOT NULL DEFAULT '[]' CHECK (
+      json_valid(blocked_by_json) AND json_type(blocked_by_json) = 'array'
+    )
+  `;
+  // Written once by the engine when the task's pull request merged, for its siblings' briefs.
+  yield* sql`ALTER TABLE factory_tasks ADD COLUMN objective_summary TEXT`;
+  yield* sql`
+    CREATE INDEX factory_tasks_objective ON factory_tasks (objective_id)
+    WHERE objective_id IS NOT NULL
+  `;
+  yield* sql`
+    CREATE VIEW factory_view_objectives AS
+    SELECT o.objective_id, o.project_id, o.number, o.title, o.state, o.reviewed_through,
+      o.created_at, o.finished_at,
+      (SELECT count(*) FROM factory_tasks t
+        WHERE t.objective_id = o.objective_id AND t.state <> 'archived') AS tasks,
+      (SELECT count(*) FROM factory_tasks t
+        WHERE t.objective_id = o.objective_id AND t.state <> 'archived' AND EXISTS (
+          SELECT 1 FROM factory_task_events e WHERE e.task_id = t.task_id AND e.kind = 'pr.merged'
+        )) AS merged
+    FROM factory_objectives o
+  `;
+});
+
 /** Applied in order, each in its own transaction; a name is never reused or renamed. */
 const factorySchemaSteps = [
   ["001_Factory", step001Factory],
@@ -607,6 +679,7 @@ const factorySchemaSteps = [
   ["007_FactoryAnyProject", step007FactoryAnyProject],
   ["008_FactoryEvidence", step008FactoryEvidence],
   ["009_FactoryReviews", step009FactoryReviews],
+  ["010_FactoryObjectives", step010FactoryObjectives],
 ] as const;
 
 /** Creates and fills the factory's ledger, applying the steps a database has not recorded. */

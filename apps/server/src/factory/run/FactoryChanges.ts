@@ -16,6 +16,7 @@ import { ProcessRunner } from "../../processRunner.ts";
 import * as PullRequests from "../../pullRequest/PullRequestService.ts";
 import { taskGitEnv, taskGitOf } from "../containers/taskGit.ts";
 import { FactoryStore } from "../FactoryStore.ts";
+import { diffBaseOf, startedOnBlockersKey } from "../objectives/blockers.ts";
 import { FactoryRunStore } from "./FactoryRunStore.ts";
 
 /** Past this the patch is cut; the files list stays whole. */
@@ -97,7 +98,19 @@ export const layer = Layer.effect(
           task.value.attempt === 0
             ? null
             : taskBranch(`${row.value.taskPrefix}-${task.value.number}`, task.value.attempt);
-        const range = branch === null ? null : diffRangeOf(task.value.baseBranch, branch);
+        // A task that started from the remote's base (D47) is measured against it.
+        const diffBase =
+          branch === null
+            ? task.value.baseBranch
+            : diffBaseOf(
+                (yield* git(project.workspaceRoot, [
+                  "config",
+                  "--get",
+                  startedOnBlockersKey(branch),
+                ]))?.trim() ?? "",
+                task.value.baseBranch,
+              );
+        const range = branch === null ? null : diffRangeOf(diffBase, branch);
         // While the worktree is there it holds the latest work, committed or not.
         const worktree =
           branch === null
@@ -114,7 +127,7 @@ export const layer = Layer.effect(
             .pipe(Effect.orElseSucceed(() => false)));
         const live =
           range !== null && worktree !== null && hasWorktree
-            ? yield* worktreeDiff(project.workspaceRoot, worktree, task.value.baseBranch)
+            ? yield* worktreeDiff(project.workspaceRoot, worktree, diffBase)
             : null;
         const numstat =
           live !== null
