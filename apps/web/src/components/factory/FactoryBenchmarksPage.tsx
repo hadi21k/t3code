@@ -321,7 +321,7 @@ function changeText(
             effort: change.effort,
           });
     case "instructions":
-      return gt("{agent} with other instructions", { agent: change.agent });
+      return gt("Other instructions for {agent}", { agent: change.agent });
     case "mode":
       return gt("Another highest permission");
   }
@@ -919,15 +919,22 @@ function BenchDetailPage({
               </T>
             </FactoryWarningLine>
           )}
-          <BenchDetailView detail={detail.data} />
+          <BenchDetailView detail={detail.data} target={target} />
         </>
       )}
     </FactoryPage>
   );
 }
 
-function BenchDetailView({ detail }: { readonly detail: FactoryBenchDetail }) {
+function BenchDetailView({
+  detail,
+  target,
+}: {
+  readonly detail: FactoryBenchDetail;
+  readonly target: Ready;
+}) {
   const gt = useGT();
+  const modelName = useFactoryModelName(target.environmentId, target.projectId);
   const m = useMessages();
   const locale = useLocale();
   const usd = (value: number) => formatUsd(value, locale);
@@ -1021,7 +1028,11 @@ function BenchDetailView({ detail }: { readonly detail: FactoryBenchDetail }) {
                           : "outline"
                     }
                   >
-                    {m(BENCH_RESULT_WORDS[row.result])}
+                    {row.result === "no-data" && row.measure === "costUsd" && detail.pendingCost > 0
+                      ? gt("Being priced", {
+                          $context: "a benchmark cost Claude has not written yet",
+                        })
+                      : m(BENCH_RESULT_WORDS[row.result])}
                   </Badge>
                 </td>
               </tr>
@@ -1031,7 +1042,10 @@ function BenchDetailView({ detail }: { readonly detail: FactoryBenchDetail }) {
         <p className="text-xs text-muted-foreground">
           {gt(
             "Each figure is the mean of the repeats, with the lowest and highest repeat below it. A difference inside that spread reads No clear winner. Graded by the reference reviewer, version {version}, on {model}.",
-            { version: detail.reference.version, model: detail.reference.model },
+            {
+              version: detail.reference.version,
+              model: modelName({ instanceId: "", model: detail.reference.model }),
+            },
           )}
           {detail.pendingCost > 0
             ? ` ${gt(
