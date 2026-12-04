@@ -91,6 +91,54 @@ export function scriptedVerification(text: string, write: (path: string, body: s
   };
 }
 
+/**
+ * A review of the whole run (D42): a test report file and every criterion passing, low risk.
+ * `[replay:review-missing]` names the first criterion's recording missing on the first review,
+ * and `[replay:review-defect]` finds a high-severity defect on the first review.
+ */
+export function scriptedReview(text: string, write: (path: string, body: string) => void) {
+  const ids = [...new Set([...text.matchAll(/^\s*-\s+(AC[\w.-]*):/gm)].map((match) => match[1]!))];
+  const folder = /that bears on your verdict as files in (\S+) and/.exec(text)?.[1];
+  // An earlier review shows in the run's record by its summary.
+  const first = !text.includes("Replay reviewer read the run.");
+  const missing = first && text.includes("[replay:review-missing]") && ids.length > 0;
+  const defect = first && text.includes("[replay:review-defect]");
+  if (folder !== undefined) write(`${folder}/review.txt`, "$ replay review\nok\n");
+  return {
+    outcome: missing || defect ? ("fail" as const) : ("pass" as const),
+    summary: "Replay reviewer read the run.",
+    criteria: ids.map((id, index) => ({
+      id,
+      verdict: missing && index === 0 ? ("not-verified" as const) : ("pass" as const),
+      evidence: "The replay review saw the evidence.",
+    })),
+    findings: defect
+      ? [
+          {
+            severity: "high" as const,
+            category: "correctness" as const,
+            file: "replay-change.txt",
+            line: 1,
+            text: "The replay change is incomplete.",
+            fix: "Write the change again.",
+          },
+        ]
+      : [],
+    process: [],
+    missingEvidence: missing ? [{ criterion: ids[0]!, what: "A recording of the change." }] : [],
+    risk: { rating: "low" as const, reasons: ["A replay change touches one file."] },
+    evidence: [
+      {
+        file: "review.txt",
+        kind: "command-output" as const,
+        criterion: null,
+        note: "Replay review.",
+      },
+    ],
+    question: null,
+  };
+}
+
 /** The run's answer to a question that was not the owner's (D39). */
 const TOLD_TO_DECIDE = "This is not the owner's to answer.";
 
@@ -246,12 +294,16 @@ export interface CoordinatorMove {
 
 /** Whether the prompt is a coordinator turn's brief rather than a stage's. */
 export const isCoordinatorBrief = (text: string) =>
-  text.includes("## Your move") && text.includes("You may choose:");
+  text.includes("## Your move") &&
+  (text.includes("You may choose:") || text.includes("You may choose any of:"));
 
 /** The scripted coordinator move for a brief: the default next stage unless a marker says. */
 export function scriptedMove(text: string): CoordinatorMove {
   const fallback = /Default next stage: `([^`]+)`/.exec(text)?.[1] ?? null;
-  const firstDecision = !text.includes("## Results so far");
+  // The Foreman's brief (D43) always has its record, which says when no stage has run yet.
+  const firstDecision = text.includes("## The run record")
+    ? text.includes("No stage has run yet.")
+    : !text.includes("## Results so far");
   const question = /\[replay:question:([^\]]+)\]/i.exec(text)?.[1]?.trim();
   if (question !== undefined && firstDecision && !text.includes("## The owner's answers")) {
     return {
@@ -498,7 +550,9 @@ function runAgent(): void {
           ? scriptedFix(text, runShell(session.cwd))
           : text.includes("You are the verifier of this task")
             ? scriptedVerification(text, (file, body) => NodeFS.writeFileSync(file, body))
-            : scriptedResult(text, notes);
+            : text.includes("You review this task's whole run")
+              ? scriptedReview(text, (file, body) => NodeFS.writeFileSync(file, body))
+              : scriptedResult(text, notes);
       if (session.mcp === undefined) {
         reply.push("No t3-code MCP server reached this session, so no result was submitted.");
       } else {
