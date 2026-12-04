@@ -544,7 +544,7 @@ function CapInput({
         <InputGroupInput
           inputMode="decimal"
           aria-label={ariaLabel}
-          aria-invalid={invalid}
+          aria-invalid={invalid ? true : undefined}
           disabled={disabled}
           value={text}
           placeholder={gt("No cap")}
