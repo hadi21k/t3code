@@ -6,32 +6,20 @@ import { ChevronDownIcon } from "lucide-react";
 
 import { Badge } from "~/components/ui/badge";
 import { Collapsible, CollapsiblePanel, CollapsibleTrigger } from "~/components/ui/collapsible";
-import { Tooltip, TooltipPopup, TooltipTrigger } from "~/components/ui/tooltip";
 import { cn } from "~/lib/utils";
 
+import { FactoryInlineCode } from "./FactoryInlineCode";
 import {
   FINDING_CATEGORY_LABEL,
   PROCESS_FINDING_LABEL,
+  processLine,
   REVIEW_OUTCOME_LABEL,
   reviewRiskLabel,
-  reviewRiskWord,
   reviewSeverityLabel,
 } from "./factoryReview.logic";
 
 const RISK_VARIANT = { low: "success", medium: "warning", high: "error" } as const;
 const SEVERITY_VARIANT = { low: "secondary", medium: "warning", high: "error" } as const;
-
-/** One line that shows its whole text on hover or focus, as the evidence rows do for a note. */
-function OneLine(props: { readonly text: string }) {
-  return (
-    <Tooltip>
-      <TooltipTrigger render={<span tabIndex={0} className="min-w-0 flex-1 truncate" />}>
-        {props.text}
-      </TooltipTrigger>
-      <TooltipPopup className="max-w-96">{props.text}</TooltipPopup>
-    </Tooltip>
-  );
-}
 
 const ROW = "flex min-w-0 items-start gap-2 py-1.5 text-xs";
 
@@ -52,16 +40,25 @@ export function FactoryTaskReview(props: { readonly review: FactoryReview | null
   if (review === null || review === undefined) return null;
   const model =
     review.model === null || review.model === "" ? null : factoryModelName(review.model);
-  const modelLine =
-    model === null
-      ? null
-      : review.effort !== null && review.effort !== "" && review.taskRisk !== null
-        ? gt("Reviewed on {model}, {effort} effort, chosen for a {risk} risk task", {
-            model,
-            effort: review.effort,
-            risk: resolve(reviewRiskWord[review.taskRisk]),
-          })
-        : gt("Reviewed on {model}", { model });
+  const effort = review.effort === null || review.effort === "" ? null : review.effort;
+  // The task's risk picked the model; the review's own rating is its verdict on the change.
+  const taskRisk =
+    review.taskRisk === null
+      ? model === null
+        ? gt("Not rated, so reviewed as high risk")
+        : gt("Not rated, so reviewed as high risk on {model}", { model })
+      : model === null
+        ? resolve(reviewRiskLabel[review.taskRisk])
+        : effort === null
+          ? gt("{risk}, which picked the review's model: {model}", {
+              risk: resolve(reviewRiskLabel[review.taskRisk]),
+              model,
+            })
+          : gt("{risk}, which picked the review's model: {model}, {effort} effort", {
+              risk: resolve(reviewRiskLabel[review.taskRisk]),
+              model,
+              effort,
+            });
   const [firstReason, ...otherReasons] = review.reasons;
   return (
     <section className="flex flex-col gap-1">
@@ -72,7 +69,6 @@ export function FactoryTaskReview(props: { readonly review: FactoryReview | null
         <T>A review of the whole run: what each stage did, its evidence and the change.</T>
       </p>
       <div className="flex flex-wrap items-center gap-2 text-xs">
-        <Badge variant={RISK_VARIANT[review.risk]}>{resolve(reviewRiskLabel[review.risk])}</Badge>
         <span>{resolve(REVIEW_OUTCOME_LABEL[review.route])}</span>
         {review.stale ? (
           <Badge variant="warning">
@@ -80,11 +76,24 @@ export function FactoryTaskReview(props: { readonly review: FactoryReview | null
           </Badge>
         ) : null}
       </div>
-      {modelLine === null ? null : <p className="text-muted-foreground text-xs">{modelLine}</p>}
       <div className={cn("flex flex-col gap-3", review.stale && "opacity-60")}>
-        {firstReason === undefined ? null : (
-          <div className="flex flex-col gap-0.5 pt-1 text-muted-foreground text-xs">
-            <p>{firstReason}</p>
+        <dl className="grid grid-cols-[auto_1fr] items-start gap-x-3 gap-y-1.5 pt-1 text-xs">
+          <dt className="text-muted-foreground">
+            <T>Task risk</T>
+          </dt>
+          <dd>{taskRisk}</dd>
+          <dt className="text-muted-foreground">
+            <T>Review's rating</T>
+          </dt>
+          <dd className="flex flex-col items-start gap-1">
+            <Badge variant={RISK_VARIANT[review.risk]}>
+              {resolve(reviewRiskLabel[review.risk])}
+            </Badge>
+            {firstReason === undefined ? null : (
+              <span className="text-muted-foreground">
+                <FactoryInlineCode text={firstReason} />
+              </span>
+            )}
             {otherReasons.length === 0 ? null : (
               <Collapsible>
                 <CollapsibleTrigger className="flex items-center gap-1 text-xs text-muted-foreground hover:text-foreground">
@@ -92,16 +101,18 @@ export function FactoryTaskReview(props: { readonly review: FactoryReview | null
                   <T>Show all reasons</T>
                 </CollapsibleTrigger>
                 <CollapsiblePanel>
-                  <ul className="mt-1 flex flex-col gap-0.5">
+                  <ul className="mt-1 flex flex-col gap-0.5 text-muted-foreground">
                     {otherReasons.map((reason) => (
-                      <li key={reason}>{reason}</li>
+                      <li key={reason}>
+                        <FactoryInlineCode text={reason} />
+                      </li>
                     ))}
                   </ul>
                 </CollapsiblePanel>
               </Collapsible>
             )}
-          </div>
-        )}
+          </dd>
+        </dl>
         {review.findings.length === 0 ? null : (
           <Group title={gt("Findings")}>
             {review.findings.map((finding) => (
@@ -116,7 +127,7 @@ export function FactoryTaskReview(props: { readonly review: FactoryReview | null
                   </Badge>
                 </span>
                 <span className="flex min-w-0 flex-1 flex-col gap-0.5">
-                  <span>{finding.text}</span>
+                  <FactoryInlineCode text={finding.text} />
                   <span className="text-muted-foreground">
                     {resolve(FINDING_CATEGORY_LABEL[finding.category])}
                     {finding.file === null ? null : (
@@ -128,7 +139,7 @@ export function FactoryTaskReview(props: { readonly review: FactoryReview | null
                   </span>
                   {finding.fix === "" ? null : (
                     <span className="text-muted-foreground">
-                      {gt("Fix: {fix}", { fix: finding.fix })}
+                      <T>Fix:</T> <FactoryInlineCode text={finding.fix} />
                     </span>
                   )}
                 </span>
@@ -139,15 +150,14 @@ export function FactoryTaskReview(props: { readonly review: FactoryReview | null
         {review.process.length === 0 ? null : (
           <Group title={gt("How the run went")}>
             {review.process.map((item) => (
-              <li
-                key={`${item.kind}:${item.stage}:${item.text}`}
-                className={cn(ROW, "items-center")}
-              >
+              <li key={`${item.kind}:${item.stage}:${item.text}`} className={ROW}>
                 <span className="w-10 shrink-0" />
                 <span className="w-32 shrink-0 text-muted-foreground">
                   {resolve(PROCESS_FINDING_LABEL[item.kind])}
                 </span>
-                <OneLine text={item.stage === null ? item.text : `${item.stage}: ${item.text}`} />
+                <span className="min-w-0 flex-1">
+                  <FactoryInlineCode text={processLine(item.stage, item.text)} />
+                </span>
               </li>
             ))}
           </Group>
@@ -155,12 +165,14 @@ export function FactoryTaskReview(props: { readonly review: FactoryReview | null
         {review.missing.length === 0 ? null : (
           <Group title={gt("Missing evidence")}>
             {review.missing.map((item) => (
-              <li key={`${item.criterion}:${item.what}`} className={cn(ROW, "items-center")}>
+              <li key={`${item.criterion}:${item.what}`} className={ROW}>
                 <span className="w-10 shrink-0 font-mono text-muted-foreground">
                   {item.criterion ?? ""}
                 </span>
                 <span className="w-32 shrink-0" />
-                <OneLine text={item.what} />
+                <span className="min-w-0 flex-1">
+                  <FactoryInlineCode text={item.what} />
+                </span>
               </li>
             ))}
           </Group>

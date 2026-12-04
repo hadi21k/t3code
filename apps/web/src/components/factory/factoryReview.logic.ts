@@ -15,17 +15,18 @@ export const REVIEW_OUTCOME_LABEL: Record<FactoryReviewRoute, string> = {
 };
 
 export const reviewRiskLabel: Record<FactoryRisk, string> = {
-  low: msg("Rated low risk"),
-  medium: msg("Rated medium risk"),
-  high: msg("Rated high risk"),
+  low: msg("Low risk"),
+  medium: msg("Medium risk"),
+  high: msg("High risk"),
 };
 
 /** The risk as a word inside a sentence ("for a medium risk task"). */
-export const reviewRiskWord: Record<FactoryRisk, string> = {
-  low: msg("low", { $context: "a factory task's risk, inside a sentence" }),
-  medium: msg("medium", { $context: "a factory task's risk, inside a sentence" }),
-  high: msg("high", { $context: "a factory task's risk, inside a sentence" }),
-};
+
+/** A process finding as one line: its stage named once, even when its text already starts with it. */
+export function processLine(stage: string | null, text: string): string {
+  if (stage === null || stage === "") return text;
+  return text.toLowerCase().startsWith(stage.toLowerCase()) ? text : `${stage}: ${text}`;
+}
 
 export const reviewSeverityLabel: Record<FactoryRisk, string> = {
   low: msg("Low", { $context: "how serious a review finding is" }),

@@ -7,6 +7,7 @@ import {
   FINDING_CATEGORY_LABEL,
   PROCESS_FINDING_LABEL,
   REVIEW_OUTCOME_LABEL,
+  processLine,
   reviewRiskLabel,
   reviewSeverityLabel,
 } from "./factoryReview.logic";
@@ -23,9 +24,19 @@ describe("review labels", () => {
     expect(REVIEW_OUTCOME_LABEL["not-verified"]).toBe("Some criteria stay not verified");
   });
 
+  it("names a process finding's stage once", () => {
+    expect(
+      processLine("Build", "Build try 1 committed 9a03135 even though one of its tests failed"),
+    ).toBe("Build try 1 committed 9a03135 even though one of its tests failed");
+    expect(processLine("Verify", "kept a screenshot but no recording")).toBe(
+      "Verify: kept a screenshot but no recording",
+    );
+    expect(processLine(null, "The task was read wrong")).toBe("The task was read wrong");
+  });
+
   it("labels risk and severity", () => {
-    expect(m(reviewRiskLabel.high)).toBe("Rated high risk");
-    expect(m(reviewRiskLabel.low)).toBe("Rated low risk");
+    expect(m(reviewRiskLabel.high)).toBe("High risk");
+    expect(m(reviewRiskLabel.low)).toBe("Low risk");
     expect(m(PROCESS_FINDING_LABEL.other)).toBe("Run problem");
     expect(m(reviewSeverityLabel.medium)).toBe("Medium");
   });

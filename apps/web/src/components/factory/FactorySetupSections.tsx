@@ -166,6 +166,8 @@ export function FactoryProjectSection({
   const content = contentOf(props.files, FACTORY_PROJECT_PATH);
   if (content === null) return null;
   const project = readFactoryProject(content);
+  // A setup that names none asks for full access; the instance grants at most its own cap (D37).
+  const askedMode = project.maxRuntimeMode === "" ? "full-access" : project.maxRuntimeMode;
   const agents = factoryAgentsOf(props.files).map((agent) => agent.name);
   const set = (path: ReadonlyArray<string>, value: unknown) =>
     apply(FACTORY_PROJECT_PATH, [{ path, value }]);
@@ -201,14 +203,14 @@ export function FactoryProjectSection({
         description={gt("The most any stage may ask for. This instance may grant less.")}
         control={
           <Select
-            value={project.maxRuntimeMode}
+            value={askedMode}
             disabled={disabled}
             onValueChange={(value) => {
               if (value) void set(["permissions", "maxRuntimeMode"], value);
             }}
           >
             <SelectTrigger size="sm" aria-label={gt("Highest permission")}>
-              <SelectValue>{modeLabel(project.maxRuntimeMode, resolve)}</SelectValue>
+              <SelectValue>{modeLabel(askedMode, resolve)}</SelectValue>
             </SelectTrigger>
             <SelectPopup align="end" alignItemWithTrigger={false}>
               {FACTORY_RUNTIME_MODES.map((mode) => (
