@@ -270,12 +270,7 @@ function FactoryObjectiveView({
   const milestoneTitles = objective.milestones.map((milestone) => milestone.title);
   const firstOpen = objective.milestones.filter((milestone) => milestone.state === "passed").length;
   const details: ReadonlyArray<readonly [string, ReactNode]> = [
-    [
-      gt("Base branch"),
-      <span key="base" className="font-mono text-xs">
-        {objective.baseBranch}
-      </span>,
-    ],
+    [gt("Base branch"), objective.baseBranch],
     [
       gt("Tasks"),
       progress.total > 0
