@@ -132,6 +132,7 @@ const CHECKED_AFTER_ONLY = new Set(["docs", "config"]);
  */
 const provesChange = (stage: FrozenStage) =>
   stage.kind === "check" ||
+  stage.verify === "after" ||
   (stage.kind === "agent" && stage.criteria === "required" && stage.verify !== "before");
 
 /** The owner-only reason a stop names, or null when it names none (D39). */
@@ -700,8 +701,8 @@ export const factoryTask = (
     if (verifying !== null) {
       const head = yield* step(
         `head:${stage.name}:${n}`,
-        { returns: json<{ readonly commit: string; readonly dirty: boolean }>() },
-        port.head(worktree),
+        { returns: json<WorktreeHead>() },
+        port.head(p, worktree),
       );
       const folder = yield* step(
         `evidence-folder:${stage.name}:${n}`,
@@ -1244,9 +1245,13 @@ export const factoryTask = (
     const head = yield* step(
       `head:pr:${n}`,
       { returns: json<WorktreeHead>() },
-      port.head(worktree),
+      port.head(p, worktree),
     );
-    const builder = stage.next[0];
+    // Only an agent stage that may write can commit the changes; anything else gets them committed.
+    const builder = stage.next.find((name) => {
+      const next = stageOf(definition, name);
+      return next?.kind === "agent" && next.interactionMode !== "plan" && next.verify == null;
+    });
     if (head.dirty && builder !== undefined) {
       const files = head.changes ?? [];
       yield* event(p, runId, `ev:uncommitted:pr:${n}`, {
@@ -1263,7 +1268,7 @@ export const factoryTask = (
       ? yield* step(
           `commit-work:pr:${n}`,
           { returns: Schema.String },
-          port.commitWork(worktree, `${setup.key} ${setup.title}`),
+          port.commitWork(p, worktree, `${setup.key} ${setup.title}`),
         )
       : head.commit;
     // Whatever reran on the way here, evidence of any other commit no longer proves this one.
@@ -1276,8 +1281,8 @@ export const factoryTask = (
       const proved = pos.proof.get(stage.name);
       return proved !== undefined && proved !== commit;
     });
+    // Stale entries stay until their stage passes again, so a path that skips one still stops here.
     if (stale.length === 0) return null;
-    for (const proved of stale) pos.proof.delete(proved.name);
     const first = stale[0]!;
     yield* event(p, runId, `ev:stale:pr:${n}`, {
       kind: "evidence.stale",
@@ -1469,23 +1474,40 @@ export const factoryTask = (
           );
           const proof = verifies ? proofRows(definition, setup, pos) : [];
           if (proof.length > 0) {
-            // Every push gets the table of the commit it carries, with its images uploaded.
-            yield* step(
+            // Every push gets the table of the commit it carries, with its images uploaded. The pull
+            // request is open already, so a forge that refuses the upload never stops the task.
+            const described = yield* step(
               `pr:describe:${n}`,
-              { returns: nothing },
-              port_.describePullRequest(
-                p,
-                opened,
-                pullRequestBody({
-                  setup,
-                  latest: pos.latest,
-                  decisions: pos.decisions,
-                  preExisting: pos.preExisting,
-                  proof,
-                }),
-                proof.flatMap((row) => (row.image === null ? [] : [row.image])),
-              ),
+              { returns: Schema.Boolean },
+              port_
+                .describePullRequest(
+                  p,
+                  opened,
+                  pullRequestBody({
+                    setup,
+                    latest: pos.latest,
+                    decisions: pos.decisions,
+                    preExisting: pos.preExisting,
+                    proof,
+                  }),
+                  proof.flatMap((row) => (row.image === null ? [] : [row.image])),
+                )
+                .pipe(
+                  Effect.as(true),
+                  Effect.catch((error) =>
+                    Effect.logWarning("The pull request's verification table was not written", {
+                      error,
+                    }).pipe(Effect.as(false)),
+                  ),
+                ),
             );
+            if (!described) {
+              yield* event(p, run.id, `ev:pr:undescribed:${n}`, {
+                kind: "pr.undescribed",
+                actor: "factory",
+                data: { number: opened.number },
+              });
+            }
           }
           if (pos.pullRequest === null) {
             yield* subject(opened.url);
@@ -1650,15 +1672,21 @@ export const factoryTask = (
           verified ??
           (yield* step(
             `head:proof:${stage.name}:${n}`,
-            { returns: json<{ readonly commit: string; readonly dirty: boolean }>() },
-            port_.head(pos.worktree),
+            { returns: json<WorktreeHead>() },
+            port_.head(p, pos.worktree),
           )).commit;
         pos.proof.set(stage.name, commit);
       }
 
       const skippedRun = (record.output as { readonly skipped?: boolean } | null)?.skipped;
+      // Once a stage that writes has run, a passing check proves the work, not a wrong premise.
+      const built = pos.history.some((earlier) => {
+        const ran = stageOf(definition, earlier.stage);
+        return earlier.kind === "agent" && ran?.verify == null && ran?.interactionMode !== "plan";
+      });
       if (
         verifies &&
+        !built &&
         stage.verify === "before" &&
         record.outcome === "pass" &&
         skippedRun !== true &&

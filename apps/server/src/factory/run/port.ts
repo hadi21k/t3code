@@ -31,6 +31,7 @@ import { commitIdentityCommands, identityFromForgeUser, identityToSet } from "./
 import { coordinatorStageOf, fixerStageOf, pluginSkillsOf, stageLaunchOf } from "./agentProfile.ts";
 import { diffRangeOf, worktreePathOf } from "./FactoryChanges.ts";
 import { FactoryForge } from "./FactoryForge.ts";
+import { evidenceNameOf, readEvidenceFile } from "./evidenceFiles.ts";
 import { type EvidenceRow, FactoryRunStore } from "./FactoryRunStore.ts";
 import {
   applyRunOverrides,
@@ -118,6 +119,42 @@ export const layer = Layer.effect(
         Effect.orElseSucceed(() => null),
       );
     const nowIso = Effect.map(DateTime.now, DateTime.formatIso);
+    /**
+     * Git run by the server in a task's worktree: through the folders the server made, never the
+     * `.git` pointer the task may have changed (D49), and with no hook or monitor of the task's.
+     */
+    const serverGit = Effect.fn("FactoryStepPort.serverGit")(function* (
+      p: FactoryRunPayload,
+      worktree: string,
+      operation: string,
+    ) {
+      const taskGit = yield* taskGitOf(yield* rootOf(p), worktree).pipe(
+        Effect.provideService(FileSystem.FileSystem, fileSystem),
+        Effect.provideService(Path.Path, path),
+        Effect.orElseSucceed(() => null),
+      );
+      return (args: ReadonlyArray<string>) =>
+        runner
+          .run({
+            command: "git",
+            args: ["-c", "core.hooksPath=/dev/null", "-c", "core.fsmonitor=false", ...args],
+            cwd: worktree,
+            ...(taskGit === null ? {} : { env: taskGitEnv(taskGit, worktree) }),
+          })
+          .pipe(
+            Effect.mapError(failed(operation)),
+            Effect.flatMap((out) =>
+              Number(out.code ?? 1) === 0
+                ? Effect.succeed(out.stdout)
+                : Effect.fail(
+                    new FactoryStepError({
+                      operation,
+                      detail: out.stderr.trim() || `git ${args[0]} exited ${String(out.code)}`,
+                    }),
+                  ),
+            ),
+          );
+    });
 
     const frozenOf = Effect.fn("FactoryStepPort.frozen")(function* (
       projectId: string,
@@ -892,37 +929,17 @@ export const layer = Layer.effect(
           .classify(FactoryTaskId.make(p.taskId), runId, input, `run:${runId}:${step}`)
           .pipe(Effect.mapError(failed("keep the task's type")));
       }),
-      head: Effect.fn("FactoryStepPort.head")(function* (worktree) {
-        const commit = yield* headOf(worktree);
-        if (commit === null) {
-          return yield* new FactoryStepError({
-            operation: "read the task's commit",
-            detail: "the worktree has no commit",
-          });
-        }
-        const status = yield* runner
-          .run({ command: "git", args: ["status", "--porcelain"], cwd: worktree })
-          .pipe(Effect.mapError(failed("read the task's changes")));
-        const changes = status.stdout.split("\n").filter((line) => line.trim().length > 0);
+      head: Effect.fn("FactoryStepPort.head")(function* (p, worktree) {
+        const git = yield* serverGit(p, worktree, "read the task's commit");
+        const commit = (yield* git(["rev-parse", "HEAD"])).trim();
+        const status = yield* git(["status", "--porcelain"]);
+        const changes = status.split("\n").filter((line) => line.trim().length > 0);
         return { commit, dirty: changes.length > 0, changes: changes.slice(0, 30) };
       }),
-      commitWork: Effect.fn("FactoryStepPort.commitWork")(function* (worktree, message) {
-        const git = (args: ReadonlyArray<string>) =>
-          runner.run({ command: "git", args, cwd: worktree }).pipe(
-            Effect.mapError(failed(`run git ${args[0]}`)),
-            Effect.flatMap((out) =>
-              Number(out.code ?? 1) === 0
-                ? Effect.succeed(out.stdout)
-                : Effect.fail(
-                    new FactoryStepError({
-                      operation: "commit the task's work",
-                      detail: out.stderr.trim() || `git ${args[0]} exited ${String(out.code)}`,
-                    }),
-                  ),
-            ),
-          );
+      commitWork: Effect.fn("FactoryStepPort.commitWork")(function* (p, worktree, message) {
+        const git = yield* serverGit(p, worktree, "commit the task's work");
         yield* git(["add", "-A"]);
-        yield* git(["commit", "-q", "-m", message]);
+        yield* git(["commit", "-q", "--no-verify", "-m", message]);
         return (yield* git(["rev-parse", "HEAD"])).trim();
       }),
       evidenceFolder: Effect.fn("FactoryStepPort.evidenceFolder")(function* (p, runId, step) {
@@ -967,12 +984,16 @@ export const layer = Layer.effect(
           note: null,
           threadId: input.threadId,
         });
+        const names = new Set(["check.md"]);
         for (const [index, item] of input.items.entries()) {
-          const name = path.basename(item.file);
-          const source = path.join(input.folder, name);
-          const bytes = yield* fileSystem.readFile(source).pipe(Effect.option);
+          const bytes = yield* readEvidenceFile(input.folder, item.file).pipe(
+            Effect.provideService(FileSystem.FileSystem, fileSystem),
+            Effect.provideService(Path.Path, path),
+          );
           // A claim with no file behind it is not evidence (D41): it is left out.
-          if (Option.isNone(bytes) || name === "check.md") continue;
+          if (Option.isNone(bytes)) continue;
+          const name = evidenceNameOf(item.file, index, names);
+          names.add(name);
           const stored = yield* put(name, bytes.value);
           const verdict = item.criterion === null ? undefined : verdictOf.get(item.criterion);
           kept.push({ criterion: item.criterion, kind: item.kind, path: stored, name });

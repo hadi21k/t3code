@@ -196,6 +196,12 @@ export function factoryRunEntryOf(
         tone: "warn",
         text: `A commit came after the proof, so ${(Array.isArray(data.titles) ? data.titles.map((title) => str(title)) : []).join(", ")} run again on ${str(data.commit).slice(0, 12)}`,
       };
+    case "pr.undescribed":
+      return {
+        ...base,
+        tone: "warn",
+        text: "The pull request's verification table could not be written; the next push writes it again",
+      };
     case "pr.held": {
       const files = Array.isArray(data.files) ? data.files.length : 0;
       return {

@@ -370,9 +370,9 @@ export class FactoryStepPort extends Context.Service<
       },
     ) => Op<FactoryTaskClass>;
     /** The worktree's head commit, and whether it holds changes not committed yet. */
-    readonly head: (worktree: string) => Op<WorktreeHead>;
+    readonly head: (p: FactoryRunPayload, worktree: string) => Op<WorktreeHead>;
     /** Commits what the agents left uncommitted, by the task's commit identity; the new head. */
-    readonly commitWork: (worktree: string, message: string) => Op<string>;
+    readonly commitWork: (p: FactoryRunPayload, worktree: string, message: string) => Op<string>;
     /** An empty folder of the task's own, outside its worktree, for one verifier run's files. */
     readonly evidenceFolder: (p: FactoryRunPayload, runId: string, step: string) => Op<string>;
     /** Keeps a verifier run's files on the data volume with one record each (D41). */

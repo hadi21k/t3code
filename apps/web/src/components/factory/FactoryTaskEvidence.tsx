@@ -104,10 +104,17 @@ function EvidenceFile(props: {
   readonly item: FactoryEvidence;
 }) {
   const { item } = props;
+  // Images, video and PDF open in the browser; logs, requests and reports download.
+  const opens = /\.(png|jpe?g|gif|webp|svg|webm|mp4|mov|pdf)$/i.test(item.path ?? "");
   const resource =
     item.path === null || item.threadId === null
       ? null
-      : { _tag: "media-file" as const, threadId: ThreadId.make(item.threadId), path: item.path };
+      : {
+          _tag: "media-file" as const,
+          threadId: ThreadId.make(item.threadId),
+          path: item.path,
+          ...(opens ? {} : { disposition: "attachment" as const }),
+        };
   const link = useAssetUrlState(props.environmentId, resource);
   if (resource === null || item.name === null) return null;
   return link._tag === "Success" ? (
