@@ -1,3 +1,4 @@
+import * as NodeServices from "@effect/platform-node/NodeServices";
 import { ProjectId } from "@t3tools/contracts";
 import { assert, it } from "@effect/vitest";
 import * as Effect from "effect/Effect";
@@ -14,6 +15,7 @@ it.effect("opens a task's pull request against its base branch, as a draft when 
     const opened: Array<Parameters<GitManager.GitManager["Service"]["createPullRequest"]>[0]> = [];
     const actions: Array<string> = [];
     const layer = FactoryForge.layer.pipe(
+      Layer.provide(NodeServices.layer),
       Layer.provide(
         Layer.mock(GitWorkflow.GitWorkflowService)({
           runStackedAction: (input) => {
@@ -79,6 +81,7 @@ it.effect("comments from people without write access come back apart from the ag
       url: `https://github.com/owner/repo/pull/7#${id}`,
     });
     const layer = FactoryForge.layer.pipe(
+      Layer.provide(NodeServices.layer),
       Layer.provide(Layer.mock(GitWorkflow.GitWorkflowService)({})),
       Layer.provide(Layer.mock(GitManager.GitManager)({})),
       Layer.provide(

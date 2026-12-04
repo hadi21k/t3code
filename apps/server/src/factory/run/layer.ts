@@ -59,6 +59,7 @@ export const FactoryBuiltIns = Layer.effect(
       factoryTask(port, 3),
       factoryTask(port, 4),
       factoryTask(port, 5),
+      factoryTask(port, 6),
       factoryStarter(starter),
     ];
   }),
@@ -70,7 +71,7 @@ export const FactoryBuiltIns = Layer.effect(
     Port.layer.pipe(
       Layer.provide(FactoryTaskFiles.layer),
       Layer.provide(containersLayer),
-      Layer.provide(FactoryRunRecord.layer.pipe(Layer.provide(FactoryFileStore.layer))),
+      Layer.provide(FactoryRunRecord.layer.pipe(Layer.provideMerge(FactoryFileStore.layer))),
     ),
   ),
   Layer.provide(forgeLayer),

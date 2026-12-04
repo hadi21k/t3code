@@ -163,7 +163,9 @@ export const layer = Layer.effect(
         return overlay === null ? card : { ...card, ...overlay };
       }),
       detail: Effect.fn("FactoryRunView.detail")(function* (detail, task, prefix) {
-        if (task.attempt === 0) return detail;
+        // The owner may type a task before it ever runs (D41).
+        const taskClass = yield* runs.taskClass(task.taskId).pipe(Effect.orElseSucceed(() => null));
+        if (task.attempt === 0) return { ...detail, taskClass };
         const state = yield* stateOf(task);
         const asking =
           state.question?.kind === "gate"
@@ -217,6 +219,8 @@ export const layer = Layer.effect(
           decisions: decisionsOf(state.events),
           preExistingChecks: preExistingChecksOf(state.events),
           outbound: outboundOf(yield* outbound.forTask(task.taskId)),
+          taskClass,
+          evidence: yield* runs.evidence(task.taskId).pipe(Effect.orElseSucceed(() => [])),
         };
       }),
     });

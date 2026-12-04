@@ -160,6 +160,67 @@ export function readFactoryChecks(content: string): FactoryChecksDraft {
   };
 }
 
+/**
+ * The workflow with a stage that runs the checks `check` after the stage that builds: the one
+ * the pull request sends review comments back to. On failure the work goes back to it. The text
+ * unchanged when a stage already runs checks; null when there is no such building stage.
+ */
+export function withFactoryCheckStage(content: string, check: string): string | null {
+  const workflow = readFactoryWorkflow(content);
+  if (workflow.stages.some((stage) => stage.kind === "check")) return content;
+  const builder = workflow.stages.find(
+    (stage) => stage.name === workflow.stages.find((pr) => pr.kind === "pr")?.next[0],
+  );
+  if (builder === undefined || builder.kind !== "agent") return null;
+  const taken = new Set(workflow.stages.map((stage) => stage.name));
+  let name = "checks";
+  for (let k = 2; taken.has(name); k++) name = `checks-${k}`;
+  const edited = editFactoryYaml(content, [
+    {
+      path: ["stages", name],
+      value: {
+        kind: "check",
+        title: "Checks",
+        check,
+        next: [...builder.next.filter((next) => next !== builder.name), builder.name],
+        onFail: builder.name,
+      },
+    },
+    { path: ["stages", builder.name, "next"], value: [name] },
+  ]);
+  if (edited === null) return null;
+  // Listed right after the stage that builds, as it runs: the order the workflow reads in.
+  const document = parseDocument(edited);
+  const stages = document.get("stages", true);
+  if (!isMap(stages)) return edited;
+  const keyOf = (item: (typeof stages.items)[number]) =>
+    isScalar(item.key) ? String(item.key.value) : String(item.key);
+  const added = stages.items.findIndex((item) => keyOf(item) === name);
+  const [pair] = stages.items.splice(added, 1);
+  const after = stages.items.findIndex((item) => keyOf(item) === builder.name);
+  if (pair === undefined || after === -1) return edited;
+  stages.items.splice(after + 1, 0, pair);
+  return document.toString({ flowCollectionPadding: false, lineWidth: 0 });
+}
+
+export const FACTORY_EVIDENCE_PATH = "evidence.yaml";
+
+/** One rule of a project's evidence policy (D41): what proof a kind of change needs. */
+export interface FactoryEvidenceRule {
+  readonly name: string;
+  readonly when: string;
+  readonly needs: ReadonlyArray<string>;
+}
+
+export function readFactoryEvidence(content: string | null): ReadonlyArray<FactoryEvidenceRule> {
+  const fields = content === null ? {} : fieldsOf(content);
+  const rules = Array.isArray(fields.rules) ? fields.rules : [];
+  return rules.map((value) => {
+    const rule = isObj(value) ? value : {};
+    return { name: text(rule.name), when: text(rule.when), needs: names(rule.needs) };
+  });
+}
+
 /** One change to a YAML file: the value at a path, or `undefined` to remove it. */
 export interface FactoryYamlEdit {
   readonly path: ReadonlyArray<string | number>;

@@ -25,12 +25,14 @@ import { TaskContainers } from "../containers/TaskContainers.ts";
 import { taskGitEnv, taskGitOf } from "../containers/taskGit.ts";
 import { FactoryStore } from "../FactoryStore.ts";
 import { FactoryTaskFiles } from "../FactoryTaskFiles.ts";
+import { FactoryFileStore } from "../record/FactoryFileStore.ts";
 import { FactoryRunRecord } from "../record/FactoryRunRecord.ts";
 import { commitIdentityCommands, identityFromForgeUser, identityToSet } from "./commitIdentity.ts";
 import { coordinatorStageOf, fixerStageOf, pluginSkillsOf, stageLaunchOf } from "./agentProfile.ts";
 import { diffRangeOf, worktreePathOf } from "./FactoryChanges.ts";
 import { FactoryForge } from "./FactoryForge.ts";
-import { FactoryRunStore } from "./FactoryRunStore.ts";
+import { evidenceNameOf, readEvidenceFile } from "./evidenceFiles.ts";
+import { type EvidenceRow, FactoryRunStore } from "./FactoryRunStore.ts";
 import {
   applyRunOverrides,
   filesOf,
@@ -44,6 +46,7 @@ import {
   type FactoryRunPayload,
   FactoryStepError,
   FactoryStepPort,
+  type KeptEvidence,
 } from "./FactoryStepPort.ts";
 import { lowerMode } from "./factoryTask.ts";
 import { cleanEntries, knowledgeBriefOf } from "../knowledge.ts";
@@ -100,6 +103,7 @@ export const layer = Layer.effect(
     const fileSystem = yield* FileSystem.FileSystem;
     const path = yield* Path.Path;
     const record = yield* FactoryRunRecord;
+    const files = yield* FactoryFileStore;
     const factoryHome = path.join(config.stateDir, "factory");
     /** The run record is kept beside the run (D40); a failure to keep it never fails a stage. */
     const keep = <E>(what: string, effect: Effect.Effect<unknown, E>) =>
@@ -115,6 +119,50 @@ export const layer = Layer.effect(
         Effect.orElseSucceed(() => null),
       );
     const nowIso = Effect.map(DateTime.now, DateTime.formatIso);
+    /**
+     * Git run by the server in a task's worktree: through the folders the server made, never the
+     * `.git` pointer the task may have changed (D49), and with no hook or monitor of the task's.
+     */
+    const serverGit = Effect.fn("FactoryStepPort.serverGit")(function* (
+      p: FactoryRunPayload,
+      worktree: string,
+      operation: string,
+    ) {
+      const taskGit = yield* taskGitOf(yield* rootOf(p), worktree).pipe(
+        Effect.provideService(FileSystem.FileSystem, fileSystem),
+        Effect.provideService(Path.Path, path),
+        Effect.orElseSucceed(() => null),
+      );
+      // Without the folders the server made, git would follow a pointer the task may have
+      // written, and a config of its choosing could run commands here.
+      if (taskGit === null) {
+        return yield* new FactoryStepError({
+          operation,
+          detail: "the project's repository does not list the task's worktree",
+        });
+      }
+      return (args: ReadonlyArray<string>) =>
+        runner
+          .run({
+            command: "git",
+            args: ["-c", "core.hooksPath=/dev/null", "-c", "core.fsmonitor=false", ...args],
+            cwd: worktree,
+            env: taskGitEnv(taskGit, worktree),
+          })
+          .pipe(
+            Effect.mapError(failed(operation)),
+            Effect.flatMap((out) =>
+              Number(out.code ?? 1) === 0
+                ? Effect.succeed(out.stdout)
+                : Effect.fail(
+                    new FactoryStepError({
+                      operation,
+                      detail: out.stderr.trim() || `git ${args[0]} exited ${String(out.code)}`,
+                    }),
+                  ),
+            ),
+          );
+    });
 
     const frozenOf = Effect.fn("FactoryStepPort.frozen")(function* (
       projectId: string,
@@ -879,6 +927,127 @@ export const layer = Layer.effect(
       pause: Effect.fn("FactoryStepPort.pause")(function* (p) {
         yield* containers.pause(p.taskId);
       }),
+      taskClass: Effect.fn("FactoryStepPort.taskClass")(function* (p) {
+        return yield* runs
+          .taskClass(FactoryTaskId.make(p.taskId))
+          .pipe(Effect.mapError(failed("read the task's type")));
+      }),
+      classify: Effect.fn("FactoryStepPort.classify")(function* (p, runId, step, input) {
+        return yield* runs
+          .classify(FactoryTaskId.make(p.taskId), runId, input, `run:${runId}:${step}`)
+          .pipe(Effect.mapError(failed("keep the task's type")));
+      }),
+      head: Effect.fn("FactoryStepPort.head")(function* (p, worktree) {
+        const git = yield* serverGit(p, worktree, "read the task's commit");
+        const commit = (yield* git(["rev-parse", "HEAD"])).trim();
+        const status = yield* git(["status", "--porcelain"]);
+        const changes = status.split("\n").filter((line) => line.trim().length > 0);
+        return { commit, dirty: changes.length > 0, changes: changes.slice(0, 30) };
+      }),
+      commitWork: Effect.fn("FactoryStepPort.commitWork")(function* (p, worktree, message) {
+        const git = yield* serverGit(p, worktree, "commit the task's work");
+        yield* git(["add", "-A"]);
+        yield* git(["commit", "-q", "--no-verify", "-m", message]);
+        return (yield* git(["rev-parse", "HEAD"])).trim();
+      }),
+      evidenceFolder: Effect.fn("FactoryStepPort.evidenceFolder")(function* (p, runId, step) {
+        // In the task's own folder, which its container mounts at the same path (D49), and never
+        // in the worktree, whose files the pull request commits.
+        const folder = path.join(
+          containers.scratchOf(p.taskId),
+          "evidence",
+          runId,
+          step.replaceAll(/[^\w.-]/g, "-"),
+        );
+        yield* fileSystem
+          .remove(folder, { recursive: true })
+          .pipe(Effect.orElseSucceed(() => undefined));
+        yield* fileSystem
+          .makeDirectory(folder, { recursive: true })
+          .pipe(Effect.mapError(failed("make the evidence folder")));
+        return folder;
+      }),
+      keepEvidence: Effect.fn("FactoryStepPort.keepEvidence")(function* (p, runId, step, input) {
+        const base = `tasks/${p.taskId}/evidence/${runId}/${step.replaceAll(/[^\w.-]/g, "-")}`;
+        const verdictOf = new Map(input.verdicts.map((verdict) => [verdict.id, verdict]));
+        const rows: Array<EvidenceRow> = [];
+        const kept: Array<KeptEvidence> = [];
+        const put = (name: string, bytes: Uint8Array) =>
+          files.put(`${base}/${name}`, bytes).pipe(Effect.mapError(failed("keep evidence")));
+        const checkPath = yield* put("check.md", new TextEncoder().encode(input.check));
+        kept.push({ criterion: null, kind: "check", path: checkPath, name: "check.md" });
+        rows.push({
+          id: `${runId}:${step}:check`,
+          stepName: step,
+          stage: input.stage,
+          agent: input.agent,
+          phase: input.phase,
+          commit: input.commit,
+          kind: "check",
+          file: checkPath,
+          name: "check.md",
+          criterion: null,
+          verdict: null,
+          method: null,
+          note: null,
+          threadId: input.threadId,
+        });
+        const names = new Set(["check.md"]);
+        for (const [index, item] of input.items.entries()) {
+          const bytes = yield* readEvidenceFile(input.folder, item.file).pipe(
+            Effect.provideService(FileSystem.FileSystem, fileSystem),
+            Effect.provideService(Path.Path, path),
+          );
+          // A claim with no file behind it is not evidence (D41): it is left out.
+          if (Option.isNone(bytes)) continue;
+          const name = evidenceNameOf(item.file, index, names);
+          names.add(name);
+          const stored = yield* put(name, bytes.value);
+          const verdict = item.criterion === null ? undefined : verdictOf.get(item.criterion);
+          kept.push({ criterion: item.criterion, kind: item.kind, path: stored, name });
+          rows.push({
+            id: `${runId}:${step}:${index}`,
+            stepName: step,
+            stage: input.stage,
+            agent: input.agent,
+            phase: input.phase,
+            commit: input.commit,
+            kind: item.kind,
+            file: stored,
+            name,
+            criterion: item.criterion,
+            verdict: verdict?.verdict ?? null,
+            method: verdict?.method ?? null,
+            note: item.note.length === 0 ? null : item.note,
+            threadId: input.threadId,
+          });
+        }
+        yield* runs
+          .insertEvidence(FactoryTaskId.make(p.taskId), runId, rows, {
+            kind: "evidence.kept",
+            actor: "agent",
+            data: {
+              stage: input.stage,
+              phase: input.phase,
+              commit: input.commit,
+              files: rows.length - 1,
+              claimed: input.items.length,
+            },
+            dedupeKey: `run:${runId}:${step}`,
+          })
+          .pipe(Effect.mapError(failed("keep evidence")));
+        return kept;
+      }),
+      markStale: Effect.fn("FactoryStepPort.markStale")(function* (p, runId, commit) {
+        return yield* runs
+          .markStale(FactoryTaskId.make(p.taskId), runId, commit)
+          .pipe(Effect.mapError(failed("mark evidence stale")));
+      }),
+      describePullRequest: Effect.fn("FactoryStepPort.describePullRequest")(
+        function* (p, pullRequest, body, images) {
+          yield* forge.describe(ProjectId.make(p.projectId), pullRequest, body, images);
+        },
+      ),
     });
   }),
 );

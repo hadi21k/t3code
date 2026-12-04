@@ -28,7 +28,7 @@ import {
   type LucideIcon,
 } from "lucide-react";
 import { msg, T, useGT, useMessages, Var } from "gt-react";
-import { useEffect, useEffectEvent, useRef } from "react";
+import { type ReactNode, useEffect, useEffectEvent, useRef } from "react";
 
 import { WorkspaceBreadcrumbText } from "~/components/WorkspaceBreadcrumb";
 import { PanelLayoutControls } from "~/components/chat/PanelLayoutControls";
@@ -85,6 +85,11 @@ import {
 import { FactoryTaskWork, useFactoryTaskChanges } from "./FactoryTaskChanges";
 import { setupVersionNumber } from "./factorySetup.logic";
 import { FactoryWarningLine } from "./FactoryWarningLine";
+import {
+  FactoryTaskEvidence,
+  FactoryTaskTypeSelect,
+  factoryRiskLabel,
+} from "./FactoryTaskEvidence";
 import { FactoryTaskAttachments } from "./FactoryTaskFiles";
 import { FactoryTaskOutbound } from "./FactoryTaskOutbound";
 import { factoryFailureToast } from "./factoryToast";
@@ -494,7 +499,22 @@ function FactoryTask({
   const modeLabel = (mode: FactoryStageResult["runtimeMode"]) =>
     mode === null ? null : resolve(runtimeModeConfig[mode].label);
   const environmentName = factoryTaskEnvironmentName(environmentId, environments);
-  const details: ReadonlyArray<readonly [string, string]> = [
+  const taskClass = task.taskClass ?? null;
+  const details: ReadonlyArray<readonly [string, ReactNode]> = [
+    [
+      gt("Type", { $context: "a factory task's type" }),
+      <FactoryTaskTypeSelect
+        key="type"
+        environmentId={environmentId}
+        card={card}
+        taskClass={taskClass}
+        disabled={task.archived || offline}
+      />,
+    ],
+    [
+      gt("Risk", { $context: "a factory task's risk" }),
+      factoryRiskLabel(taskClass, resolve, gt("Not rated yet")),
+    ],
     [gt("Priority"), resolve(priority.label)],
     [
       gt("Labels"),
@@ -772,6 +792,7 @@ function FactoryTask({
                   </ol>
                 </section>
               ) : null}
+              <FactoryTaskEvidence environmentId={environmentId} evidence={task.evidence ?? []} />
               {(task.decisions ?? []).length > 0 ? (
                 <section className="flex flex-col gap-1">
                   <h2 className="text-sm font-medium">

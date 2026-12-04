@@ -492,6 +492,18 @@ describe("factory run rules", () => {
       "Rejected",
     ],
     [
+      "a bug the verifier could not reproduce is Done and says so",
+      { run: { status: "stopped", detail: "cannot-reproduce" } },
+      "done",
+      "Could not reproduce",
+    ],
+    [
+      "a feature whose check already passed is Done as already working",
+      { run: { status: "stopped", detail: "wrong-premise" } },
+      "done",
+      "Already works",
+    ],
+    [
       "a lost run is Needs you after the startup check",
       { run: null, reconciled: true },
       "needs-you",

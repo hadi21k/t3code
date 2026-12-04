@@ -31,6 +31,7 @@ it.effect(
           "005_FactoryRunRecord",
           "006_FactoryOutbound",
           "007_FactoryAnyProject",
+          "008_FactoryEvidence",
         ]);
         assert.deepStrictEqual(yield* ensureFactorySchema(), []);
         const columns = yield* sql<{ readonly name: string }>`
@@ -49,6 +50,7 @@ it.effect(
             "factory_command_receipts",
             "factory_definition_files",
             "factory_definition_versions",
+            "factory_evidence",
             "factory_findings",
             "factory_knowledge",
             "factory_outbound",

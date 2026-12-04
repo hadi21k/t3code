@@ -1,7 +1,11 @@
 // @effect-diagnostics nodeBuiltinImport:off - the checker is a pure, synchronous function.
 import * as NodeCrypto from "node:crypto";
 
-import type { FactoryDefinitionProblem, RuntimeMode } from "@t3tools/contracts";
+import {
+  FACTORY_EVIDENCE_KINDS,
+  type FactoryDefinitionProblem,
+  type RuntimeMode,
+} from "@t3tools/contracts";
 import { parse as parseYaml } from "yaml";
 
 /** The definition format this server reads. A newer one is refused and the last valid kept. */
@@ -326,6 +330,8 @@ const stageShapes: { readonly [kind: string]: Shape } = {
       session: plain(oneOf(["continue", "new"])),
       interactionMode: plain(oneOf(["plan"])),
       timeout: plain(duration),
+      // A verifier stage (D41): it runs the saved check before the change or after it.
+      verify: plain(oneOf(["before", "after"])),
     },
   },
   check: {
@@ -464,6 +470,37 @@ const checkFileShape: Shape = {
   },
 };
 
+/** A project's evidence policy (D41): what proof a kind of change needs. */
+const evidenceShape: Shape = {
+  required: ["rules"],
+  fields: {
+    rules: deep((p, f, a, v) => {
+      if (!Array.isArray(v) || v.length > 30) {
+        p.error("invalid-value", f, `In ${f}, rules should list at most 30 rules.`, a);
+        return;
+      }
+      const names = new Set<string>();
+      v.forEach((rule, index) => {
+        const at = `${a}[${index}]`;
+        checkObject(p, f, at, rule, {
+          required: ["name", "when", "needs"],
+          fields: {
+            name: plain(name),
+            when: plain(str(1, 300)),
+            needs: list(oneOf(FACTORY_EVIDENCE_KINDS), { min: 1 }),
+          },
+        });
+        const ruleName = isObj(rule) ? rule.name : undefined;
+        if (typeof ruleName === "string") {
+          if (names.has(ruleName))
+            p.error("duplicate", f, `In ${f}, two rules are named "${ruleName}".`, `${at}.name`);
+          names.add(ruleName);
+        }
+      });
+    }),
+  },
+};
+
 const agentShape: Shape = {
   required: ["description"],
   fields: {
@@ -583,6 +620,13 @@ export function checkFactoryDefinition(
     const parts = file.path.split("/");
     const [top, second] = parts;
     if (file.path === "factory.yaml" || file.path === "README.md") continue;
+    if (file.path === "evidence.yaml") {
+      const data = readYaml(problems, file.path, decoder.decode(file.bytes));
+      if (data === undefined) continue;
+      parsed[file.path] = data;
+      checkObject(problems, file.path, "", data, evidenceShape);
+      continue;
+    }
     if (top === "agents" && parts.length === 2 && second?.endsWith(".md")) {
       const agentName = second.slice(0, -3);
       if (!NAME.test(agentName)) {
@@ -872,6 +916,17 @@ export function checkFactoryDefinition(
             `${at}.agent`,
           );
       }
+      if (
+        stage.kind === "agent" &&
+        typeof stage.verify === "string" &&
+        stageList(stage.inputs).length > 0
+      )
+        problems.error(
+          "verifier-inputs",
+          file,
+          `The ${titleOf(stages, stageName)} stage is a verifier, which starts fresh with the task alone, so it reads no other stage's result.`,
+          `${at}.inputs`,
+        );
       if (stage.kind === "check" && typeof stage.check === "string") {
         usedChecks.add(stage.check);
         if (!checks.has(stage.check))

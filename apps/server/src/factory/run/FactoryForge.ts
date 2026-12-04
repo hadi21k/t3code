@@ -44,6 +44,16 @@ export class FactoryForge extends Context.Service<
       pullRequest: PullRequestOpened,
       seen: ReadonlyArray<string>,
     ) => Effect.Effect<PullRequestLook, FactoryStepError>;
+    /**
+     * Writes the body again with its images uploaded, each embedded as `./<name>` (D41). Only
+     * GitHub takes uploads; another forge keeps the body it was opened with.
+     */
+    readonly describe: (
+      projectId: ProjectId,
+      pullRequest: PullRequestOpened,
+      body: string,
+      images: ReadonlyArray<{ readonly path: string; readonly name: string }>,
+    ) => Effect.Effect<void, FactoryStepError>;
   }
 >()("t3/factory/run/FactoryForge") {}
 
@@ -124,7 +134,10 @@ export const layer = Layer.effect(
     const git = yield* GitWorkflow.GitWorkflowService;
     const manager = yield* GitManager.GitManager;
     const pullRequests = yield* PullRequests.PullRequestService;
-    const canWrite = gitHubWriteAccess(yield* ProcessRunner);
+    const runner = yield* ProcessRunner;
+    const fileSystem = yield* FileSystem.FileSystem;
+    const path = yield* Path.Path;
+    const canWrite = gitHubWriteAccess(runner);
     const refOf = (projectId: ProjectId, pullRequest: PullRequestOpened) => {
       const match = PULL_URL.exec(pullRequest.url);
       return {
@@ -177,6 +190,52 @@ export const layer = Layer.effect(
           pushed: true,
         };
       }),
+      describe: Effect.fn("FactoryForge.describe")(
+        function* (_projectId, pullRequest, body, images) {
+          const match = PULL_URL.exec(pullRequest.url);
+          if (match === null || !pullRequest.url.includes("/pull/")) return;
+          // gh rewrites `./<name>` in a body file to the upload of the attached file of that name,
+          // read relative to the body file's folder, so the images sit beside it.
+          const folder = yield* fileSystem
+            .makeTempDirectory({ prefix: "t3-factory-pr-" })
+            .pipe(Effect.mapError(failed("write the pull request's body")));
+          const edit = Effect.gen(function* () {
+            for (const image of images) {
+              yield* fileSystem
+                .copyFile(image.path, path.join(folder, image.name))
+                .pipe(Effect.mapError(failed("attach an image")));
+            }
+            const bodyFile = path.join(folder, "body.md");
+            yield* fileSystem
+              .writeFileString(bodyFile, body)
+              .pipe(Effect.mapError(failed("write the pull request's body")));
+            const out = yield* runner
+              .run({
+                command: "gh",
+                args: [
+                  "pr",
+                  "edit",
+                  pullRequest.url,
+                  "--body-file",
+                  bodyFile,
+                  ...images.flatMap((image) => ["--attach", `./${image.name}`]),
+                ],
+                cwd: folder,
+                timeout: "2 minutes",
+              })
+              .pipe(Effect.mapError(failed("update the pull request")));
+            if (Number(out.code ?? 1) !== 0) {
+              return yield* new FactoryStepError({
+                operation: "update the pull request",
+                detail: out.stderr.trim() || `gh exited ${String(out.code)}`,
+              });
+            }
+          });
+          yield* edit.pipe(
+            Effect.ensuring(fileSystem.remove(folder, { recursive: true }).pipe(Effect.ignore)),
+          );
+        },
+      ),
       look: Effect.fn("FactoryForge.look")(function* (projectId, pullRequest, seen) {
         const ref = refOf(projectId, pullRequest);
         const detail = yield* pullRequests
@@ -246,7 +305,9 @@ export interface FakePullRequest {
   readonly branch: string;
   readonly baseBranch: string;
   readonly title: string;
-  readonly body: string;
+  body: string;
+  /** The images uploaded with the body, by the name it embeds them under. */
+  images?: Array<string>;
   state: "open" | "merged" | "closed";
   readonly commits: Array<string>;
   readonly comments: Array<ReviewComment>;
@@ -362,6 +423,16 @@ export const layerFake = (file: string | null) =>
           });
           return { number, url: created.url, commit: commit.commit, pushed: true };
         }),
+        describe: Effect.fn("FactoryForge.fakeDescribe")(
+          function* (_projectId, pullRequest, body, images) {
+            const state = yield* load;
+            const found = state.pullRequests.find((pr) => pr.url === pullRequest.url);
+            if (found === undefined) return;
+            found.body = body;
+            found.images = images.map((image) => image.name);
+            yield* save(state);
+          },
+        ),
         look: Effect.fn("FactoryForge.fakeLook")(function* (_projectId, pullRequest, seen) {
           const state = yield* load;
           const found = state.pullRequests.find((pr) => pr.url === pullRequest.url);

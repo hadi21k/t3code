@@ -499,6 +499,64 @@ const step007FactoryAnyProject = Effect.gen(function* () {
   `;
 });
 
+const step008FactoryEvidence = Effect.gen(function* () {
+  const sql = yield* SqlClient.SqlClient;
+  // The task's type and initial risk (D41): set by the first agent stage with its reason, or by
+  // the owner, whose choice a later stage never replaces.
+  yield* sql`
+    ALTER TABLE factory_tasks ADD COLUMN task_type TEXT CHECK (
+      task_type IS NULL OR task_type IN ('bug', 'feature', 'refactor', 'docs', 'config')
+    )
+  `;
+  yield* sql`ALTER TABLE factory_tasks ADD COLUMN task_type_reason TEXT`;
+  yield* sql`
+    ALTER TABLE factory_tasks ADD COLUMN task_type_by TEXT CHECK (
+      task_type_by IS NULL OR task_type_by IN ('agent', 'owner')
+    )
+  `;
+  yield* sql`
+    ALTER TABLE factory_tasks ADD COLUMN risk TEXT CHECK (
+      risk IS NULL OR risk IN ('low', 'medium', 'high')
+    )
+  `;
+  // One row per piece of evidence (D41), valid for its commit only: a later commit marks it
+  // stale. `file` is where it is kept on the data volume; null for a verdict that has none.
+  yield* sql`
+    CREATE TABLE factory_evidence (
+      evidence_id TEXT PRIMARY KEY,
+      task_id TEXT NOT NULL REFERENCES factory_tasks(task_id) ON DELETE CASCADE,
+      run_id TEXT NOT NULL,
+      step_name TEXT NOT NULL,
+      stage TEXT NOT NULL,
+      agent TEXT,
+      phase TEXT NOT NULL CHECK (phase IN ('before', 'after')),
+      commit_sha TEXT,
+      kind TEXT NOT NULL CHECK (kind IN (
+        'recording', 'screenshot', 'trace', 'log', 'request', 'query', 'test-report',
+        'command-output', 'proof', 'check'
+      )),
+      file TEXT,
+      name TEXT,
+      criterion TEXT,
+      verdict TEXT CHECK (verdict IS NULL OR verdict IN ('pass', 'fail', 'not-verified')),
+      method TEXT,
+      note TEXT,
+      -- The verifier's thread, which a client asks a file link under.
+      thread_id TEXT,
+      stale_at TEXT,
+      actor TEXT NOT NULL CHECK (actor IN ('owner', 'factory', 'coordinator', 'agent', 'engine')),
+      created_at TEXT NOT NULL
+    ) WITHOUT ROWID
+  `;
+  yield* sql`CREATE INDEX factory_evidence_task ON factory_evidence (task_id, created_at)`;
+  yield* sql`
+    CREATE VIEW factory_view_evidence_records AS
+    SELECT e.*, t.number AS task_number, t.title AS task_title, t.task_type, t.risk,
+      e.stale_at IS NOT NULL AS stale
+    FROM factory_evidence e JOIN factory_tasks t ON t.task_id = e.task_id
+  `;
+});
+
 /** Applied in order, each in its own transaction; a name is never reused or renamed. */
 const factorySchemaSteps = [
   ["001_Factory", step001Factory],
@@ -508,6 +566,7 @@ const factorySchemaSteps = [
   ["005_FactoryRunRecord", step005FactoryRunRecord],
   ["006_FactoryOutbound", step006FactoryOutbound],
   ["007_FactoryAnyProject", step007FactoryAnyProject],
+  ["008_FactoryEvidence", step008FactoryEvidence],
 ] as const;
 
 /** Creates and fills the factory's ledger, applying the steps a database has not recorded. */

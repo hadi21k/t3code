@@ -290,6 +290,35 @@ export function runOverlayOf(input: RunOverlayInput): CardOverlay {
         attention: attention("rejected", "Rejected", reason.replace(/^rejected:\s*/, "")),
       };
     }
+    // The verifier's run before the change ended the task (D41): an outcome, not a failure.
+    if (reason === "cannot-reproduce") {
+      return {
+        ...base,
+        column: "done",
+        failed: false,
+        stageLabel: "Could not reproduce",
+        attention: attention(
+          "cannot-reproduce",
+          "Could not reproduce",
+          "The verifier ran the check before any fix and saw nothing fail. Its evidence is below. Resume runs the task again, with the type it has then.",
+          { canResume: true },
+        ),
+      };
+    }
+    if (reason === "wrong-premise") {
+      return {
+        ...base,
+        column: "done",
+        failed: false,
+        stageLabel: "Already works",
+        attention: attention(
+          "wrong-premise",
+          "Already works",
+          "The verifier ran the check before any change and it already passed. Its evidence is below. Resume runs the task again, with the type it has then.",
+          { canResume: true },
+        ),
+      };
+    }
     if (ended?.kind === "pr.closed" || reason === "pr-closed") {
       return {
         ...base,

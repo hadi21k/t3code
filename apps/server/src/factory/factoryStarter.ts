@@ -5,6 +5,8 @@
 
 import { parse as parseYaml } from "yaml";
 
+import { projectShapeOf, starterEvidencePolicy } from "./starter/evidencePolicy.ts";
+
 /** What the starter reads from the repository to fit its checks and context. */
 export interface FactoryStarterProject {
   /** The root package.json's text, or null when there is none. */
@@ -27,6 +29,8 @@ export interface FactoryStarterProject {
   readonly checks?: StarterChecks;
   /** Repository files every agent brief carries; absent, the agent guides at the root. */
   readonly context?: ReadonlyArray<string>;
+  /** Every name at the repository root, which tells what kind of project it is (D41). */
+  readonly rootNames?: ReadonlySet<string>;
 }
 
 /** A check offered by the starter: it passed on the base branch, and it says where it came from. */
@@ -452,7 +456,7 @@ const WORKFLOW = `# The default workflow: unattended from Ready to the pull requ
 # The coordinator may only choose a stage listed in the current stage's next,
 # may skip only optional stages, and never skips a gate.
 
-description: Specify if needed, build, run the project's checks, review read-only, open the pull request.
+description: Specify if needed, run the check before the change, build, run the project's checks, run the same check after the change, review read-only, open the pull request.
 
 start: specification
 
@@ -470,13 +474,23 @@ stages:
       Run it when the task is vague, touches several parts of the code, or its
       acceptance criteria leave room for different readings. Skip it for a
       small, clearly described change.
+    next: [reproduce]
+
+  # The verifier starts fresh with the task alone. Before the change it saves a
+  # check and watches it fail: a bug it cannot reproduce, or a feature that
+  # already works, ends the task with its evidence. A docs or config task skips it.
+  reproduce:
+    kind: agent
+    title: Reproduce
+    agent: verifier
+    verify: before
     next: [build]
 
   build:
     kind: agent
     title: Build
     agent: builder
-    inputs: [specification, checks, review]
+    inputs: [specification, reproduce, checks, verify, review]
     criteria: optional
     next: [checks]
 
@@ -484,6 +498,18 @@ stages:
     kind: check
     title: Checks
     check: project
+    next: [verify, build]
+    onFail: build
+
+  # The same saved check on the new commit. Its failure sends the work back.
+  # Any later commit makes its evidence stale and it runs again before the
+  # pull request is updated.
+  verify:
+    kind: agent
+    title: Verify
+    agent: verifier
+    verify: after
+    criteria: required
     next: [review, build]
     onFail: build
 
@@ -492,7 +518,7 @@ stages:
     title: Review
     agent: reviewer
     interactionMode: plan
-    inputs: [specification, checks]
+    inputs: [specification, checks, verify]
     criteria: required
     next: [pr, build]
     onFail: build
@@ -524,20 +550,20 @@ stages:
 
 /** The default workflow for a project with no check to run yet: build, review, pull request. */
 const WORKFLOW_WITHOUT_CHECKS = WORKFLOW.replace(
-  "description: Specify if needed, build, run the project's checks, review read-only, open the pull request.",
-  "description: Specify if needed, build, review read-only, open the pull request. Add a check stage once the project has checks.",
+  "description: Specify if needed, run the check before the change, build, run the project's checks, run the same check after the change, review read-only, open the pull request.",
+  "description: Specify if needed, run the check before the change, build, run the same check after the change, review read-only, open the pull request. Add a check stage once the project has checks.",
 )
   .replace(
-    "    inputs: [specification, checks, review]\n    criteria: optional\n    next: [checks]",
-    "    inputs: [specification, review]\n    criteria: optional\n    next: [review]",
+    "    inputs: [specification, reproduce, checks, verify, review]\n    criteria: optional\n    next: [checks]",
+    "    inputs: [specification, reproduce, verify, review]\n    criteria: optional\n    next: [verify]",
   )
   .replace(
-    "  checks:\n    kind: check\n    title: Checks\n    check: project\n    next: [review, build]\n    onFail: build\n\n",
+    "  checks:\n    kind: check\n    title: Checks\n    check: project\n    next: [verify, build]\n    onFail: build\n\n",
     "",
   )
   .replace(
-    "    inputs: [specification, checks]\n    criteria: required",
-    "    inputs: [specification]\n    criteria: required",
+    "    inputs: [specification, checks, verify]\n    criteria: required",
+    "    inputs: [specification, verify]\n    criteria: required",
   );
 
 const BUILDER = `---
@@ -695,6 +721,34 @@ it so the run can go on without the owner.
 - Never merge a pull request and never push to a main branch.
 `;
 
+const VERIFIER = `---
+description: Runs the change as its user meets it, before and after the change, and keeps the evidence.
+model:
+  instanceId: claudeAgent
+  model: claude-sonnet-5-5
+  options:
+    effort: high
+timeout: 1 hour
+---
+
+You are the verifier. You did not make the change and you never see the
+reasoning of the agent that did. Meet the change as its user does and report
+only what you observed.
+
+- Start the project the way its guides, its knowledge and this instance say:
+  a page through a real browser, an endpoint with a real request, a command
+  as a person would type it, a job by the rows or files it leaves.
+- Save each piece of evidence as a file in the folder your brief names: a
+  recording and screenshots of a page, the request and response, the
+  command's output and exit code, the test report. Open every screenshot
+  before you list it: a loading screen or an empty page proves nothing.
+- Before the change, write the check so it fails for the reason the task
+  gives. After it, run the saved check exactly as written, on the commit you
+  were given. Never change the check to make it pass.
+- Meet every rule of the project's evidence policy that applies.
+- Never change the project's files and never commit.
+`;
+
 const ACCEPTANCE_EVIDENCE = `---
 name: acceptance-evidence
 description: How to give a verdict with evidence for each acceptance criterion of a factory task. Use whenever a result needs per-criterion verdicts.
@@ -749,6 +803,16 @@ export function factoryStarterFiles(
     { path: "agents/reviewer.md", content: REVIEWER },
     { path: "agents/specification.md", content: SPECIFICATION },
     ...(checks === null ? [] : [{ path: "checks/project.yaml", content: checks }]),
+    { path: "agents/verifier.md", content: VERIFIER },
+    {
+      path: "evidence.yaml",
+      content: starterEvidencePolicy(
+        projectShapeOf({
+          rootNames: project.rootNames ?? project.rootFiles,
+          packageJson: project.packageJson,
+        }),
+      ),
+    },
     { path: "skills/acceptance-evidence/SKILL.md", content: ACCEPTANCE_EVIDENCE },
     { path: "skills/review-checklist/SKILL.md", content: REVIEW_CHECKLIST },
   ];

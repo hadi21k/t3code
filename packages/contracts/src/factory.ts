@@ -118,6 +118,63 @@ export const FACTORY_OWNER_ONLY_STOP_REASONS: ReadonlyArray<FactoryStopReason> =
   "owner-stopped",
 ];
 
+/** What kind of change a task is (D41): it decides what the verifier runs before the change. */
+const FACTORY_TASK_TYPES = ["bug", "feature", "refactor", "docs", "config"] as const;
+export const FactoryTaskType = Schema.Literals(FACTORY_TASK_TYPES);
+export type FactoryTaskType = typeof FactoryTaskType.Type;
+
+const FACTORY_RISKS = ["low", "medium", "high"] as const;
+export const FactoryRisk = Schema.Literals(FACTORY_RISKS);
+export type FactoryRisk = typeof FactoryRisk.Type;
+
+/** The task's type and initial risk with the reason given, and who set the type. */
+export const FactoryTaskClass = Schema.Struct({
+  type: FactoryTaskType,
+  risk: Schema.NullOr(FactoryRisk),
+  reason: Schema.String,
+  by: Schema.Literals(["agent", "owner"]),
+});
+export type FactoryTaskClass = typeof FactoryTaskClass.Type;
+
+/** What a piece of evidence is (D41); a project's evidence policy names these. */
+export const FACTORY_EVIDENCE_KINDS = [
+  "recording",
+  "screenshot",
+  "trace",
+  "log",
+  "request",
+  "query",
+  "test-report",
+  "command-output",
+  "proof",
+] as const;
+export const FactoryEvidenceKind = Schema.Literals(FACTORY_EVIDENCE_KINDS);
+export type FactoryEvidenceKind = typeof FactoryEvidenceKind.Type;
+
+/** One piece of evidence as the task page shows it, valid only for its commit. */
+export const FactoryEvidence = Schema.Struct({
+  id: Schema.String,
+  stage: Schema.String,
+  /** The verifier's run before the change or after it. */
+  phase: Schema.Literals(["before", "after"]),
+  commit: Schema.NullOr(Schema.String),
+  /** `check` is the verifier's saved check itself. */
+  kind: Schema.Literals([...FACTORY_EVIDENCE_KINDS, "check"]),
+  /** Where the server keeps the file, for an asset link; null for a verdict with no file. */
+  path: Schema.NullOr(Schema.String),
+  name: Schema.NullOr(Schema.String),
+  criterion: Schema.NullOr(Schema.String),
+  verdict: Schema.NullOr(Schema.Literals(["pass", "fail", "not-verified"])),
+  method: Schema.NullOr(Schema.String),
+  note: Schema.NullOr(Schema.String),
+  /** A later commit came after it, so it no longer proves anything. */
+  stale: Schema.Boolean,
+  /** The verifier's thread, which a file link is asked under. */
+  threadId: Schema.NullOr(Schema.String),
+  at: Schema.String,
+});
+export type FactoryEvidence = typeof FactoryEvidence.Type;
+
 /** A judgement call an agent made on its own and recorded instead of asking (D39). */
 export const FactoryDecision = Schema.Struct({
   stage: Schema.String,
@@ -160,6 +217,9 @@ export const FACTORY_FAILURE_REASONS = [
   "rejected",
   "pr-closed",
   "cancelled",
+  /** The verifier's run before the change ended the task (D41). */
+  "cannot-reproduce",
+  "wrong-premise",
   /** The run stopped itself for a reason of the workflow, such as no stage to go to next. */
   "other",
 ] as const;
@@ -233,6 +293,10 @@ export const FactoryAttentionKind = Schema.Literals([
   "run-missing",
   "rejected",
   "pr-closed",
+  /** The verifier could not reproduce the bug before any fix (D41). */
+  "cannot-reproduce",
+  /** The verifier found the feature's check passing before the change (D41). */
+  "wrong-premise",
 ]);
 
 export const FactoryAttention = Schema.Struct({
@@ -535,6 +599,10 @@ export const FactoryTaskDetail = Schema.Struct({
   preExistingChecks: Schema.optionalKey(Schema.Array(FactoryPreExistingCheck)),
   /** Every address the task reached from its container, across its runs. Absent from older servers. */
   outbound: Schema.optionalKey(Schema.Array(FactoryOutboundAddress)),
+  /** The task's type and initial risk (D41); null before a stage or the owner set it. */
+  taskClass: Schema.optionalKey(Schema.NullOr(FactoryTaskClass)),
+  /** Every piece of evidence across the task's runs, oldest first. Absent from older servers. */
+  evidence: Schema.optionalKey(Schema.Array(FactoryEvidence)),
 });
 export type FactoryTaskDetail = typeof FactoryTaskDetail.Type;
 
@@ -655,6 +723,8 @@ export const FactoryTaskUpdateInput = Command({
     /** The whole list: kept files by their id, new uploads by theirs. */
     attachments: Schema.optionalKey(TaskAttachments),
     baseBranch: Schema.optionalKey(TrimmedNonEmptyString),
+    /** The owner's type for the task (D41), which no stage replaces; allowed while it runs. */
+    taskType: Schema.optionalKey(FactoryTaskType),
   }),
 });
 export type FactoryTaskUpdateInput = typeof FactoryTaskUpdateInput.Type;

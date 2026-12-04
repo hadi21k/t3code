@@ -66,6 +66,15 @@ export interface FrozenStage {
   readonly onChanges: string | null;
   readonly draft: boolean;
   readonly watch: boolean;
+  /** A verifier stage's run (D41). Absent in definitions frozen before it. */
+  readonly verify?: "before" | "after" | null;
+}
+
+/** One rule of a project's evidence policy (D41). */
+export interface EvidenceRule {
+  readonly name: string;
+  readonly when: string;
+  readonly needs: ReadonlyArray<string>;
 }
 
 /** A definition version as one run sees it for its whole life. Plain JSON, so it journals. */
@@ -92,6 +101,8 @@ export interface FrozenDefinition {
   readonly stages: ReadonlyArray<FrozenStage>;
   readonly agents: { readonly [name: string]: FrozenAgent };
   readonly checks: { readonly [name: string]: ReadonlyArray<FrozenCommand> };
+  /** The project's evidence policy. Absent in definitions frozen before it. */
+  readonly evidence?: ReadonlyArray<EvidenceRule>;
 }
 
 type Obj = { readonly [key: string]: unknown };
@@ -238,8 +249,19 @@ export function freezeDefinition(files: ReadonlyArray<FactoryFile>): FrozenDefin
       onChanges: stringOr(stage.onChanges, null),
       draft: stage.draft === true,
       watch: stage.watch !== false,
+      verify: stage.verify === "before" || stage.verify === "after" ? stage.verify : null,
     };
   });
+  const evidenceFile = (parseYaml(text("evidence.yaml")) ?? {}) as Obj;
+  const evidence: ReadonlyArray<EvidenceRule> = (
+    Array.isArray(evidenceFile.rules) ? evidenceFile.rules : []
+  )
+    .filter(isObj)
+    .map((rule) => ({
+      name: stringOr(rule.name, "rule"),
+      when: stringOr(rule.when, ""),
+      needs: strings(rule.needs),
+    }));
 
   return {
     hash: check.hash,
@@ -263,6 +285,7 @@ export function freezeDefinition(files: ReadonlyArray<FactoryFile>): FrozenDefin
     stages,
     agents,
     checks,
+    evidence,
   };
 }
 

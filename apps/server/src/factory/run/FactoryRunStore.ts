@@ -1,4 +1,11 @@
-import { FactoryTaskId, type ProjectId } from "@t3tools/contracts";
+import {
+  type FactoryEvidence,
+  type FactoryRisk,
+  type FactoryTaskClass,
+  FactoryTaskId,
+  type FactoryTaskType,
+  type ProjectId,
+} from "@t3tools/contracts";
 import * as Context from "effect/Context";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
@@ -77,6 +84,24 @@ export interface ApprovalRow {
   readonly sessionId: string;
   readonly answeredAt: string;
   readonly requestId: string;
+}
+
+/** One piece of evidence as written (D41). */
+export interface EvidenceRow {
+  readonly id: string;
+  readonly stepName: string;
+  readonly stage: string;
+  readonly agent: string | null;
+  readonly phase: "before" | "after";
+  readonly commit: string;
+  readonly kind: FactoryEvidence["kind"];
+  readonly file: string | null;
+  readonly name: string | null;
+  readonly criterion: string | null;
+  readonly verdict: "pass" | "fail" | "not-verified" | null;
+  readonly method: string | null;
+  readonly note: string | null;
+  readonly threadId: string | null;
 }
 
 const isFactoryStoreError = Schema.is(FactoryStoreError);
@@ -187,6 +212,39 @@ export class FactoryRunStore extends Context.Service<
       ReadonlyArray<{ readonly kind: string; readonly data: unknown }>,
       FactoryStoreError
     >;
+    /** The task's type and risk as they stand, or null before anyone classified it (D41). */
+    readonly taskClass: (
+      taskId: FactoryTaskId,
+    ) => Effect.Effect<FactoryTaskClass | null, FactoryStoreError>;
+    /** A stage's classification, kept only while the task has none; the class that stands. */
+    readonly classify: (
+      taskId: FactoryTaskId,
+      runId: string,
+      given: {
+        readonly stage: string;
+        readonly type: FactoryTaskType;
+        readonly risk: FactoryRisk;
+        readonly reason: string;
+      },
+      dedupeKey: string,
+    ) => Effect.Effect<FactoryTaskClass, FactoryStoreError>;
+    /** Writes a verifier run's evidence once, with its event. */
+    readonly insertEvidence: (
+      taskId: FactoryTaskId,
+      runId: string,
+      rows: ReadonlyArray<EvidenceRow>,
+      event: FactoryEventInput,
+    ) => Effect.Effect<void, FactoryStoreError>;
+    /** Marks the task's evidence of every other commit stale; how many records it marked. */
+    readonly markStale: (
+      taskId: FactoryTaskId,
+      runId: string,
+      commit: string,
+    ) => Effect.Effect<number, FactoryStoreError>;
+    /** Every piece of the task's evidence, oldest first. */
+    readonly evidence: (
+      taskId: FactoryTaskId,
+    ) => Effect.Effect<ReadonlyArray<FactoryEvidence>, FactoryStoreError>;
     /** The task's last event of these kinds since its latest start. */
     readonly lastRunEvent: (
       taskId: FactoryTaskId,
@@ -247,6 +305,29 @@ const make = Effect.gen(function* () {
       ON CONFLICT (task_id, dedupe_key) DO NOTHING
       RETURNING seq
     `.pipe(Effect.map((rows) => rows.length > 0));
+
+  const classOf = (taskId: string) =>
+    sql<{
+      readonly task_type: FactoryTaskType | null;
+      readonly task_type_reason: string | null;
+      readonly task_type_by: "agent" | "owner" | null;
+      readonly risk: FactoryRisk | null;
+    }>`
+      SELECT task_type, task_type_reason, task_type_by, risk FROM factory_tasks
+      WHERE task_id = ${taskId}
+    `.pipe(
+      Effect.map((rows): FactoryTaskClass | null => {
+        const row = rows[0];
+        return row === undefined || row.task_type === null
+          ? null
+          : {
+              type: row.task_type,
+              risk: row.risk,
+              reason: row.task_type_reason ?? "",
+              by: row.task_type_by ?? "agent",
+            };
+      }),
+    );
 
   const startedOf = (row: {
     readonly task_id: string;
@@ -665,6 +746,131 @@ const make = Effect.gen(function* () {
             rows
               .map((row) => ({ kind: row.kind, data: parseJson<unknown>(row.data_json, {}) }))
               .reverse(),
+          ),
+        ),
+      );
+    }),
+    taskClass: Effect.fn("FactoryRunStore.taskClass")(function* (taskId) {
+      return yield* read("read a task's type", classOf(taskId));
+    }),
+    classify: Effect.fn("FactoryRunStore.classify")(function* (taskId, runId, given, dedupeKey) {
+      return yield* commit(
+        "classify a task",
+        () => null,
+        Effect.gen(function* () {
+          const at = yield* nowIso;
+          const changed = yield* sql<{ readonly project_id: string }>`
+            UPDATE factory_tasks SET task_type = ${given.type}, task_type_reason = ${given.reason},
+              task_type_by = 'agent', risk = ${given.risk}, updated_at = ${at}
+            WHERE task_id = ${taskId} AND task_type IS NULL
+            RETURNING project_id
+          `;
+          const projectId = changed[0]?.project_id as ProjectId | undefined;
+          if (projectId !== undefined) {
+            yield* insertEvent(
+              projectId,
+              taskId,
+              runId,
+              { kind: "task.classified", actor: "agent", data: given, dedupeKey },
+              at,
+            );
+          }
+          const standing = yield* classOf(taskId);
+          const kept: FactoryTaskClass = standing ?? {
+            type: given.type,
+            risk: given.risk,
+            reason: given.reason,
+            by: "agent",
+          };
+          return kept;
+        }),
+      );
+    }),
+    insertEvidence: Effect.fn("FactoryRunStore.insertEvidence")(
+      function* (taskId, runId, rows, event) {
+        yield* commit(
+          "keep evidence",
+          (projectId: ProjectId | undefined) =>
+            projectId === undefined ? null : { projectId, taskId },
+          Effect.gen(function* () {
+            const at = yield* nowIso;
+            const projectId = yield* projectOf(taskId);
+            for (const row of rows) {
+              yield* sql`
+                INSERT INTO factory_evidence (evidence_id, task_id, run_id, step_name, stage, agent,
+                  phase, commit_sha, kind, file, name, criterion, verdict, method, note, thread_id,
+                  actor, created_at)
+                VALUES (${row.id}, ${taskId}, ${runId}, ${row.stepName}, ${row.stage}, ${row.agent},
+                  ${row.phase}, ${row.commit}, ${row.kind}, ${row.file}, ${row.name},
+                  ${row.criterion}, ${row.verdict}, ${row.method}, ${row.note}, ${row.threadId},
+                  'agent', ${at})
+                ON CONFLICT (evidence_id) DO NOTHING
+              `;
+            }
+            if (projectId !== undefined) yield* insertEvent(projectId, taskId, runId, event, at);
+            return projectId;
+          }),
+        );
+      },
+    ),
+    markStale: Effect.fn("FactoryRunStore.markStale")(function* (taskId, runId, commitSha) {
+      return yield* commit(
+        "mark evidence stale",
+        (marked: { readonly projectId: ProjectId | undefined; readonly count: number }) =>
+          marked.projectId === undefined || marked.count === 0
+            ? null
+            : { projectId: marked.projectId, taskId },
+        Effect.gen(function* () {
+          const at = yield* nowIso;
+          const rows = yield* sql<{ readonly evidence_id: string }>`
+            UPDATE factory_evidence SET stale_at = ${at}
+            WHERE task_id = ${taskId} AND stale_at IS NULL
+              AND (commit_sha IS NULL OR commit_sha <> ${commitSha})
+            RETURNING evidence_id
+          `;
+          return { projectId: yield* projectOf(taskId), count: rows.length, runId };
+        }),
+      ).pipe(Effect.map((marked) => marked.count));
+    }),
+    evidence: Effect.fn("FactoryRunStore.evidence")(function* (taskId) {
+      return yield* read(
+        "read a task's evidence",
+        sql<{
+          readonly evidence_id: string;
+          readonly stage: string;
+          readonly phase: "before" | "after";
+          readonly commit_sha: string | null;
+          readonly kind: FactoryEvidence["kind"];
+          readonly file: string | null;
+          readonly name: string | null;
+          readonly criterion: string | null;
+          readonly verdict: FactoryEvidence["verdict"];
+          readonly method: string | null;
+          readonly note: string | null;
+          readonly stale_at: string | null;
+          readonly thread_id: string | null;
+          readonly created_at: string;
+        }>`
+          SELECT * FROM factory_evidence WHERE task_id = ${taskId}
+          ORDER BY created_at, evidence_id
+        `.pipe(
+          Effect.map((rows) =>
+            rows.map((row): FactoryEvidence => ({
+              id: row.evidence_id,
+              stage: row.stage,
+              phase: row.phase,
+              commit: row.commit_sha,
+              kind: row.kind,
+              path: row.file,
+              name: row.name,
+              criterion: row.criterion,
+              verdict: row.verdict,
+              method: row.method,
+              note: row.note,
+              stale: row.stale_at !== null,
+              threadId: row.thread_id,
+              at: row.created_at,
+            })),
           ),
         ),
       );

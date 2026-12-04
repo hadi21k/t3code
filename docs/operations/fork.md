@@ -44,7 +44,11 @@ Keep the list short: put fork features in new files and change upstream files on
 
 The brief steers it: one `pass` verdict per `- AC<n>:` line; `[replay:fail:<stage title>]` fails that stage; `[replay:blocked]` asks a question as an unwritten business rule; `[replay:unsure:<stage title>]` asks that stage's question with no owner-only reason, so the run sends it back and the stage records a decision instead; `[replay:write-attempt]` asks to edit a file first in plan mode, and `[replay:ask]` does the same in a Build turn; `[replay:slow]` holds a Build turn for 45 seconds, long enough to stop the server in the middle of it. A stage titled Build appends to `replay-change.txt`, so the branch has a diff. A fixer turn (after a stage's retries are spent on a sealed instance) runs the shell command in `[replay:fix:<command>]` in the task's worktree and reports it fixed when it exits 0; `[replay:owner]` hands the owner a sign-in question instead.
 
+A verifier turn (a stage with `verify: before` or `verify: after`) writes one output file per criterion into the evidence folder its brief names: before the change every criterion fails unless the task says `[replay:already-works]`, and after it every criterion passes unless `[replay:verify-fail]`; `[replay:type:<bug|feature|refactor|docs|config>]` is the type it gives a task that has none.
+
 A coordinator turn takes the default next stage its brief names. In the task's description, `[replay:skip]` skips an optional stage, `[replay:question:<text>]` asks the owner that question at the first decision, and `[replay:wrong-move]` names a stage that does not exist at the first decision, so the run refuses it three times and takes the default.
+
+A dev server restarts its server when a source file changes, and a running factory task then resumes on the new code: finish a proof run before changing the run engine, or the run mixes both.
 
 To prove a stage killed mid-turn on a dev server, kill the provider process the server recorded when it spawned it: `userdata/provider-processes/*.json` lists each process with its owner, so take only entries whose `owner.pid` is your server's (the owner of your port) and whose working folder is the task's worktree. Never kill a provider process found by its name.
 

@@ -118,6 +118,23 @@ describe("checkFactoryDefinition", () => {
       "The gate Approve offers request changes, so it needs onChanges: the stage that revises the work.",
     ],
     [
+      "a verifier that reads another stage's result",
+      workflowWith(
+        "agent: builder\n    optional: true",
+        "agent: builder\n    verify: before\n    inputs: [build]\n    optional: true",
+      ),
+      "verifier-inputs",
+      "The Specification stage is a verifier, which starts fresh with the task alone, so it reads no other stage's result.",
+    ],
+    [
+      "an evidence rule asking for a kind of evidence the factory does not know",
+      {
+        "evidence.yaml": "rules:\n  - name: page\n    when: A page change\n    needs: [video]\n",
+      },
+      "invalid-value",
+      'In evidence.yaml, rules[0].needs has "video", which should be one of recording, screenshot, trace, log, request, query, test-report, command-output, proof.',
+    ],
+    [
       "an unknown field",
       { "factory.yaml": `${VALID["factory.yaml"]}runs:\n  maxConcurrent: 1\n` },
       "unknown-field",
