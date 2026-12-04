@@ -82,16 +82,17 @@ export const factoryBench = <A>(
             yield* step("capped", { returns: Schema.Void }, bench.stopAtCap(payload.benchId));
             return;
           }
-          const started = yield* step(
+          const tried = yield* step.try(
             `start:${i}`,
             { returns: json<FactoryRunPayload | { readonly failed: string }>() },
             bench.prepare(attempt),
           );
-          if ("failed" in started) continue;
+          if (tried.outcome === "failed" || "failed" in tried.value) continue;
+          const started = tried.value;
           const ended = yield* invoke(`run:${i}`, task, started, {
             key: `${FACTORY_BENCH_WORKFLOW}:${attempt.attemptId}`,
           });
-          yield* step(
+          yield* step.try(
             `measure:${i}`,
             { returns: Schema.Void },
             bench.measure(attempt.attemptId, {
@@ -99,7 +100,11 @@ export const factoryBench = <A>(
               reason: ended.outcome === "completed" ? "" : ended.reason,
             }),
           );
-          yield* step(`cleanup:${i}`, { returns: Schema.Void }, bench.cleanup(attempt.attemptId));
+          yield* step.try(
+            `cleanup:${i}`,
+            { returns: Schema.Void },
+            bench.cleanup(attempt.attemptId),
+          );
         }
       }),
   );

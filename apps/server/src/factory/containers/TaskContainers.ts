@@ -11,6 +11,12 @@ import * as Ref from "effect/Ref";
 import * as Semaphore from "effect/Semaphore";
 
 import * as ServerConfig from "../../config.ts";
+import {
+  LOCAL_GIT_CONFIG_FILES,
+  localClaudeJson,
+  localGitConfig,
+  localTaskEnv,
+} from "./localHome.ts";
 import { ProcessRunner, type ProcessRunOutput } from "../../processRunner.ts";
 import * as ServerSettings from "../../serverSettings.ts";
 import { FactoryStepError } from "../run/FactoryStepPort.ts";
@@ -46,22 +52,8 @@ const homeConfig = Config.String("HOME").pipe(Config.withDefault("/data/home"));
 
 /** What a task's own home gets from the server's: its logins and config, never its Claude folder. */
 const HOME_COPIES = [".gitconfig", ".config/git", ".config/gh", ".ssh", ".claude.json"];
-/** A task whose work must stay on the instance (a benchmark's run, D44) gets no forge sign-in. */
-const LOCAL_HOME_COPIES = [".gitconfig", ".config/git", ".claude.json"];
-/**
- * And no way to sign in from its environment: git and gh find no token and never prompt. The
- * server's own pull request for such a task goes to its in-memory forge.
- */
-const LOCAL_TASK_ENV: Readonly<Record<string, string>> = {
-  GH_TOKEN: "",
-  GITHUB_TOKEN: "",
-  GH_ENTERPRISE_TOKEN: "",
-  GLAB_TOKEN: "",
-  GIT_TERMINAL_PROMPT: "0",
-  GIT_ASKPASS: "/bin/false",
-  SSH_ASKPASS: "/bin/false",
-  SSH_AUTH_SOCK: "",
-};
+/** A benchmark's run gets every sign-in name of the server's environment blanked (D44). */
+const LOCAL_TASK_ENV = localTaskEnv(process.env);
 /** Parts of the shared Claude folder every session obeys or runs: read-only in a task. */
 const CLAUDE_READ_ONLY = [
   "plugins",
@@ -362,11 +354,37 @@ export const layer = Layer.effect(
         yield* fileSystem.remove(folder, { recursive: true }).pipe(Effect.ignore);
         yield* fileSystem.makeDirectory(folder, { recursive: true });
       }
-      for (const entry of local ? LOCAL_HOME_COPIES : HOME_COPIES) {
-        const from = path.join(home, entry);
-        if (!(yield* exists(from))) continue;
-        yield* fileSystem.makeDirectory(path.dirname(path.join(own, entry)), { recursive: true });
-        yield* fileSystem.copy(from, path.join(own, entry)).pipe(Effect.ignore);
+      if (local) {
+        // A benchmark's run (D44): git that commits and behaves as the server's, and no sign-in.
+        const gitconfig = yield* fileSystem
+          .readFileString(path.join(home, ".gitconfig"))
+          .pipe(Effect.orElseSucceed(() => ""));
+        yield* fileSystem
+          .writeFileString(path.join(own, ".gitconfig"), localGitConfig(gitconfig))
+          .pipe(Effect.ignore);
+        for (const file of LOCAL_GIT_CONFIG_FILES) {
+          const from = path.join(home, ".config", "git", file);
+          if (!(yield* exists(from))) continue;
+          yield* fileSystem.makeDirectory(path.join(own, ".config", "git"), { recursive: true });
+          yield* fileSystem.copy(from, path.join(own, ".config", "git", file)).pipe(Effect.ignore);
+        }
+        const claudeJson = yield* fileSystem
+          .readFileString(path.join(home, ".claude.json"))
+          .pipe(Effect.option);
+        if (Option.isSome(claudeJson)) {
+          yield* fileSystem
+            .writeFileString(path.join(own, ".claude.json"), localClaudeJson(claudeJson.value))
+            .pipe(Effect.ignore);
+        }
+      } else {
+        for (const entry of HOME_COPIES) {
+          const from = path.join(home, entry);
+          if (!(yield* exists(from))) continue;
+          yield* fileSystem.makeDirectory(path.dirname(path.join(own, entry)), {
+            recursive: true,
+          });
+          yield* fileSystem.copy(from, path.join(own, entry)).pipe(Effect.ignore);
+        }
       }
       const claude = path.join(home, ".claude");
       yield* fileSystem.makeDirectory(claude, { recursive: true });

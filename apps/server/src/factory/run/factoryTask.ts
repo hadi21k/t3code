@@ -2525,7 +2525,13 @@ export const factoryTask = (
       Effect.as(null),
       Effect.catch((error) => Effect.succeed(error.reason)),
     );
-    if (isolated !== null) return yield* ungraded(isolated);
+    // Entering runs again on every replay; which way the grade went the first time is kept.
+    const entered = yield* step(
+      "bench:isolated",
+      { returns: Schema.NullOr(Schema.String) },
+      Effect.succeed(isolated),
+    );
+    if (entered !== null) return yield* ungraded(entered);
     const regressions: Array<{ readonly name: string; readonly tail: string }> = [];
     const checkStages = grading.value.stages.filter(
       (stage) => stage.kind === "check" && stage.enabled && stage.check !== null,

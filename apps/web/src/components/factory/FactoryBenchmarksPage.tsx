@@ -446,7 +446,9 @@ function BenchSettingsSection({
       {capRow(
         "candidateCapUsd",
         gt("Cap per benchmark"),
-        gt("Offered when you start a benchmark, which stops once it has spent this much."),
+        gt(
+          "The most any one benchmark may spend. A benchmark started with a lower cap stops at its own.",
+        ),
         usage.candidates.spentUsd,
       )}
     </SettingsSection>
@@ -762,7 +764,10 @@ function BenchStartForm({
                 </div>
               )}
             </div>
-            <Field label={gt("Usage cap")} hint={gt("US dollars at API prices; empty for none")}>
+            <Field
+              label={gt("Usage cap")}
+              hint={gt("US dollars at API prices; empty takes the project's cap")}
+            >
               <Input
                 inputMode="decimal"
                 value={cap}

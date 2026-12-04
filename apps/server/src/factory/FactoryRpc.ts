@@ -719,11 +719,21 @@ const make = Effect.gen(function* () {
       // The request id names the benchmark, so a retried start finds the one it began.
       const known = yield* benchOp(benches.ownerOf(input.requestId));
       if (known !== null) {
-        if (known.projectId !== input.projectId) {
+        const same = yield* benchOp(benches.sameRequest(input.requestId, input));
+        if (known.projectId !== input.projectId || !same) {
           return yield* new FactoryRequestError({
             reason: "request-reused",
             message: "This request id was already used for a different change.",
           });
+        }
+        if (known.runId === null && known.status === "running") {
+          yield* workflows
+            .start(
+              FACTORY_BENCH_WORKFLOW,
+              { benchId: input.requestId },
+              { idempotencyKey: `factory-bench:${input.requestId}` },
+            )
+            .pipe(Effect.orDie);
         }
         return { sequence: 0, replayed: true, benchId: input.requestId };
       }

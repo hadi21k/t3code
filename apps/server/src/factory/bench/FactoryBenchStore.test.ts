@@ -33,7 +33,13 @@ const SETUP_FILES = Object.entries(DEFAULT_SETUP).map(([path, text]) => ({
 }));
 const SAVED_CHECK = "Run `wc -w README.md`; it prints 4.";
 
-const withStore = <A, E>(use: Effect.Effect<A, E, FactoryBenchStore | SqlClient.SqlClient>) =>
+const withStore = <A, E>(
+  use: Effect.Effect<
+    A,
+    E,
+    FactoryBenchStore | FactoryRunStore.FactoryRunStore | SqlClient.SqlClient
+  >,
+) =>
   Effect.gen(function* () {
     const fileSystem = yield* FileSystem.FileSystem;
     const path = yield* Path.Path;
@@ -239,6 +245,32 @@ it.effect("a run that could not finish counts against its side, not as missing",
       assert.equal(solved?.baseline?.mean, 1);
       assert.equal(solved?.candidate?.mean, 0);
       assert.equal(solved?.result, "worse");
+    }),
+  ),
+);
+
+it.effect("a run whose grade ended in an error is measured as a failed run", () =>
+  withStore(
+    Effect.gen(function* () {
+      const bench = yield* FactoryBenchStore;
+      const sql = yield* SqlClient.SqlClient;
+      const benchId = yield* bench.create({
+        projectId: PROJECT,
+        kind: "candidate",
+        candidate: { version: null, agents: {} },
+        cases: ["task:task-1"],
+        capUsd: null,
+        actor: "owner",
+      });
+      const [planned] = yield* bench.plan(benchId, "wf-1");
+      const started = yield* bench.prepare(planned!);
+      const taskId = "failed" in started ? "" : started.taskId;
+      yield* sql`INSERT INTO factory_task_events (project_id, task_id, run_id, dedupe_key, kind, actor, data_json, at) VALUES (${PROJECT}, ${taskId}, 'r', 'graded', 'bench.graded', 'engine', '{"verdict":null,"regressions":null,"error":"the reference could not start"}', ${AT})`;
+      yield* bench.measure(planned!.attemptId, { outcome: "completed", reason: "" });
+      const [row] = yield* sql<{ readonly status: string; readonly reason: string | null }>`
+        SELECT status, reason FROM factory_bench_attempts WHERE attempt_id = ${planned!.attemptId}
+      `;
+      assert.deepStrictEqual(row, { status: "failed", reason: "error" });
     }),
   ),
 );

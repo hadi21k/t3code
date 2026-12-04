@@ -96,6 +96,11 @@ export class FactoryBenchStore extends Context.Service<
       readonly runId: string | null;
       readonly status: string;
     } | null>;
+    /** Whether a start asked for this benchmark as it is stored: its candidate and cases. */
+    readonly sameRequest: (
+      benchId: string,
+      input: { readonly candidate: FactoryBenchCandidate; readonly cases: ReadonlyArray<string> },
+    ) => Op<boolean>;
     /** Ends a benchmark by the owner's decision: the runs not started yet are left out. */
     readonly cancel: (benchId: string) => Op<void>;
     // The benchmark's workflow, one step each.
@@ -511,6 +516,36 @@ const make = Effect.gen(function* () {
           })),
         );
 
+  /**
+   * What one run counts for its side: a graded run its figures; a run that started and could not
+   * finish counts as not solved and not finished on its own, and has no other figure, so a side
+   * that fails a hard case is neither compared on its easy ones alone nor made to look fast.
+   */
+  const countedOf = (
+    row: AttemptRow & { readonly case_kind: string | null },
+    measures: BenchMeasures,
+  ): MeasuredAttempt | null => {
+    if (row.status === "graded") return { repeat: row.repeat, measures };
+    if (row.status !== "failed" || row.task_id === null) return null;
+    return {
+      repeat: row.repeat,
+      measures: {
+        solved: 0,
+        verdict: row.case_kind === "task" ? 0 : null,
+        regressions: null,
+        minutes: null,
+        waitMinutes: null,
+        costUsd: null,
+        tokens: null,
+        ownerStops: null,
+        autonomous: 0,
+        sendBacks: null,
+        verifierAgreed: null,
+        reviewerAgreed: null,
+      },
+    };
+  };
+
   const measuredOf = Effect.fn("FactoryBenchStore.measured")(function* (row: AttemptRow) {
     const usage = yield* usageOf(row.task_id);
     const measures: BenchMeasures = {
@@ -529,6 +564,39 @@ const make = Effect.gen(function* () {
       reviewerAgreed: row.reviewer_agreed,
     };
     return { usage, measures };
+  });
+
+  const cleanupOf = Effect.fn("FactoryBenchStore.cleanupOf")(function* (attemptId: string) {
+    const [row] = yield* sql<{
+      readonly project_id: string;
+      readonly number: number;
+      readonly attempt: number;
+      readonly task_prefix: string;
+    }>`
+      SELECT t.project_id, t.number, t.attempt, p.task_prefix FROM factory_tasks t
+      JOIN factory_projects p ON p.project_id = t.project_id
+      WHERE t.bench_attempt_id = ${attemptId}
+    `;
+    if (row === undefined || row.attempt < 1) return;
+    const root = yield* rootOf(ProjectId.make(row.project_id));
+    if (root === null) return;
+    const branch = taskBranch(`${row.task_prefix}-${row.number}`, row.attempt);
+    const listed = (yield* git(root, ["worktree", "list", "--porcelain"])) ?? "";
+    // The worktree that holds the branch, as git lists it: `worktree <path>` then `branch <ref>`.
+    const blocks = listed.split("\n\n");
+    const held = blocks.find((block) => block.split("\n").includes(`branch refs/heads/${branch}`));
+    const folder = held?.split("\n")[0]?.replace(/^worktree /, "");
+    if (folder !== undefined && folder.length > 0) {
+      yield* git(root, ["worktree", "remove", "--force", folder]);
+    }
+    const removed = yield* git(root, ["branch", "-D", branch]);
+    if (removed === null) {
+      yield* Effect.logWarning("A benchmark run's branch could not be removed", {
+        branch,
+        root,
+      });
+    }
+    yield* git(root, ["config", "--remove-section", `branch.${branch}`]);
   });
 
   const createBench = Effect.fn("FactoryBenchStore.createBench")(function* (input: {
@@ -697,8 +765,10 @@ const make = Effect.gen(function* () {
           const row = yield* benchRow(benchId);
           if (row === null || row.project_id !== projectId) return null;
           const summary = yield* summaryOf(row);
-          const attempts = yield* sql<AttemptRow & { readonly case_title: string | null }>`
-            SELECT a.*, c.title AS case_title FROM factory_bench_attempts a
+          const attempts = yield* sql<
+            AttemptRow & { readonly case_title: string | null; readonly case_kind: string | null }
+          >`
+            SELECT a.*, c.title AS case_title, c.kind AS case_kind FROM factory_bench_attempts a
             LEFT JOIN factory_bench_cases c ON c.case_id = a.case_id
             WHERE a.bench_id = ${benchId} ORDER BY a.repeat, a.case_id, a.side DESC
           `;
@@ -711,14 +781,8 @@ const make = Effect.gen(function* () {
           for (const attempt of attempts) {
             const { usage, measures } = yield* measuredOf(attempt);
             pending += usage.pending;
-            if (attempt.status === "graded") {
-              sides[attempt.side].push({ repeat: attempt.repeat, measures });
-            } else if (attempt.status === "failed" && attempt.task_id !== null) {
-              sides[attempt.side].push({
-                repeat: attempt.repeat,
-                measures: { ...measures, solved: 0, verdict: 0, autonomous: 0 },
-              });
-            }
+            const counted = countedOf(attempt, measures);
+            if (counted !== null) sides[attempt.side].push(counted);
             const grade = parse<{ readonly summary?: string } | null>(attempt.grade_json, null);
             const [engine] =
               attempt.status === "running" && attempt.run_id !== null
@@ -760,15 +824,14 @@ const make = Effect.gen(function* () {
             base = [];
             baseline = previous === undefined ? "none" : "last-night";
             if (previous !== undefined) {
-              const before = yield* sql<AttemptRow>`
-                SELECT * FROM factory_bench_attempts
-                WHERE bench_id = ${previous.bench_id} AND status = 'graded'
+              const before = yield* sql<AttemptRow & { readonly case_kind: string | null }>`
+                SELECT a.*, c.kind AS case_kind FROM factory_bench_attempts a
+                LEFT JOIN factory_bench_cases c ON c.case_id = a.case_id
+                WHERE a.bench_id = ${previous.bench_id} AND a.status IN ('graded', 'failed')
               `;
               for (const attempt of before) {
-                base.push({
-                  repeat: attempt.repeat,
-                  measures: (yield* measuredOf(attempt)).measures,
-                });
+                const counted = countedOf(attempt, (yield* measuredOf(attempt)).measures);
+                if (counted !== null) base.push(counted);
               }
             }
           }
@@ -815,6 +878,21 @@ const make = Effect.gen(function* () {
             row === null
               ? null
               : { projectId: row.project_id, runId: row.run_id, status: row.status },
+          ),
+        ),
+      );
+    }),
+
+    sameRequest: Effect.fn("FactoryBenchStore.sameRequest")(function* (benchId, input) {
+      return yield* db(
+        "read the benchmark",
+        benchRow(benchId).pipe(
+          Effect.map(
+            (row) =>
+              row !== null &&
+              row.candidate_json === jsonText(input.candidate) &&
+              parse<ReadonlyArray<string>>(row.cases_json, []).join("\n") ===
+                input.cases.join("\n"),
           ),
         ),
       );
@@ -876,35 +954,7 @@ const make = Effect.gen(function* () {
     }),
 
     cleanup: Effect.fn("FactoryBenchStore.cleanup")(function* (attemptId) {
-      return yield* db(
-        "remove a benchmark run's worktree",
-        Effect.gen(function* () {
-          const [row] = yield* sql<{
-            readonly project_id: string;
-            readonly number: number;
-            readonly attempt: number;
-            readonly task_prefix: string;
-          }>`
-            SELECT t.project_id, t.number, t.attempt, p.task_prefix FROM factory_tasks t
-            JOIN factory_projects p ON p.project_id = t.project_id
-            WHERE t.bench_attempt_id = ${attemptId}
-          `;
-          if (row === undefined || row.attempt < 1) return;
-          const root = yield* rootOf(ProjectId.make(row.project_id));
-          if (root === null) return;
-          const branch = taskBranch(`${row.task_prefix}-${row.number}`, row.attempt);
-          const listed = (yield* git(root, ["worktree", "list", "--porcelain"])) ?? "";
-          // The worktree that holds the branch, as git lists it: `worktree <path>` then `branch <ref>`.
-          const blocks = listed.split("\n\n");
-          const held = blocks.find((block) => block.includes(`branch refs/heads/${branch}`));
-          const folder = held?.split("\n")[0]?.replace(/^worktree /, "");
-          if (folder !== undefined && folder.length > 0) {
-            yield* git(root, ["worktree", "remove", "--force", folder]);
-          }
-          yield* git(root, ["branch", "-D", branch]);
-          yield* git(root, ["config", "--remove-section", `branch.${branch}`]);
-        }),
-      );
+      return yield* db("remove a benchmark run's worktree", cleanupOf(attemptId));
     }),
 
     atCap: Effect.fn("FactoryBenchStore.atCap")(function* (benchId) {
@@ -1072,10 +1122,12 @@ const make = Effect.gen(function* () {
           const ownerStops = count(ASK_KINDS);
           const reached = count(["pr.opened"]) > 0;
           const graded = events.findLast((event) => event.kind === "bench.graded");
-          const regressions = parse<{ readonly regressions?: ReadonlyArray<unknown> }>(
-            graded?.data_json,
-            {},
-          ).regressions;
+          const gradedData = parse<{
+            readonly regressions?: ReadonlyArray<unknown> | null;
+            readonly error?: string;
+          }>(graded?.data_json, {});
+          const regressions = gradedData.regressions ?? undefined;
+          const gradeFailed = gradedData.error !== undefined;
           const [reference] = yield* sql<{ readonly output_json: string | null }>`
             SELECT output_json FROM factory_stage_results
             WHERE task_id = ${taskId} AND stage = ${REFERENCE_STAGE}
@@ -1142,11 +1194,12 @@ const make = Effect.gen(function* () {
               ? null
               : Math.max(0, Date.parse(span.last) - Date.parse(span.first));
           const at = yield* nowIso;
-          const ok = end.outcome === "completed" || end.reason === BENCH_OWNER_STOP;
+          const ok =
+            !gradeFailed && (end.outcome === "completed" || end.reason === BENCH_OWNER_STOP);
           yield* sql`
             UPDATE factory_bench_attempts SET
-              status = ${ok || graded !== undefined ? "graded" : end.outcome === "cancelled" ? "skipped" : "failed"},
-              reason = ${ok || graded !== undefined ? null : end.outcome === "cancelled" ? "cancelled" : "error"},
+              status = ${ok || (graded !== undefined && !gradeFailed) ? "graded" : end.outcome === "cancelled" ? "skipped" : "failed"},
+              reason = ${ok || (graded !== undefined && !gradeFailed) ? null : end.outcome === "cancelled" ? "cancelled" : "error"},
               ended_as = ${end.reason.length === 0 ? end.outcome : `${end.outcome}: ${end.reason}`},
               reached_pr = ${reached ? 1 : 0}, owner_stops = ${ownerStops},
               send_backs = ${count(["review.sent-back"])},
@@ -1179,6 +1232,11 @@ const make = Effect.gen(function* () {
               reason = ${status === "finished" ? null : status === "cancelled" ? "cancelled" : "error"}
             WHERE bench_id = ${benchId} AND status IN ('waiting', 'running')
           `;
+          const left = yield* sql<{ readonly attempt_id: string }>`
+            SELECT attempt_id FROM factory_bench_attempts
+            WHERE bench_id = ${benchId} AND task_id IS NOT NULL
+          `;
+          for (const { attempt_id } of left) yield* cleanupOf(attempt_id);
           yield* sql`
             UPDATE factory_bench_runs SET status = ${status}, ended_at = ${at},
               reason = ${end?.reason ?? null}
