@@ -221,6 +221,9 @@ export const layer = Layer.effect(
           outbound: outboundOf(yield* outbound.forTask(task.taskId)),
           taskClass,
           evidence: yield* runs.evidence(task.taskId).pipe(Effect.orElseSucceed(() => [])),
+          review: Option.getOrNull(
+            yield* runs.review(task.taskId).pipe(Effect.orElseSucceed(() => Option.none())),
+          ),
         };
       }),
     });

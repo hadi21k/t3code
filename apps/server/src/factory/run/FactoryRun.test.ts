@@ -674,10 +674,12 @@ it.effect(
   () =>
     run(
       Effect.gen(function* () {
+        // The coordinator of runs before the Foreman (D43); the Foreman's skip is in FactoryReview.
         const harness = yield* setup(OPTIONAL_SPEC_SETUP, {
           agents: {},
           checks: [],
           coordinator: [runMove("build", "A one-word copy fix needs no written plan.")],
+          version: 6,
         });
         harness.approvedCommands.hash = harness.definition.commandsHash;
         yield* harness.boot(
@@ -725,6 +727,8 @@ it.effect(
             runMove("review", "Review it."),
             runMove("deploy", "Ship it."),
           ],
+          // "Not next" is the rule of runs before the Foreman (D43), who may run any stage.
+          version: 6,
         });
         harness.approvedCommands.hash = harness.definition.commandsHash;
         yield* harness.boot(
@@ -742,7 +746,7 @@ it.effect(
             );
             assert.equal(
               historyLine("coordinator.refused", refused[0]!.data),
-              "Coordinator's choice of build was refused: Approve the specification is a gate and cannot be skipped",
+              "Coordinator's choice of Build was refused: Approve the specification is a gate and cannot be skipped",
             );
             const [defaulted] = yield* eventsOf("coordinator.defaulted");
             assert.deepInclude(defaulted!.data, { stage: "approve" });

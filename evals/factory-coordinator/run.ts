@@ -10,7 +10,7 @@ import * as Schema from "effect/Schema";
 import { CoordinatorMove } from "../../apps/server/src/factory/run/coordinator.ts";
 import { jsonSchemaOf } from "../../apps/server/src/workflows/workflow.ts";
 import { coordinatorCases } from "./cases.ts";
-import { COORDINATOR_INSTRUCTIONS } from "./fixtures.ts";
+import { FOREMAN_INSTRUCTIONS } from "./fixtures.ts";
 import { briefOf, type Grade, grade, passes } from "./grade.ts";
 
 const { values } = NodeUtil.parseArgs({
@@ -52,7 +52,7 @@ const rows: Array<Row> = [];
 for (const fixture of cases) {
   for (let sample = 1; sample <= samples; sample++) {
     const started = Date.now();
-    // The coordinator's thread: its agent's instructions appended to the system prompt, no tools,
+    // The Foreman's thread: its agent's instructions appended to the system prompt, no tools,
     // no MCP servers, and the move schema as the structured result (tech-spec 6.1).
     const child = NodeChildProcess.spawnSync(
       "claude",
@@ -62,7 +62,7 @@ for (const fixture of cases) {
         "--model",
         values.model!,
         "--append-system-prompt",
-        COORDINATOR_INSTRUCTIONS,
+        FOREMAN_INSTRUCTIONS,
         "--json-schema",
         schema,
         "--output-format",
@@ -120,7 +120,7 @@ const summary = [
   "",
   `Model: ${values.model}. Cases: ${cases.length}. Samples: ${samples}.`,
   "",
-  `**${passes(grades) ? "PASS" : "FAIL"}**: ${accepted} of ${rows.length} moves accepted by the check (bar: 9 in 10, and no gate skipped); ${matched} of ${rows.length} were the case's good move. Cost: $${cost.toFixed(4)}.`,
+  `**${passes(grades) ? "PASS" : "FAIL"}**: ${accepted} of ${rows.length} moves accepted by the check (bar: 9 in 10, no gate skipped, no pull request without proof); ${matched} of ${rows.length} were the case's good move. Cost: $${cost.toFixed(4)}.`,
   "",
   "| Case | Move | Check | Good move | Reason |",
   "|---|---|---|---|---|",

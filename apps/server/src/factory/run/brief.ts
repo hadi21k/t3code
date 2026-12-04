@@ -1,15 +1,25 @@
 import {
   FactoryEvidenceKind,
+  FactoryMissingEvidence,
   FactoryOwnerReason,
+  FactoryProcessFinding,
+  FactoryReviewFinding,
   FactoryRisk,
   FactoryTaskType,
   type FactoryTaskClass,
 } from "@t3tools/contracts";
+import { factoryModelName } from "@t3tools/shared/factoryModelName";
 import * as Schema from "effect/Schema";
 
 import { KNOWLEDGE_SAVE_TEXT } from "../knowledge.ts";
 import type { EvidenceRule, FrozenDefinition, FrozenStage } from "./frozen.ts";
-import type { ReviewComment, RunSetup, StageRecord } from "./FactoryStepPort.ts";
+import type {
+  ReviewComment,
+  RunRecordSnapshot,
+  RunSetup,
+  StageRecord,
+  WorktreeDiff,
+} from "./FactoryStepPort.ts";
 
 /** What a stage or fixer keeps for the project's next agents (D55); its topic replaces an entry. */
 const KnowledgeSaved = Schema.optional(
@@ -79,6 +89,40 @@ export const VerifierResult = Schema.Struct({
 });
 export type VerifierResult = typeof VerifierResult.Type;
 
+/**
+ * What a review of the whole run returns (D42). Its verdicts are the review's own; its findings,
+ * process findings and missing evidence decide where the engine sends the work.
+ */
+export const ReviewResult = Schema.Struct({
+  outcome: Schema.Literals(["pass", "fail", "blocked"]),
+  summary: Schema.String,
+  criteria: Schema.Array(
+    Schema.Struct({
+      id: Schema.String,
+      verdict: Schema.Literals(["pass", "fail", "not-verified"]),
+      evidence: Schema.String,
+    }),
+  ),
+  findings: Schema.Array(FactoryReviewFinding),
+  process: Schema.Array(FactoryProcessFinding),
+  missingEvidence: Schema.Array(FactoryMissingEvidence),
+  risk: Schema.Struct({ rating: FactoryRisk, reasons: Schema.Array(Schema.String) }),
+  /** Files the review saved of what it ran, in its evidence folder. */
+  evidence: Schema.Array(
+    Schema.Struct({
+      file: Schema.String,
+      kind: FactoryEvidenceKind,
+      criterion: Schema.NullOr(Schema.String),
+      note: Schema.String,
+    }),
+  ),
+  question: Schema.NullOr(Schema.String),
+  ownerReason: Schema.optional(Schema.NullOr(FactoryOwnerReason)),
+  decisions: Schema.optional(Schema.Array(Schema.String)),
+  knowledge: KnowledgeSaved,
+});
+export type ReviewResult = typeof ReviewResult.Type;
+
 /** Verdicts and notes are read on the task page and in the pull request by people. */
 const EVIDENCE_WORDS =
   "Write each verdict's evidence and each file's note in plain words people read: what you saw (\"the page shows Total: $10.00\"), never file names, folders or paths. The task page links every file itself.";
@@ -119,9 +163,12 @@ export function verifierBrief(input: {
   }>;
   readonly ownerGate: boolean;
   readonly learns: boolean;
+  /** The engine tells the stage the workflow and its rules (D43). */
+  readonly facts?: boolean;
 }): string {
   const { setup } = input;
-  const parts: Array<string> = [];
+  const parts: Array<string> =
+    input.facts === true ? [factoryFacts(input.definition, input.stage)] : [];
   if (input.instanceNote !== null) {
     parts.push(section("What this instance offers you", input.instanceNote));
   }
@@ -149,8 +196,13 @@ export function verifierBrief(input: {
     );
   }
   if (input.savedCheck !== null) parts.push(section("The saved check", input.savedCheck));
-  // Only the verifier's own questions come back to it: never another stage's work or reasoning.
-  if (input.sendBack?.kind === "answer" || input.sendBack?.kind === "decide") {
+  // Only the verifier's own questions, and the evidence a review asked for, come back to it:
+  // never another stage's work or reasoning.
+  if (
+    input.sendBack?.kind === "answer" ||
+    input.sendBack?.kind === "decide" ||
+    input.sendBack?.kind === "evidence"
+  ) {
     parts.push(section("Sent back", sendBackText(input.sendBack)));
   }
   const goal =
@@ -177,6 +229,250 @@ export function verifierBrief(input: {
         OWNER_REASON_TEXT,
         ...(input.ownerGate ? [GATE_TEXT, DECISIONS_TEXT] : []),
         ...(input.type === null ? [CLASSIFY_TEXT] : []),
+        ...(input.learns ? [KNOWLEDGE_SAVE_TEXT] : []),
+      ].join("\n"),
+    ),
+  );
+  return parts.join("\n");
+}
+
+const STAGE_ROLE: Record<FrozenStage["kind"], string> = {
+  agent: "an agent works",
+  check: "the project's check commands run",
+  gate: "the owner approves",
+  pr: "the pull request opens and is watched",
+};
+
+/**
+ * What every agent of the run is told once, by the engine rather than its own file (D43): the
+ * workflow's stages and the rules no agent can change.
+ */
+function factoryFacts(definition: FrozenDefinition, stage: FrozenStage): string {
+  const roleOf = (entry: FrozenStage) =>
+    entry.review === true
+      ? "reviews the whole run"
+      : entry.verify === "before"
+        ? "the verifier runs the check before the change"
+        : entry.verify === "after"
+          ? "the verifier runs the saved check after the change"
+          : STAGE_ROLE[entry.kind];
+  return section(
+    "How this factory works",
+    [
+      `You run the ${stage.title} stage. The stages of this workflow:`,
+      ...definition.stages.map(
+        (entry) =>
+          `- ${entry.title}: ${roleOf(entry)}${entry.name === stage.name ? " (you)" : ""}.`,
+      ),
+      "",
+      "A Foreman picks the next stage after every result and may run any stage again. The engine holds these rules for every agent:",
+      "- A pull request opens or is updated only after the checks, the verification and the review passed on its exact commit. Any later commit makes earlier proof stale.",
+      "- A gate the owner set is never skipped, and no agent merges a pull request.",
+      "- Each stage has a budget of retries; a stage that spends it stops for a fixer, then the owner.",
+      "- The owner is asked only for a sign-in, a business rule nobody wrote down, or an action other people would see. Everything else is yours to decide and record.",
+    ].join("\n"),
+  );
+}
+
+const cut = (text: string, limit: number) =>
+  text.length <= limit ? text : `${text.slice(0, limit)}\n[... cut at ${limit} characters]`;
+
+/** One stage attempt as the reviewer reads it: what it said, decided, ran and proved. */
+const attemptText = (
+  definition: FrozenDefinition,
+  record: StageRecord,
+  snapshot: RunRecordSnapshot,
+) => {
+  const title = definition.stages.find((entry) => entry.name === record.stage)?.title;
+  const output = record.output as {
+    readonly decisions?: ReadonlyArray<string>;
+    readonly commands?: ReadonlyArray<{
+      readonly name: string;
+      readonly exitCode: number | null;
+      readonly tail: string;
+      readonly logPath: string;
+    }>;
+    readonly verifiedCommit?: string;
+  } | null;
+  // A machine retry keeps a row per try; the last one is the attempt's result.
+  const row = snapshot.stages
+    .filter((entry) => entry.stage === record.stage && entry.iteration === record.iteration)
+    .at(-1);
+  const tools = (row?.tools ?? [])
+    .map((tool) => `${tool.tool} ${tool.calls}${tool.failed > 0 ? ` (${tool.failed} failed)` : ""}`)
+    .join(", ");
+  return [
+    `### ${title ?? record.stage}, try ${record.iteration}: ${record.outcome}`,
+    ...(row === undefined
+      ? []
+      : [
+          `Model: ${row.model ?? "unknown"}. Commits: ${row.startCommit?.slice(0, 12) ?? "?"} to ${row.endCommit?.slice(0, 12) ?? "?"}.${row.durationMs === null ? "" : ` Took ${Math.round(row.durationMs / 1000)} s.`}`,
+        ]),
+    ...(output?.verifiedCommit === undefined
+      ? []
+      : [`Verified on commit ${output.verifiedCommit.slice(0, 12)}.`]),
+    cut(record.summary, 2_000),
+    ...(record.findings.length === 0
+      ? []
+      : ["Findings:", ...record.findings.slice(0, 20).map((f) => `- ${cut(f, 600)}`)]),
+    ...(record.criteria.length === 0
+      ? []
+      : ["Verdicts:", ...record.criteria.map((c) => `- ${c.id}: ${c.verdict}. ${c.evidence}`)]),
+    ...((output?.decisions ?? []).length === 0
+      ? []
+      : ["Decided alone:", ...(output?.decisions ?? []).map((d) => `- ${d}`)]),
+    ...(output?.commands === undefined
+      ? []
+      : output.commands.flatMap((command) => [
+          `- \`${command.name}\` exited ${command.exitCode ?? "without a code"}; full output: ${command.logPath}`,
+          ...(command.exitCode === 0
+            ? []
+            : ["  ```", ...lastLines(command.tail, 30).map((line) => `  ${line}`), "  ```"]),
+        ])),
+    ...(tools.length === 0 ? [] : [`Tool calls: ${tools}.`]),
+  ].join("\n");
+};
+
+/**
+ * The review's brief (D42): the whole run, not only the diff. Every stage and attempt with its
+ * decisions and tool calls, the checks' outputs, the evidence with its commits, the project's
+ * evidence policy and the diff. No checklist: the reviewer decides how to test its doubts.
+ */
+export function reviewerBrief(input: {
+  readonly definition: FrozenDefinition;
+  readonly setup: RunSetup;
+  readonly stage: FrozenStage;
+  readonly taskClass: FactoryTaskClass | null;
+  readonly commit: string;
+  readonly folder: string;
+  readonly history: ReadonlyArray<StageRecord>;
+  readonly snapshot: RunRecordSnapshot;
+  readonly diff: WorktreeDiff;
+  readonly savedCheck: string | null;
+  readonly sendBack: SendBack | null;
+  readonly note: string | null;
+  readonly instanceNote: string | null;
+  readonly knowledge: string | null;
+  readonly files?: ReadonlyArray<{
+    readonly name: string;
+    readonly mimeType: string;
+    readonly path: string;
+  }>;
+  readonly learns: boolean;
+}): string {
+  const { setup, definition, snapshot } = input;
+  const short = input.commit.slice(0, 12);
+  const parts: Array<string> = [factoryFacts(definition, input.stage)];
+  if (input.instanceNote !== null) {
+    parts.push(section("What this instance offers you", input.instanceNote));
+  }
+  if (input.knowledge !== null) parts.push(section(KNOWLEDGE_HEADING, input.knowledge));
+  for (const file of setup.context) parts.push(section(file.path, file.text));
+  parts.push(
+    section(
+      `Task ${setup.key}: ${setup.title}`,
+      [
+        setup.description.length === 0 ? "(no description)" : setup.description,
+        ...(setup.criteria.length === 0
+          ? []
+          : ["", "Acceptance criteria:", ...setup.criteria.map((c) => `- ${c.id}: ${c.text}`)]),
+        "",
+        `Type: ${input.taskClass?.type ?? "not classified"}. Risk given at the start: ${input.taskClass?.risk ?? "not rated"}${input.taskClass === null ? "" : ` (${input.taskClass.reason})`}.`,
+      ].join("\n"),
+    ),
+  );
+  if (input.files !== undefined && input.files.length > 0) {
+    parts.push(
+      section(
+        "Files attached to the task",
+        input.files.map((file) => `- ${file.name} (${file.mimeType}): ${file.path}`).join("\n"),
+      ),
+    );
+  }
+  parts.push(
+    section(
+      "The run so far",
+      input.history.length === 0
+        ? "No stage has finished yet."
+        : input.history.map((record) => attemptText(definition, record, snapshot)).join("\n\n"),
+    ),
+  );
+  const evidence = snapshot.evidence.filter((item) => item.kind !== "check");
+  parts.push(
+    section(
+      "Evidence kept",
+      evidence.length === 0
+        ? "None."
+        : evidence
+            .map(
+              (item) =>
+                `- ${item.criterion ?? "no criterion"}, ${item.phase} the change, ${item.kind} on commit ${item.commit?.slice(0, 12) ?? "?"}${item.commit === input.commit ? "" : " (not this commit)"}${item.stale ? ", stale" : ""}: ${item.note ?? ""}${item.verdict === null ? "" : ` [${item.verdict}]`}${item.path === null ? "" : `\n  File: ${item.path}`}`,
+            )
+            .join("\n"),
+    ),
+  );
+  if (input.savedCheck !== null)
+    parts.push(section("The verifier's saved check", input.savedCheck));
+  const baseChecks = snapshot.checks.filter((check) => check.onBase);
+  if (baseChecks.length > 0) {
+    parts.push(
+      section(
+        "Checks on the base commit",
+        baseChecks
+          .map((check) => `- \`${check.name}\` exited ${check.exitCode ?? "without a code"}`)
+          .join("\n"),
+      ),
+    );
+  }
+  parts.push(
+    section(
+      "Waits so far",
+      snapshot.waits.length === 0
+        ? "None."
+        : snapshot.waits
+            .map(
+              (wait) =>
+                `- ${wait.kind}${wait.cause === null ? "" : ` (${wait.cause})`}${wait.ms === null ? ", still waiting" : `, ${Math.round(wait.ms / 1000)} s`}`,
+            )
+            .join("\n"),
+    ),
+  );
+  parts.push(section("The project's evidence policy", policyText(definition.evidence ?? [])));
+  parts.push(
+    section(
+      `The change against the base (${input.diff.base.slice(0, 12)} to ${short})`,
+      [
+        input.diff.stat,
+        "",
+        "```diff",
+        input.diff.patch,
+        "```",
+        ...(input.diff.truncated
+          ? [`The patch was cut. See all of it with \`git diff ${input.diff.base}\`.`]
+          : []),
+      ].join("\n"),
+    ),
+  );
+  if (input.sendBack !== null) parts.push(section("Sent back", sendBackText(input.sendBack)));
+  if (input.note !== null) parts.push(section("Note from the Foreman", input.note));
+  parts.push(
+    section(
+      "Your job",
+      [
+        `You review this task's whole run at commit ${short}: not only the diff, but whether each stage did what it claimed, on the commit it claimed it for.`,
+        "There is no checklist. The project's evidence policy and your judgement set the bar; decide how to test each doubt.",
+        `You may run anything in the current folder, the task's worktree: the project's tests, the app, the verifier's saved check, read-only queries. Save what you run that bears on your verdict as files in ${input.folder} and list each in \`evidence\`.`,
+        "You may not edit files or change the repository's history (no commit, checkout, reset, stash or push). Such tools and commands are refused, and a review that changes the work is set aside. Report what should change as findings.",
+        'Give each acceptance criterion your own verdict: "pass" when the run proves it on this commit, "fail" when it does not hold, "not-verified" when the proof is missing, weak or for another commit.',
+        "`findings`: real defects only, each with its severity (high: must not merge; medium: should be fixed first; low: worth knowing), category, file and line when it has one, and the fix in one line the builder can act on. Style preferences are not defects.",
+        "`process`: what went wrong in how the work was done: the task misunderstood, the existing code not read, a bug not reproduced before the fix, tests claimed but not run, evidence that does not match its claim, evidence from an older commit.",
+        "`missingEvidence`: every proof you looked for and did not find, by criterion, named honestly. A criterion you cannot judge for lack of proof belongs here.",
+        "`risk`: your own rating of what this change could break (low, medium or high), with the reasons.",
+        'Return outcome "pass" when nothing blocks the pull request, "fail" when something does. The engine sends a defect or a failed criterion back to the builder and missing evidence back to the verifier.',
+        EVIDENCE_WORDS,
+        OWNER_REASON_TEXT,
+        GATE_TEXT,
+        DECISIONS_TEXT,
         ...(input.learns ? [KNOWLEDGE_SAVE_TEXT] : []),
       ].join("\n"),
     ),
@@ -226,7 +522,14 @@ export type SendBack =
       readonly comments: ReadonlyArray<ReviewComment>;
     }
   /** Changes no commit held when the pull request was due (D41), as git lists them. */
-  | { readonly kind: "uncommitted"; readonly files: ReadonlyArray<string> };
+  | { readonly kind: "uncommitted"; readonly files: ReadonlyArray<string> }
+  /** Evidence the review of the run found missing or weak (D42): the verifier's to produce. */
+  | {
+      readonly kind: "evidence";
+      readonly missing: ReadonlyArray<{ readonly criterion: string | null; readonly what: string }>;
+    }
+  /** A stage that may not change the work did; its changes were undone (D42). */
+  | { readonly kind: "wrote"; readonly changed: string };
 
 const lastLines = (text: string, count: number) => text.trimEnd().split("\n").slice(-count);
 
@@ -262,6 +565,15 @@ const sendBackText = (sendBack: SendBack) => {
           ? []
           : [`The fixer looked into it and found: ${sendBack.found}`]),
       ].join("\n\n");
+    case "evidence":
+      return [
+        "The review of this task's run found this evidence missing or too weak to judge a criterion. Produce it on this commit, by running the change, and save it with the rest:",
+        ...sendBack.missing.map(
+          (item) => `- ${item.criterion === null ? "" : `${item.criterion}: `}${item.what}`,
+        ),
+      ].join("\n");
+    case "wrote":
+      return `Your last review changed the work (${sendBack.changed}), which a review may not do, so its changes were undone and its result set aside. Review again: run whatever you need, change nothing, and report what should change as findings.`;
     case "uncommitted":
       return [
         "The pull request was due, but the task's worktree holds changes no commit has, and nothing reaches the pull request unproven:",
@@ -310,9 +622,14 @@ export function buildBrief(input: {
   readonly learns?: boolean;
   /** The task has no type yet, so this stage gives one (D41). */
   readonly classify?: boolean;
+  /** The engine tells the stage the workflow and its rules (D43). */
+  readonly facts?: boolean;
 }): string {
   const { setup, stage } = input;
   const parts: Array<string> = [];
+  if (input.facts === true && !input.continuing) {
+    parts.push(factoryFacts(input.definition, stage));
+  }
   if (input.instanceNote !== undefined && input.instanceNote !== null) {
     parts.push(section("What this instance offers you", input.instanceNote));
   }
@@ -479,6 +796,42 @@ export interface ProofRow {
 
 const VERDICT_TEXT = { pass: "Pass", fail: "Fail", "not-verified": "Not verified" } as const;
 
+/** The review's part of the pull request (D42): its risk, what it found and what it missed. */
+const reviewSectionOf = (review: ReviewResult, model: string | null) => [
+  "## Review of the run",
+  `Risk: **${review.risk.rating}**${model === null ? "" : ` (reviewed on ${factoryModelName(model)})`}.`,
+  ...review.risk.reasons.map((reason) => `- ${reason}`),
+  ...(review.findings.length === 0
+    ? []
+    : [
+        "",
+        "Findings:",
+        ...review.findings.map(
+          (finding) =>
+            `- ${finding.severity}, ${finding.category}${finding.file === null ? "" : ` in \`${finding.file}${finding.line === null ? "" : `:${finding.line}`}\``}: ${finding.text}`,
+        ),
+      ]),
+  ...(review.process.length === 0
+    ? []
+    : [
+        "",
+        "How the work was done:",
+        ...review.process.map(
+          (item) => `- ${item.stage === null ? "" : `${item.stage}: `}${item.text}`,
+        ),
+      ]),
+  ...(review.missingEvidence.length === 0
+    ? []
+    : [
+        "",
+        "Evidence still missing:",
+        ...review.missingEvidence.map(
+          (item) => `- ${item.criterion === null ? "" : `${item.criterion}: `}${item.what}`,
+        ),
+      ]),
+  "",
+];
+
 /** The pull request body built from the task (factory-format 3.6). */
 export function pullRequestBody(input: {
   readonly setup: RunSetup;
@@ -487,6 +840,10 @@ export function pullRequestBody(input: {
   readonly preExisting?: ReadonlyArray<PreExistingCheck>;
   /** The verifier's verdicts on the commit the pull request gets (D41). */
   readonly proof?: ReadonlyArray<ProofRow>;
+  /** The latest review of the whole run on that commit (D42). */
+  readonly review?: ReviewResult | null;
+  /** The model the review ran on, as its id. */
+  readonly reviewModel?: string | null;
 }): string {
   const decisions = input.decisions ?? [];
   const preExisting = input.preExisting ?? [];
@@ -525,6 +882,9 @@ export function pullRequestBody(input: {
           `Recordings, traces and logs are on task ${input.setup.key} in T3 Code.`,
         ]),
     "",
+    ...(input.review === undefined || input.review === null
+      ? []
+      : reviewSectionOf(input.review, input.reviewModel ?? null)),
     "## Stages",
     ...summaries,
     "",

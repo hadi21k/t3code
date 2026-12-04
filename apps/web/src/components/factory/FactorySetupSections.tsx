@@ -14,9 +14,12 @@ import {
   factoryChecksNameOf,
   factoryWorkflowPath,
   readFactoryChecks,
+  type FactoryReviewRisk,
   readFactoryProject,
+  readFactoryReviewModels,
   readFactoryWorkflow,
   withFactoryCheckStage,
+  withFactoryReviewModel,
 } from "@t3tools/shared/factorySetupFile";
 import { T, useGT, useLocale, useMessages } from "gt-react";
 import { PlusIcon } from "lucide-react";
@@ -163,6 +166,8 @@ export function FactoryProjectSection({
   const content = contentOf(props.files, FACTORY_PROJECT_PATH);
   if (content === null) return null;
   const project = readFactoryProject(content);
+  // A setup that names none asks for full access; the instance grants at most its own cap (D37).
+  const askedMode = project.maxRuntimeMode === "" ? "full-access" : project.maxRuntimeMode;
   const agents = factoryAgentsOf(props.files).map((agent) => agent.name);
   const set = (path: ReadonlyArray<string>, value: unknown) =>
     apply(FACTORY_PROJECT_PATH, [{ path, value }]);
@@ -198,14 +203,14 @@ export function FactoryProjectSection({
         description={gt("The most any stage may ask for. This instance may grant less.")}
         control={
           <Select
-            value={project.maxRuntimeMode}
+            value={askedMode}
             disabled={disabled}
             onValueChange={(value) => {
               if (value) void set(["permissions", "maxRuntimeMode"], value);
             }}
           >
             <SelectTrigger size="sm" aria-label={gt("Highest permission")}>
-              <SelectValue>{modeLabel(project.maxRuntimeMode, resolve)}</SelectValue>
+              <SelectValue>{modeLabel(askedMode, resolve)}</SelectValue>
             </SelectTrigger>
             <SelectPopup align="end" alignItemWithTrigger={false}>
               {FACTORY_RUNTIME_MODES.map((mode) => (
@@ -1100,6 +1105,91 @@ export function FactorySkillsSection({
                 : agents.length === 0
                   ? gt("No agent uses it")
                   : gt("Used by {agents}", { agents: agents.join(", ") })
+            }
+          />
+        );
+      })}
+    </SettingsSection>
+  );
+}
+
+type ReviewModel = { readonly instanceId: string; readonly model: string };
+
+/**
+ * The model the review of the whole run uses for each risk. A risk the setup leaves out keeps
+ * the reviewer's own model.
+ */
+export function FactoryReviewSection(
+  props: SectionProps & {
+    readonly environmentId: EnvironmentId;
+    readonly projectId: ProjectId;
+  },
+) {
+  const gt = useGT();
+  const resolve = useMessages();
+  const content = contentOf(props.files, FACTORY_PROJECT_PATH);
+  if (content === null) return null;
+  const models = readFactoryReviewModels(content);
+  const emptyLabel = gt("Default model");
+  const rows: ReadonlyArray<{ readonly risk: FactoryReviewRisk; readonly title: string }> = [
+    { risk: "low", title: gt("Low risk") },
+    { risk: "medium", title: gt("Medium risk") },
+    { risk: "high", title: gt("High risk") },
+  ];
+  const write = async (risk: FactoryReviewRisk, model: ReviewModel | null) => {
+    const next = withFactoryReviewModel(content, risk, model);
+    if (next === null) {
+      factoryFailureToast(
+        gt("Could not change the setup"),
+        gt("This part of the setup could not be read. Open the setup as text to fix it."),
+      );
+      return;
+    }
+    if (next === content) return;
+    const outcome = await props.save([{ path: FACTORY_PROJECT_PATH, content: next }]);
+    if (outcome.kind === "invalid") {
+      const first = outcome.problems.find((problem) => problem.severity === "error");
+      factoryFailureToast(
+        gt("Could not change the setup"),
+        first === undefined
+          ? gt("The setup would not work with this change.")
+          : `${factoryProblemArea(first, resolve)}: ${factoryProblemText(first, resolve)}`,
+      );
+    }
+  };
+  return (
+    <SettingsSection title={gt("Review model by risk")}>
+      {rows.map((row) => {
+        const value = models[row.risk];
+        const resetLabel = gt("Use the default model for {risk}", { risk: row.title });
+        return (
+          <SettingsRow
+            key={row.risk}
+            title={row.title}
+            {...(row.risk === "high"
+              ? { description: gt("Also used for a task not rated yet.") }
+              : {})}
+            resetAction={
+              <FactoryModelReset
+                value={value}
+                emptyLabel={emptyLabel}
+                resetLabel={resetLabel}
+                readOnly={props.readOnly}
+                onReset={() => void write(row.risk, null)}
+              />
+            }
+            control={
+              <FactoryModelPicker
+                environmentId={props.environmentId}
+                projectId={props.projectId}
+                value={value}
+                emptyLabel={emptyLabel}
+                resetLabel={resetLabel}
+                ariaLabel={gt("Review model for {risk}", { risk: row.title })}
+                readOnly={props.readOnly}
+                inRow
+                onChange={(model) => void write(row.risk, model)}
+              />
             }
           />
         );

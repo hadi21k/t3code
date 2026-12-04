@@ -6,8 +6,10 @@ import {
   factoryDockerRunOf,
   readFactoryChecks,
   readFactoryProject,
+  readFactoryReviewModels,
   readFactoryWorkflow,
   withFactoryCheckStage,
+  withFactoryReviewModel,
 } from "./factorySetupFile.ts";
 
 const PROJECT = `# Software Factory definition.
@@ -203,5 +205,65 @@ describe("a check run in a tool's Docker image", () => {
     expect(factoryDockerRunOf(`${wrapped} && rm -rf /`)).toBeNull();
     expect(() => factoryDockerRun("alpine; id > /tmp/x #", "true")).toThrow();
     expect(() => factoryDockerRun("--privileged", "true")).toThrow();
+  });
+});
+
+describe("the review's model by risk", () => {
+  const WITH_REVIEW = `${PROJECT}review:
+  models:
+    high:        # the careful one
+      instanceId: claudeAgent
+      model: claude-opus-5-5
+      options:
+        effort: high
+    low:
+      instanceId: claudeAgent
+      model: claude-haiku-5
+`;
+
+  it("reads each risk's model and leaves a risk that is not set empty", () => {
+    expect(readFactoryReviewModels(WITH_REVIEW)).toEqual({
+      low: { instanceId: "claudeAgent", model: "claude-haiku-5" },
+      medium: null,
+      high: { instanceId: "claudeAgent", model: "claude-opus-5-5" },
+    });
+    expect(readFactoryReviewModels(PROJECT)).toEqual({ low: null, medium: null, high: null });
+  });
+
+  it("sets a risk's model, adding the block when there is none", () => {
+    const edited = withFactoryReviewModel(PROJECT, "medium", {
+      instanceId: "claudeAgent",
+      model: "claude-sonnet-5-5",
+    });
+    expect(edited).toContain("# Software Factory definition.");
+    expect(readFactoryReviewModels(edited ?? "").medium).toEqual({
+      instanceId: "claudeAgent",
+      model: "claude-sonnet-5-5",
+    });
+  });
+
+  it("keeps comments and the other risks when one changes, and drops options of a changed model", () => {
+    const edited = withFactoryReviewModel(WITH_REVIEW, "high", {
+      instanceId: "claudeAgent",
+      model: "claude-sonnet-5-5",
+    });
+    expect(edited).toContain("# the careful one");
+    expect(edited).not.toContain("effort");
+    expect(readFactoryReviewModels(edited ?? "").low?.model).toBe("claude-haiku-5");
+  });
+
+  it("clears a risk, and the whole block when none is left", () => {
+    const one = withFactoryReviewModel(WITH_REVIEW, "high", null) ?? "";
+    expect(readFactoryReviewModels(one).high).toBeNull();
+    expect(readFactoryReviewModels(one).low).not.toBeNull();
+    const none = withFactoryReviewModel(one, "low", null) ?? "";
+    expect(none).not.toContain("review:");
+  });
+
+  it("refuses text it cannot edit", () => {
+    expect(
+      withFactoryReviewModel("review:\n  models: 3\n", "low", { instanceId: "a", model: "b" }),
+    ).toBeNull();
+    expect(withFactoryReviewModel("stages: [", "low", { instanceId: "a", model: "b" })).toBeNull();
   });
 });

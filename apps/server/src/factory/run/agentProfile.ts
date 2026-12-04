@@ -1,7 +1,18 @@
-import type { AgentProfile, AgentProfileHelper, RuntimeMode } from "@t3tools/contracts";
+import type {
+  AgentProfile,
+  AgentProfileHelper,
+  FactoryRisk,
+  RuntimeMode,
+} from "@t3tools/contracts";
 
 import { lowerMode } from "./factoryTask.ts";
-import { type FrozenAgent, type FrozenDefinition, type FrozenStage, stageOf } from "./frozen.ts";
+import {
+  type FrozenAgent,
+  type FrozenDefinition,
+  type FrozenModel,
+  type FrozenStage,
+  stageOf,
+} from "./frozen.ts";
 import type { StageLaunch } from "./FactoryStepPort.ts";
 import { type ProjectRoom, stageToolsOf, toolNoteOf, withheldToolRules } from "./toolRoom.ts";
 
@@ -145,6 +156,17 @@ export interface InstanceFacts {
 }
 
 /**
+ * A review stage's model for the task's risk (D42): the project's choice for that risk, else the
+ * agent's own. A task not rated yet is reviewed as high risk.
+ */
+export const reviewModelOf = (
+  definition: FrozenDefinition,
+  stage: FrozenStage,
+  risk: FactoryRisk | null | undefined,
+): FrozenModel | null =>
+  stage.review === true ? (definition.reviewModels?.[risk ?? "high"] ?? null) : null;
+
+/**
  * How one agent stage's new thread starts (tech-spec 5.7): the agent's instructions, tools,
  * skills, helpers and exactly its MCP servers, at the lower of what it asked for and the cap.
  * The coordinator role gets no servers and no helpers whatever its file says.
@@ -156,6 +178,8 @@ export function stageLaunchOf(input: {
   /** The thread's plugin folder, when the agent or its helpers have skills. */
   readonly pluginDir: string | null;
   readonly role?: "stage" | "coordinator" | "fixer";
+  /** The task's risk when the stage starts, which picks a review stage's model (D42). */
+  readonly risk?: FactoryRisk | null;
 }): StageLaunch {
   const { definition, stage, instance } = input;
   const coordinator = input.role === "coordinator";
@@ -173,7 +197,11 @@ export function stageLaunchOf(input: {
       toolOverrides: {},
     };
   }
-  const model = agent.model ?? definition.defaults.model;
+  const reviews = !coordinator && input.role !== "fixer" && stage.review === true;
+  const model =
+    (reviews ? reviewModelOf(definition, stage, input.risk) : null) ??
+    agent.model ??
+    definition.defaults.model;
   const asked =
     agent.runtimeMode ??
     (definition.maxRuntimeModeUnset === true
@@ -216,6 +244,8 @@ export function stageLaunchOf(input: {
     ]),
     // No stage merges, in any mode (D22, D37).
     refuseMerges: true,
+    // The review may run anything and change nothing (D42).
+    ...(reviews ? { refuseWrites: true } : {}),
     ...(input.pluginDir === null ? {} : { pluginDirs: [input.pluginDir] }),
     ...(helpers.length === 0
       ? {}

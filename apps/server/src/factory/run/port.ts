@@ -28,7 +28,14 @@ import { FactoryTaskFiles } from "../FactoryTaskFiles.ts";
 import { FactoryFileStore } from "../record/FactoryFileStore.ts";
 import { FactoryRunRecord } from "../record/FactoryRunRecord.ts";
 import { commitIdentityCommands, identityFromForgeUser, identityToSet } from "./commitIdentity.ts";
-import { coordinatorStageOf, fixerStageOf, pluginSkillsOf, stageLaunchOf } from "./agentProfile.ts";
+import { restoreTo, snapshotOf } from "./worktreeSnapshot.ts";
+import {
+  coordinatorStageOf,
+  fixerStageOf,
+  pluginSkillsOf,
+  reviewModelOf,
+  stageLaunchOf,
+} from "./agentProfile.ts";
 import { diffRangeOf, worktreePathOf } from "./FactoryChanges.ts";
 import { FactoryForge } from "./FactoryForge.ts";
 import { evidenceNameOf, readEvidenceFile } from "./evidenceFiles.ts";
@@ -423,6 +430,7 @@ export const layer = Layer.effect(
         stageName,
         setup,
         role = "stage",
+        options,
       ) {
         const named = stageOf(definition, stageName);
         const stage =
@@ -453,8 +461,15 @@ export const layer = Layer.effect(
           onNone: () => null,
           onSome: (row) => row.defaultModelSelection?.instanceId ?? null,
         });
+        const byRisk =
+          role === "stage" && stage !== undefined
+            ? reviewModelOf(definition, stage, options?.risk)
+            : null;
         const instanceId =
-          agent?.model?.instanceId ?? definition.defaults.model?.instanceId ?? defaultInstance;
+          byRisk?.instanceId ??
+          agent?.model?.instanceId ??
+          definition.defaults.model?.instanceId ??
+          defaultInstance;
         const supported = instanceId === null ? false : yield* supportsProfiles(instanceId);
         const { files } = yield* frozenOf(p.projectId, p.definitionHash);
         const pluginDir =
@@ -474,6 +489,7 @@ export const layer = Layer.effect(
           stage,
           pluginDir,
           role,
+          risk: options?.risk ?? null,
           instance: {
             cap: setup.cap,
             mcpServers: instanceServers,
@@ -974,24 +990,26 @@ export const layer = Layer.effect(
         const kept: Array<KeptEvidence> = [];
         const put = (name: string, bytes: Uint8Array) =>
           files.put(`${base}/${name}`, bytes).pipe(Effect.mapError(failed("keep evidence")));
-        const checkPath = yield* put("check.md", new TextEncoder().encode(input.check));
-        kept.push({ criterion: null, kind: "check", path: checkPath, name: "check.md" });
-        rows.push({
-          id: `${runId}:${step}:check`,
-          stepName: step,
-          stage: input.stage,
-          agent: input.agent,
-          phase: input.phase,
-          commit: input.commit,
-          kind: "check",
-          file: checkPath,
-          name: "check.md",
-          criterion: null,
-          verdict: null,
-          method: null,
-          note: null,
-          threadId: input.threadId,
-        });
+        if (input.check !== null) {
+          const checkPath = yield* put("check.md", new TextEncoder().encode(input.check));
+          kept.push({ criterion: null, kind: "check", path: checkPath, name: "check.md" });
+          rows.push({
+            id: `${runId}:${step}:check`,
+            stepName: step,
+            stage: input.stage,
+            agent: input.agent,
+            phase: input.phase,
+            commit: input.commit,
+            kind: "check",
+            file: checkPath,
+            name: "check.md",
+            criterion: null,
+            verdict: null,
+            method: null,
+            note: null,
+            threadId: input.threadId,
+          });
+        }
         const names = new Set(["check.md"]);
         for (const [index, item] of input.items.entries()) {
           const bytes = yield* readEvidenceFile(input.folder, item.file).pipe(
@@ -1030,7 +1048,7 @@ export const layer = Layer.effect(
               stage: input.stage,
               phase: input.phase,
               commit: input.commit,
-              files: rows.length - 1,
+              files: rows.filter((row) => row.kind !== "check").length,
               claimed: input.items.length,
             },
             dedupeKey: `run:${runId}:${step}`,
@@ -1042,6 +1060,70 @@ export const layer = Layer.effect(
         return yield* runs
           .markStale(FactoryTaskId.make(p.taskId), runId, commit)
           .pipe(Effect.mapError(failed("mark evidence stale")));
+      }),
+      runRecord: Effect.fn("FactoryStepPort.runRecord")(function* (p, runId) {
+        return yield* runs
+          .runRecordOf(FactoryTaskId.make(p.taskId), runId)
+          .pipe(Effect.mapError(failed("read the run record")));
+      }),
+      diff: Effect.fn("FactoryStepPort.diff")(function* (p, worktree, baseBranch, limit) {
+        if (diffRangeOf(baseBranch, "HEAD") === null) {
+          return yield* new FactoryStepError({
+            operation: "read the task's change",
+            detail: "the base is not a plain branch name",
+          });
+        }
+        const git = yield* serverGit(p, worktree, "read the task's change");
+        const base = (yield* git(["merge-base", baseBranch, "HEAD"])).trim();
+        const flags = ["--no-color", "--no-ext-diff", "--no-textconv"];
+        const stat = yield* git(["diff", ...flags, "--stat", base]);
+        const patch = yield* git(["diff", ...flags, base]);
+        const added = (yield* git(["status", "--porcelain"]))
+          .split("\n")
+          .filter((line) => line.startsWith("?? "))
+          .map((line) => line.slice(3));
+        const note =
+          added.length === 0 ? "" : `New files not yet added: ${added.slice(0, 50).join(", ")}\n`;
+        return {
+          base,
+          stat: stat + note,
+          patch: patch.length > limit ? patch.slice(0, limit) : patch,
+          truncated: patch.length > limit,
+        };
+      }),
+      snapshot: Effect.fn("FactoryStepPort.snapshot")(function* (p, worktree) {
+        return yield* snapshotOf(yield* serverGit(p, worktree, "read the task's worktree"));
+      }),
+      restore: Effect.fn("FactoryStepPort.restore")(function* (p, worktree, snapshot) {
+        yield* restoreTo(yield* serverGit(p, worktree, "restore the task's worktree"), snapshot);
+      }),
+      recordReview: Effect.fn("FactoryStepPort.recordReview")(function* (p, runId, step, review) {
+        yield* runs
+          .insertReview(
+            FactoryTaskId.make(p.taskId),
+            runId,
+            { ...review, step },
+            {
+              kind: "review.finished",
+              actor: "agent",
+              data: {
+                stage: review.stage,
+                route: review.route,
+                risk: review.risk,
+                taskRisk: review.taskRisk,
+                model: review.model,
+                effort: review.effort,
+                findings: review.findings.length,
+                high: review.findings.filter((finding) => finding.severity === "high").length,
+                missing: review.missing.length,
+                process: review.process.length,
+                commit: review.commit,
+                threadId: review.threadId,
+              },
+              dedupeKey: `run:${runId}:${step}`,
+            },
+          )
+          .pipe(Effect.mapError(failed("keep the review")));
       }),
       describePullRequest: Effect.fn("FactoryStepPort.describePullRequest")(
         function* (p, pullRequest, body, images) {

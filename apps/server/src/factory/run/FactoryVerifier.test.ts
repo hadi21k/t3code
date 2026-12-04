@@ -222,6 +222,8 @@ it.effect(
               "build",
               "pr",
             ].map(move),
+            // From version 7 the Foreman's move is refused before the stage runs (FactoryReview).
+            version: 6,
           },
         );
         harness.approvedCommands.hash = harness.definition.commandsHash;

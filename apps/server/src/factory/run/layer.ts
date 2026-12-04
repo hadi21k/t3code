@@ -60,6 +60,7 @@ export const FactoryBuiltIns = Layer.effect(
       factoryTask(port, 4),
       factoryTask(port, 5),
       factoryTask(port, 6),
+      factoryTask(port, 7),
       factoryStarter(starter),
     ];
   }),

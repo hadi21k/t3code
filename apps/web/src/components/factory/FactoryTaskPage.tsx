@@ -90,6 +90,7 @@ import {
   FactoryTaskTypeSelect,
   factoryRiskLabel,
 } from "./FactoryTaskEvidence";
+import { FactoryTaskReview } from "./FactoryTaskReview";
 import { FactoryTaskAttachments } from "./FactoryTaskFiles";
 import { FactoryTaskOutbound } from "./FactoryTaskOutbound";
 import { factoryFailureToast } from "./factoryToast";
@@ -793,6 +794,7 @@ function FactoryTask({
                 </section>
               ) : null}
               <FactoryTaskEvidence environmentId={environmentId} evidence={task.evidence ?? []} />
+              <FactoryTaskReview review={task.review} />
               {(task.decisions ?? []).length > 0 ? (
                 <section className="flex flex-col gap-1">
                   <h2 className="text-sm font-medium">

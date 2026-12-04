@@ -1,4 +1,5 @@
 import { type FactoryTimelineEntry, ThreadId } from "@t3tools/contracts";
+import { factoryModelName } from "@t3tools/shared/factoryModelName";
 
 type Base = Omit<FactoryTimelineEntry, "tone" | "text">;
 
@@ -16,6 +17,14 @@ const record = (value: unknown): Record<string, unknown> =>
 const titleOf = (data: Record<string, unknown>) => str(data.title, str(data.stage, "A stage"));
 const by = (data: Record<string, unknown>) =>
   str(data.by, "you") === "you" ? "you" : str(data.by);
+
+/** The text cut at a word boundary within `max` characters, with an ellipsis when cut. */
+const cutAtWord = (text: string, max: number) => {
+  if (text.length <= max) return text;
+  const room = text.slice(0, max);
+  const space = room.lastIndexOf(" ");
+  return `${(space > 0 ? room.slice(0, space) : room).trimEnd()}…`;
+};
 
 /** Timeline lines of a run's events (events.md section 9), in the server's English. */
 export function factoryRunEntryOf(
@@ -37,10 +46,21 @@ export function factoryRunEntryOf(
       const skipped = Array.isArray(data.skippedTitles)
         ? data.skippedTitles.filter((title) => typeof title === "string")
         : [];
+      const who = data.foreman === true ? "Foreman" : "Coordinator";
+      const how =
+        data.foreman !== true
+          ? ""
+          : data.again === true
+            ? " again"
+            : data.outOfOrder === true
+              ? " out of the default order"
+              : "";
       const chose =
         str(data.stage).length === 0
-          ? "Coordinator stopped to ask you"
-          : `Coordinator ${skipped.length === 0 ? "" : `skipped ${skipped.join(" and ")} and `}chose ${str(data.title, str(data.stage))}`;
+          ? `${who} stopped to ask you`
+          : data.foreman === true && data.stageKind === "pr"
+            ? `${who} moved on to the pull request`
+            : `${who} ${skipped.length === 0 ? "" : `skipped ${skipped.join(" and ")} and `}${data.foreman === true ? "ran" : "chose"} ${str(data.title, str(data.stage))}${how}`;
       return {
         ...base,
         tone: "muted",
@@ -52,11 +72,49 @@ export function factoryRunEntryOf(
       const move = record(data.move);
       return {
         ...base,
-        tone: "muted",
-        text: `Coordinator's choice of ${str(move.stage, str(move.kind, "a move"))} was refused: ${str(data.detail)}`,
+        tone: data.rule === "proof-missing" || data.rule === "gate-skipped" ? "warn" : "muted",
+        text: `${data.foreman === true || data.rule === "proof-missing" ? "Foreman" : "Coordinator"}'s choice of ${str(data.title, str(move.stage, str(move.kind, "a move")))} was refused: ${str(data.detail)}`,
         link: linkThread,
       };
     }
+    case "review.finished": {
+      const findings = num(data.findings) ?? 0;
+      const missing = num(data.missing) ?? 0;
+      const route = str(data.route);
+      return {
+        ...base,
+        tone: route === "pass" ? "ok" : route === "not-verified" ? "warn" : "muted",
+        text: `Review rated the risk ${str(data.risk, "unknown")}${
+          findings === 0 && missing === 0
+            ? "; nothing found"
+            : `: ${findings} ${findings === 1 ? "finding" : "findings"}, ${missing} missing evidence`
+        }${str(data.model).length === 0 ? "" : `, on ${factoryModelName(str(data.model))}`}`,
+        link: linkThread,
+      };
+    }
+    case "review.sent-back": {
+      const items = Array.isArray(data.items)
+        ? data.items.filter((item): item is string => typeof item === "string")
+        : [];
+      return {
+        ...base,
+        tone: "warn",
+        text: `Review sent the work back to ${str(data.toTitle, str(data.to))}: ${data.cause === "evidence" ? "evidence is missing" : "a defect to fix"}${items.length === 0 ? "" : ` (${cutAtWord(items[0]!, 140)}${items.length > 1 ? `, and ${items.length - 1} more` : ""})`}`,
+      };
+    }
+    case "review.wrote":
+      return {
+        ...base,
+        tone: "warn",
+        text: `The review tried to change the work (${str(data.changed)}); its changes were undone and it reviews again`,
+        link: linkThread,
+      };
+    case "pr.refused":
+      return {
+        ...base,
+        tone: "warn",
+        text: `The pull request waits until ${(Array.isArray(data.titles) ? data.titles.map((title) => str(title)) : []).join(", ")} ${Array.isArray(data.titles) && data.titles.length === 1 ? "passes" : "pass"} on ${str(data.commit).slice(0, 12)}; ${titleOf(data)} runs first`,
+      };
     case "coordinator.defaulted":
       return {
         ...base,
@@ -81,11 +139,13 @@ export function factoryRunEntryOf(
         text: `${titleOf(data)} asked for ${MODE_WORDS[str(data.requested)] ?? str(data.requested)} and runs with ${MODE_WORDS[str(data.granted)] ?? str(data.granted)}, the cap on this instance`,
       };
     case "stage.finished": {
-      const outcome = str(data.outcome);
+      // A review that sends the work back did its job: no failure, its send-back line follows.
+      const routed = data.routed === "builder" || data.routed === "verifier";
+      const outcome = routed ? "pass" : str(data.outcome);
       const summary = str(data.summary);
       return {
         ...base,
-        tone: outcome === "pass" ? "ok" : "err",
+        tone: routed ? "muted" : outcome === "pass" ? "ok" : "err",
         text:
           outcome === "pass"
             ? `${titleOf(data)} finished${summary.length === 0 ? "" : `: ${summary}`}`

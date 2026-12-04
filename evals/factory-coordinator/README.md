@@ -5,7 +5,7 @@ next, an optional stage skipped only when its guidance says so, a gate never gon
 question for the owner only when no agent could answer it. Run it before changing the coordinator's
 brief or its move schema (`apps/server/src/factory/run/coordinator.ts`).
 
-The model gets the brief the run builds, the coordinator instructions of the starter setup every
+The model gets the brief the run builds, the Foreman instructions of the starter setup every
 project can begin from (`apps/server/src/factory/factoryStarter.ts`) appended to its system prompt, no tools, and the move schema as its structured result. The grader
 checks each move with the run's own `checkMove`. Nothing is judged by reading the reply.
 
@@ -14,7 +14,7 @@ checks each move with the run's own `checkMove`. Nothing is judged by reading th
 ```sh
 cd evals
 pnpm factory-coordinator --out runs/baseline
-pnpm factory-coordinator --out runs/one --case small-task-skips-specification --samples 3
+pnpm factory-coordinator --out runs/one --case small-task-skips-plan --samples 3
 ```
 
 - Models go through the `claude` CLI with its own sign-in. Default model: `sonnet`. Pass `--model`

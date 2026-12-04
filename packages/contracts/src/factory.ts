@@ -175,6 +175,97 @@ export const FactoryEvidence = Schema.Struct({
 });
 export type FactoryEvidence = typeof FactoryEvidence.Type;
 
+/** What a review finding is about (D42), a closed list so the record can be counted. */
+export const FACTORY_FINDING_CATEGORIES = [
+  "correctness",
+  "tests",
+  "security",
+  "performance",
+  "conventions",
+  "design",
+  "docs",
+  "other",
+] as const;
+export const FactoryFindingCategory = Schema.Literals(FACTORY_FINDING_CATEGORIES);
+export type FactoryFindingCategory = typeof FactoryFindingCategory.Type;
+
+/** A defect the reviewer found in the change, where it is and how to fix it (D42). */
+export const FactoryReviewFinding = Schema.Struct({
+  severity: FactoryRisk,
+  category: FactoryFindingCategory,
+  file: Schema.NullOr(Schema.String),
+  line: Schema.NullOr(Schema.Int),
+  text: Schema.String,
+  fix: Schema.String,
+});
+export type FactoryReviewFinding = typeof FactoryReviewFinding.Type;
+
+/** How the run itself went wrong, whatever the code looks like (D42). */
+export const FACTORY_PROCESS_FINDING_KINDS = [
+  "task-misunderstood",
+  "code-not-read",
+  "bug-not-reproduced",
+  "tests-not-run",
+  "evidence-mismatch",
+  "evidence-stale",
+  "other",
+] as const;
+export const FactoryProcessFindingKind = Schema.Literals(FACTORY_PROCESS_FINDING_KINDS);
+export type FactoryProcessFindingKind = typeof FactoryProcessFindingKind.Type;
+
+export const FactoryProcessFinding = Schema.Struct({
+  kind: FactoryProcessFindingKind,
+  /** The title of the stage it is about, when it is about one. */
+  stage: Schema.NullOr(Schema.String),
+  text: Schema.String,
+});
+export type FactoryProcessFinding = typeof FactoryProcessFinding.Type;
+
+/** Evidence the review needed and did not find, named honestly (D42). */
+export const FactoryMissingEvidence = Schema.Struct({
+  criterion: Schema.NullOr(Schema.String),
+  what: Schema.String,
+});
+export type FactoryMissingEvidence = typeof FactoryMissingEvidence.Type;
+
+/**
+ * Where a review sent the work, by the cause it found (D42): nowhere, back to the builder for a
+ * defect, back to the verifier for missing evidence, or on with criteria left not verified once
+ * the verifier's tries were spent.
+ */
+export const FactoryReviewRoute = Schema.Literals(["pass", "builder", "verifier", "not-verified"]);
+export type FactoryReviewRoute = typeof FactoryReviewRoute.Type;
+
+/** The latest review of the whole run, as the task page shows it (D42). */
+export const FactoryReview = Schema.Struct({
+  /** The commit the review looked at. */
+  commit: Schema.NullOr(Schema.String),
+  route: FactoryReviewRoute,
+  summary: Schema.String,
+  risk: FactoryRisk,
+  reasons: Schema.Array(Schema.String),
+  /** The task's risk when the review started, which chose its model. */
+  taskRisk: Schema.NullOr(FactoryRisk),
+  /** The model's id and effort the review ran on, when known. */
+  model: Schema.NullOr(Schema.String),
+  effort: Schema.NullOr(Schema.String),
+  criteria: Schema.Array(
+    Schema.Struct({
+      id: Schema.String,
+      verdict: Schema.Literals(["pass", "fail", "not-verified"]),
+      evidence: Schema.String,
+    }),
+  ),
+  findings: Schema.Array(FactoryReviewFinding),
+  process: Schema.Array(FactoryProcessFinding),
+  missing: Schema.Array(FactoryMissingEvidence),
+  /** A later commit came after it. */
+  stale: Schema.Boolean,
+  threadId: Schema.NullOr(Schema.String),
+  at: Schema.String,
+});
+export type FactoryReview = typeof FactoryReview.Type;
+
 /** A judgement call an agent made on its own and recorded instead of asking (D39). */
 export const FactoryDecision = Schema.Struct({
   stage: Schema.String,
@@ -603,6 +694,8 @@ export const FactoryTaskDetail = Schema.Struct({
   taskClass: Schema.optionalKey(Schema.NullOr(FactoryTaskClass)),
   /** Every piece of evidence across the task's runs, oldest first. Absent from older servers. */
   evidence: Schema.optionalKey(Schema.Array(FactoryEvidence)),
+  /** The latest review of the whole run (D42); null before one. Absent from older servers. */
+  review: Schema.optionalKey(Schema.NullOr(FactoryReview)),
 });
 export type FactoryTaskDetail = typeof FactoryTaskDetail.Type;
 

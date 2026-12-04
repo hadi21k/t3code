@@ -37,10 +37,12 @@ import { FactorySetupHistory, FactorySetupImportButton } from "./FactorySetupHis
 import {
   FactoryChecksSection,
   FactoryProjectSection,
+  FactoryReviewSection,
   FactorySkillsSection,
   FactoryWorkflowSection,
 } from "./FactorySetupSections";
 import { FactoryEvidenceSection } from "./FactoryEvidenceSection";
+import { FactoryReviewUpgradeNotice } from "./FactoryReviewUpgradeNotice";
 import { FactoryToolRoomSection } from "./FactoryToolRoom";
 import { FactorySetupTextButton } from "./FactorySetupTextDialog";
 import { factoryAgentsOf, factoryProblemArea, factoryProblemText } from "./factorySetup.logic";
@@ -424,6 +426,7 @@ function FactorySetup({
           </Empty>
         ) : working ? (
           <>
+            <FactoryReviewUpgradeNotice files={data.files} readOnly={readOnly} save={save} />
             <FactoryProjectSection
               environmentId={environmentId}
               projectId={projectId}
@@ -450,6 +453,13 @@ function FactorySetup({
               }
             />
             <FactoryEvidenceSection files={data.files} readOnly={readOnly} save={save} />
+            <FactoryReviewSection
+              environmentId={environmentId}
+              projectId={projectId}
+              files={data.files}
+              readOnly={readOnly}
+              save={save}
+            />
             <FactoryAgentsPanel
               environmentId={environmentId}
               projectId={projectId}

@@ -78,6 +78,12 @@ export interface FactoryStageDraft {
   readonly enabled: boolean;
   /** Pull request stages: opened as a draft. */
   readonly draft: boolean;
+  /** Agent stages: it judges every acceptance criterion. */
+  readonly criteriaRequired: boolean;
+  /** Agent stages: a verifier's run, before or after the change; empty for any other. */
+  readonly verify: string;
+  /** Agent stages: it reviews the whole run (D42). */
+  readonly review: boolean;
 }
 
 export interface FactoryWorkflowDraft {
@@ -115,6 +121,9 @@ export function readFactoryWorkflow(content: string): FactoryWorkflowDraft {
         optional: stage.optional === true,
         enabled: stage.enabled !== false,
         draft: stage.draft === true,
+        criteriaRequired: stage.criteria === "required",
+        verify: text(stage.verify),
+        review: stage.review === true,
       };
     }),
   };
@@ -201,6 +210,53 @@ export function withFactoryCheckStage(content: string, check: string): string | 
   if (pair === undefined || after === -1) return edited;
   stages.items.splice(after + 1, 0, pair);
   return document.toString({ flowCollectionPadding: false, lineWidth: 0 });
+}
+
+export type FactoryReviewRisk = "low" | "medium" | "high";
+export interface FactoryReviewModel {
+  readonly instanceId: string;
+  readonly model: string;
+}
+
+/** The review's model by the task's risk; null for a risk the project leaves to the reviewer's own. */
+export function readFactoryReviewModels(
+  content: string,
+): Readonly<Record<FactoryReviewRisk, FactoryReviewModel | null>> {
+  const review = fieldsOf(content).review;
+  const models = isObj(review) && isObj(review.models) ? review.models : {};
+  const modelOf = (value: unknown) =>
+    isObj(value) ? { instanceId: text(value.instanceId), model: text(value.model) } : null;
+  return { low: modelOf(models.low), medium: modelOf(models.medium), high: modelOf(models.high) };
+}
+
+/**
+ * The project file with one risk's review model set or, with null, cleared. A model that changes
+ * drops its options, which belong to the model they were written for. Clearing the last risk
+ * removes the whole block. Null when the text is not a map the screen can edit.
+ */
+export function withFactoryReviewModel(
+  content: string,
+  risk: FactoryReviewRisk,
+  model: FactoryReviewModel | null,
+): string | null {
+  if (model === null) {
+    const others = Object.entries(readFactoryReviewModels(content)).filter(
+      ([key, value]) => key !== risk && value !== null,
+    );
+    return editFactoryYaml(
+      content,
+      others.length === 0
+        ? [{ path: ["review"], value: undefined }]
+        : [{ path: ["review", "models", risk], value: undefined }],
+    );
+  }
+  const held = readFactoryReviewModels(content)[risk];
+  const same = held?.instanceId === model.instanceId && held.model === model.model;
+  return editFactoryYaml(content, [
+    ...(same ? [] : [{ path: ["review", "models", risk, "options"], value: undefined }]),
+    { path: ["review", "models", risk, "instanceId"], value: model.instanceId },
+    { path: ["review", "models", risk, "model"], value: model.model },
+  ]);
 }
 
 export const FACTORY_EVIDENCE_PATH = "evidence.yaml";

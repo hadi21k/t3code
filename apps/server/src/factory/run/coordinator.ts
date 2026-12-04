@@ -34,7 +34,9 @@ export type RefusalRule =
   | "budget-spent"
   | "empty-question"
   | "not-owners-question"
-  | "coordinator-failed";
+  | "coordinator-failed"
+  /** A pull request asked for before checks, verification and review passed on the head (D43). */
+  | "proof-missing";
 
 export type CheckedMove =
   | { readonly _tag: "Run"; readonly stage: string; readonly skipped: ReadonlyArray<string> }
@@ -113,6 +115,58 @@ export function allowedMovesOf(
   };
 }
 
+/** The stages the start reaches only through `gate`: they wait on its approval. */
+export function stagesBehind(definition: FrozenDefinition, gate: string): ReadonlySet<string> {
+  const reached = new Set<string>();
+  const queue = [definition.start];
+  while (queue.length > 0) {
+    const name = queue.pop()!;
+    if (name === gate || reached.has(name)) continue;
+    const stage = stageOf(definition, name);
+    if (stage === undefined) continue;
+    reached.add(name);
+    queue.push(
+      ...stage.next,
+      ...(stage.onFail === null ? [] : [stage.onFail]),
+      ...(stage.onChanges === null ? [] : [stage.onChanges]),
+    );
+  }
+  return new Set(
+    definition.stages
+      .map((stage) => stage.name)
+      .filter((name) => name !== gate && !reached.has(name)),
+  );
+}
+
+/**
+ * The Foreman's moves (D43): any stage of the workflow, in any order, again or for the first
+ * time. A gate that is off is no stage to run; a stage behind a gate that is on waits until the
+ * owner approved that gate, so a gate is never skipped. `behind` names the gate each held stage
+ * waits on.
+ */
+export function foremanMovesOf(
+  definition: FrozenDefinition,
+  enabledGates: ReadonlyArray<string>,
+  approved: ReadonlySet<string>,
+): {
+  readonly allowed: ReadonlyArray<AllowedMove>;
+  readonly behind: ReadonlyMap<string, string>;
+} {
+  const behind = new Map<string, string>();
+  for (const gate of definition.stages) {
+    if (!gateOn(gate, enabledGates) || approved.has(gate.name)) continue;
+    for (const name of stagesBehind(definition, gate.name)) {
+      if (!behind.has(name)) behind.set(name, gate.name);
+    }
+  }
+  const allowed = definition.stages
+    .filter((stage) => stage.kind !== "gate" || gateOn(stage, enabledGates))
+    .filter((stage) => stage.kind !== "gate" || !approved.has(stage.name))
+    .filter((stage) => !behind.has(stage.name))
+    .map((stage) => ({ stage: stage.name, skipped: [] }));
+  return { allowed, behind };
+}
+
 const titleOf = (definition: FrozenDefinition, name: string) =>
   stageOf(definition, name)?.title ?? name;
 
@@ -145,6 +199,10 @@ export function checkMove(input: {
   readonly budgetSpent: (stage: string) => boolean;
   /** Questions must name why only the owner can answer (run version 3). */
   readonly ownersOnly?: boolean;
+  /** Stages held behind a gate the owner has not approved, with that gate (D43). */
+  readonly behind?: ReadonlyMap<string, string>;
+  /** Why a pull request stage may not run yet, or null when its proof is all on the head. */
+  readonly proofMissing?: (stage: string) => string | null;
 }): CheckedMove {
   const { definition, move } = input;
   if (move === null) {
@@ -183,6 +241,14 @@ export function checkMove(input: {
     };
   }
   const found = input.allowed.find((entry) => entry.stage === name);
+  const heldBy = input.behind?.get(name);
+  if (heldBy !== undefined) {
+    return {
+      _tag: "Refused",
+      rule: "gate-skipped",
+      detail: `${titleOf(definition, name)} waits behind ${titleOf(definition, heldBy)}, a gate the owner has not approved yet, and a gate cannot be skipped`,
+    };
+  }
   if (found === undefined) {
     const gate = gateBefore(definition, input.allowed, name, input.enabledGates);
     const after =
@@ -206,6 +272,10 @@ export function checkMove(input: {
       detail: `${titleOf(definition, name)} has used all its retries`,
     };
   }
+  const missing = input.proofMissing?.(name) ?? null;
+  if (missing !== null) {
+    return { _tag: "Refused", rule: "proof-missing", detail: missing };
+  }
   return { _tag: "Run", stage: found.stage, skipped: found.skipped };
 }
 
@@ -221,6 +291,8 @@ export type CoordinatorEvent =
   | { readonly kind: "started" }
   | { readonly kind: "finished"; readonly record: StageRecord }
   | { readonly kind: "approved"; readonly stage: string }
+  /** The owner asked for changes at a gate that names no stage for them (D43). */
+  | { readonly kind: "changes"; readonly stage: string; readonly comment: string }
   | { readonly kind: "resumed"; readonly stage: string }
   | {
       readonly kind: "feedback";
@@ -246,6 +318,8 @@ const eventText = (definition: FrozenDefinition, event: CoordinatorEvent) => {
     }
     case "approved":
       return `The owner approved ${titleOf(definition, event.stage)}.`;
+    case "changes":
+      return `The owner requested changes at ${titleOf(definition, event.stage)}, which stays closed until approved:\n${event.comment}`;
     case "resumed":
       return `The owner resumed the run after ${titleOf(definition, event.stage)} used its retries.`;
     case "feedback":
@@ -355,6 +429,194 @@ export function coordinatorBrief(input: {
         "- `reason`: one short sentence saying why, shown in the task's history. For a question, also say what you looked at.",
         "",
         "Your move is the decision itself: it needs nobody's approval, and the run carries it out at once. Never ask whether to run a stage. You have no tools that change files, and need none. Read the repository only when the record leaves the move unclear.",
+      ].join("\n"),
+    ),
+  );
+  return parts.join("\n");
+}
+
+/** What the Foreman reads beyond the stage results each turn (D43), built by the run. */
+export interface ForemanRecord {
+  /** The task's head commit, or null before its worktree exists. */
+  readonly head: string | null;
+  /** Each stage that proves the change, and the commit it last passed on. */
+  readonly proof: ReadonlyArray<{ readonly stage: string; readonly commit: string | null }>;
+  readonly budgets: ReadonlyArray<{
+    readonly stage: string;
+    readonly failures: number;
+    readonly allowance: number;
+  }>;
+  readonly turns: { readonly used: number; readonly allowed: number };
+  /** The latest verifier verdict of each criterion, with the commit it ran on. */
+  readonly evidence: ReadonlyArray<{
+    readonly criterion: string;
+    readonly verdict: string;
+    readonly commit: string | null;
+  }>;
+  readonly review: {
+    readonly route: string;
+    readonly risk: string;
+    readonly commit: string;
+    readonly findings: ReadonlyArray<string>;
+    readonly missing: ReadonlyArray<string>;
+  } | null;
+  readonly waits: ReadonlyArray<{ readonly kind: string; readonly ms: number | null }>;
+  readonly behind: ReadonlyMap<string, string>;
+}
+
+const shortOf = (commit: string | null) => (commit === null ? "none" : commit.slice(0, 12));
+
+/**
+ * The Foreman's brief (D43): the full run record, then the rules the engine holds. Its order is
+ * free: any stage, again or out of the default order. The default next stage stays named.
+ */
+export function foremanBrief(input: {
+  readonly definition: FrozenDefinition;
+  readonly setup: Pick<RunSetup, "key" | "title" | "description" | "criteria">;
+  readonly event: CoordinatorEvent;
+  readonly results: ReadonlyArray<StageRecord>;
+  readonly answers: ReadonlyArray<{ readonly question: string; readonly answer: string }>;
+  readonly refused: ReadonlyArray<string>;
+  readonly allowed: ReadonlyArray<AllowedMove>;
+  readonly fallback: string | null;
+  readonly record: ForemanRecord;
+}): string {
+  const { definition, setup, record } = input;
+  const section = (heading: string, body: string) => `## ${heading}\n\n${body.trim()}\n`;
+  const name = (stage: string) => `\`${stage}\` (${titleOf(definition, stage)})`;
+  const parts = [
+    section(
+      `Task ${setup.key}: ${setup.title}`,
+      [
+        setup.description.length === 0 ? "(no description)" : setup.description,
+        ...(setup.criteria.length === 0
+          ? []
+          : ["", "Acceptance criteria:", ...setup.criteria.map((c) => `- ${c.id}: ${c.text}`)]),
+      ].join("\n"),
+    ),
+    section("What just happened", eventText(definition, input.event)),
+    section(
+      "The run record",
+      input.results.length === 0
+        ? "No stage has run yet."
+        : input.results
+            .map((result) => {
+              const verified = (result.output as { readonly verifiedCommit?: string } | null)
+                ?.verifiedCommit;
+              return [
+                `- ${titleOf(definition, result.stage)}, try ${result.iteration}: ${result.outcome}${verified === undefined ? "" : ` on ${shortOf(verified)}`}. ${result.summary.split("\n").slice(0, 3).join(" ")}`,
+                ...result.findings
+                  .slice(0, 5)
+                  .map((finding) => `  - ${finding.split("\n")[0]?.slice(0, 300) ?? ""}`),
+                ...result.criteria.map((criterion) => `  - ${criterion.id}: ${criterion.verdict}`),
+              ].join("\n");
+            })
+            .join("\n"),
+    ),
+    section(
+      "Proof on the current commit",
+      [
+        `Head: ${shortOf(record.head)}.`,
+        ...record.proof.map(
+          (entry) =>
+            `- ${titleOf(definition, entry.stage)}: ${entry.commit === null ? "not passed" : entry.commit === record.head ? "passed on the head" : `passed on ${shortOf(entry.commit)}, not the head`}`,
+        ),
+        ...(record.evidence.length === 0
+          ? []
+          : [
+              "Evidence per criterion (the verifier's latest):",
+              ...record.evidence.map(
+                (entry) =>
+                  `- ${entry.criterion}: ${entry.verdict} on ${shortOf(entry.commit)}${entry.commit !== null && entry.commit !== record.head ? " (stale)" : ""}`,
+              ),
+            ]),
+      ].join("\n"),
+    ),
+  ];
+  if (record.review !== null) {
+    parts.push(
+      section(
+        "The latest review",
+        [
+          `On ${shortOf(record.review.commit)}: ${record.review.route === "pass" ? "passed" : record.review.route === "not-verified" ? "passed with criteria left not verified" : `sent the work to the ${record.review.route}`}. Risk: ${record.review.risk}.`,
+          ...record.review.findings.map((finding) => `- ${finding}`),
+          ...record.review.missing.map((item) => `- Missing evidence: ${item}`),
+        ].join("\n"),
+      ),
+    );
+  }
+  parts.push(
+    section(
+      "Budgets and waits",
+      [
+        `Turns: ${record.turns.used} of ${record.turns.allowed}.`,
+        ...record.budgets.map(
+          (budget) =>
+            `- ${titleOf(definition, budget.stage)}: ${budget.failures} failures of ${budget.allowance} allowed`,
+        ),
+        ...(record.waits.length === 0
+          ? []
+          : [
+              `Waits: ${record.waits.map((wait) => `${wait.kind}${wait.ms === null ? " (still waiting)" : ` ${Math.round(wait.ms / 1000)} s`}`).join(", ")}.`,
+            ]),
+      ].join("\n"),
+    ),
+  );
+  if (input.answers.length > 0) {
+    parts.push(
+      section(
+        "The owner's answers",
+        input.answers.map((a) => `- You asked: ${a.question}\n  Answer: ${a.answer}`).join("\n"),
+      ),
+    );
+  }
+  parts.push(
+    section(
+      "Stages of this workflow",
+      definition.stages
+        .map((stage) =>
+          [
+            `- ${name(stage.name)}: ${stage.review === true ? "reviews the whole run" : STAGE_KIND_WORDS[stage.kind]}`,
+            stage.next.length === 0 ? "" : `; default next: ${stage.next.join(", ")}`,
+            record.behind.has(stage.name)
+              ? `; waits behind the gate ${titleOf(definition, record.behind.get(stage.name)!)}`
+              : "",
+            stage.guidance === undefined || stage.guidance === null
+              ? ""
+              : `. ${stage.guidance.trim()}`,
+          ].join(""),
+        )
+        .join("\n"),
+    ),
+  );
+  if (input.refused.length > 0) {
+    parts.push(
+      section(
+        "Refused moves",
+        [
+          ...input.refused.map((line) => `- ${line}`),
+          `After ${REFUSALS_BEFORE_DEFAULT} refused moves in a row the run takes the default next stage.`,
+        ].join("\n"),
+      ),
+    );
+  }
+  parts.push(
+    section(
+      "Your move",
+      [
+        `You may choose any of: ${input.allowed.map((move) => name(move.stage)).join(", ")}.`,
+        ...(input.fallback === null ? [] : [`Default next stage: \`${input.fallback}\`.`]),
+        "",
+        "You are the Foreman: you decide the order. Run any stage, again or out of the default order, when the record gives a reason: research again when the work rests on a wrong reading, verify again when evidence is missing, review again after a fix. Otherwise take the default next stage.",
+        "The engine holds these rules and refuses a move that breaks one:",
+        "- A pull request stage runs only once the checks, the verification and the review passed on the head commit.",
+        "- A gate the owner set is never skipped: a stage behind it waits until the owner approved it.",
+        "- A stage that used all its retries runs again only when the owner allows it.",
+        "",
+        'Choose exactly one move: `kind: "run"` with `stage` set to a stage named above, and in `brief` what its agent needs (the failing output, the finding, what to research). Or `kind: "ask"` with `stage: null`, the question in `brief` and `ownerReason`, only for what is the owner\'s alone: "sign-in", "business-rule" (a rule nobody wrote down in the task, the repository or its docs) or "visible-action" (an action other people would see). A question without one of these is refused.',
+        "`reason`: one short sentence saying why, shown in the task's history. For a question, also say what you looked at.",
+        "",
+        "Your move is the decision itself: it needs nobody's approval, and the run carries it out at once. You have no tools that change files, and need none.",
       ].join("\n"),
     ),
   );

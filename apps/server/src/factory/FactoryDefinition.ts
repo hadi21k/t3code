@@ -306,6 +306,18 @@ const factoryShape: Shape = {
       }),
     ),
     context: list(relativePath, { max: 10 }),
+    // The review's model by the task's risk (D42); a risk left out keeps the reviewer's own.
+    review: deep((p, f, a, v) =>
+      checkObject(p, f, a, v, {
+        fields: {
+          models: deep((p2, f2, a2, v2) =>
+            checkObject(p2, f2, a2, v2, {
+              fields: { low: modelShape, medium: modelShape, high: modelShape },
+            }),
+          ),
+        },
+      }),
+    ),
   },
 };
 
@@ -332,6 +344,8 @@ const stageShapes: { readonly [kind: string]: Shape } = {
       timeout: plain(duration),
       // A verifier stage (D41): it runs the saved check before the change or after it.
       verify: plain(oneOf(["before", "after"])),
+      // The review of the whole run (D42): it may run anything and change nothing.
+      review: plain(bool),
     },
   },
   check: {
@@ -927,6 +941,20 @@ export function checkFactoryDefinition(
           `The ${titleOf(stages, stageName)} stage is a verifier, which starts fresh with the task alone, so it reads no other stage's result.`,
           `${at}.inputs`,
         );
+      if (stage.kind === "agent" && stage.review === true && typeof stage.verify === "string")
+        problems.error(
+          "review-verifies",
+          file,
+          `The ${titleOf(stages, stageName)} stage cannot both review the run and verify the change: the review checks the verifier's work.`,
+          `${at}.review`,
+        );
+      if (stage.kind === "agent" && stage.review === true && stage.interactionMode === "plan")
+        problems.error(
+          "review-plan",
+          file,
+          `The ${titleOf(stages, stageName)} stage reviews the run, which means running the work, so it cannot run in plan mode.`,
+          `${at}.interactionMode`,
+        );
       if (stage.kind === "check" && typeof stage.check === "string") {
         usedChecks.add(stage.check);
         if (!checks.has(stage.check))
@@ -1038,8 +1066,14 @@ export function checkFactoryDefinition(
           "context",
         );
   for (const agentName of agents.keys()) {
-    // An agent named fixer runs when a stage's retries are spent (D37).
-    if (!usedAgents.has(agentName) && !helpers.has(agentName) && agentName !== "fixer")
+    // An agent named fixer runs when a stage's retries are spent (D37); one named analyst reads
+    // the record on a schedule, outside any task (D43).
+    if (
+      !usedAgents.has(agentName) &&
+      !helpers.has(agentName) &&
+      agentName !== "fixer" &&
+      agentName !== "analyst"
+    )
       problems.warn(
         "unused-agent",
         `agents/${agentName}.md`,

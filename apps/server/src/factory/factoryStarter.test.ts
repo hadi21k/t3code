@@ -299,7 +299,9 @@ describe("factory starter", () => {
     expect(text("factory.yaml")).toContain("maxRuntimeMode: full-access");
     for (const file of files.filter((entry) => entry.path.startsWith("agents/")))
       expect(file.content).not.toMatch(/^tools:/m);
-    expect(text("agents/reviewer.md")).toContain("disallowedTools: [Edit, Write, NotebookEdit]");
+    // The reviewer runs anything; the engine refuses its edits and commits (D42).
+    expect(text("agents/reviewer.md")).not.toContain("disallowedTools");
+    expect(text("workflows/default.yaml")).toContain("review: true");
     expect(text("agents/builder.md")).not.toContain("runtimeMode");
     const frozen = freezeDefinition(
       files.map((file) => ({ path: file.path, bytes: encoder.encode(file.content) })),

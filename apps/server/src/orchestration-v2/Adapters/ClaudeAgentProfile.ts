@@ -76,6 +76,79 @@ const mergeGuard: HookCallback = async (input) => {
   );
 };
 
+/** The start of a write refusal, which the factory looks for to record the attempt. */
+export const WRITE_REFUSED = "Changing the work is refused here";
+
+/** Claude Code's tools that change a file. */
+const FILE_EDIT_TOOLS = ["Edit", "Write", "MultiEdit", "NotebookEdit"] as const;
+
+/** A git call up to its subcommand: global options such as `-C dir` or `-c key=value` may come first. */
+const VALUE = String.raw`(?:[^\s"']|"[^"]*"|'[^']*')+`;
+const GIT = String.raw`\bgit(?:\.exe)?["']?(?:\s+(?:-[Cc]\s+${VALUE}|--(?:git-dir|work-tree|namespace|exec-path|config-env)(?:=|\s+)${VALUE}|--[\w-]+(?:=${VALUE})?|-[pP]))*\s+["']?`;
+
+/**
+ * Commands that change the repository's history, refs, index or tracked files, matched in the
+ * command's text like the merge patterns. Reads (`status`, `diff`, `log`, `show`, `branch --list`)
+ * pass; anything ambiguous is refused.
+ */
+const WRITE_PATTERNS: ReadonlyArray<RegExp> = [
+  new RegExp(
+    String.raw`${GIT}(?:commit|push|pull|merge|merge-file|rebase|reset|revert|cherry-pick|am|apply|checkout|switch|restore|rm|mv|add|stage|update-ref|clean|bisect|symbolic-ref|read-tree|update-index|notes|replace|submodule|sparse-checkout|filter-branch|commit-tree)\b`,
+    "i",
+  ),
+  new RegExp(String.raw`${GIT}reflog\s+(?:expire|delete)\b`, "i"),
+  new RegExp(String.raw`${GIT}(?:gc|prune|maintenance)\b`, "i"),
+  // An alias set on the command line can name any write; it is refused whatever it names.
+  /\bgit(?:\.exe)?["']?\s[^\n;&|]*(?:-c\s*["']?|--config-env[=\s]["']?)alias\./i,
+  new RegExp(String.raw`${GIT}stash\b(?!\s+(?:list|show)\b)`, "i"),
+  new RegExp(
+    String.raw`${GIT}tag\s+(?:-[adsfmu]\b|--(?:delete|annotate|sign|force|message)|[^-\s])`,
+    "i",
+  ),
+  new RegExp(
+    String.raw`${GIT}branch\s+(?:[^\n;&|]*\s)?(?:-[dDmMcCfu]\b|--(?:delete|move|copy|force|set-upstream-to|unset-upstream|edit-description)\b)`,
+    "i",
+  ),
+  new RegExp(String.raw`${GIT}branch\s+[^-\s]`, "i"),
+  new RegExp(String.raw`${GIT}worktree\s+(?:add|remove|move|prune|lock|unlock|repair)\b`, "i"),
+  new RegExp(String.raw`${GIT}remote\s+(?:add|remove|rm|rename|set-url|set-head|prune)\b`, "i"),
+  new RegExp(
+    String.raw`${GIT}config\b(?![^\n;&|]*\s(?:--get\b|--get-all|--get-regexp|--list|-l\b))`,
+    "i",
+  ),
+  /\b(?:gh|glab)(?:\.exe)?["']?\s+(?:pr|mr)\s+(?:create|merge|edit|update|close|reopen|comment|review|ready|lock|unlock|note|approve)\b/i,
+  /\bgh(?:\.exe)?["']?\s+issue\s+(?:create|edit|close|reopen|comment|delete|lock|unlock|transfer|pin|unpin)\b/i,
+  /\bgh(?:\.exe)?["']?\s+repo\s+(?:create|edit|delete|rename|archive|unarchive|sync|fork)\b/i,
+  /\bgh(?:\.exe)?["']?\s+release\s+(?:create|edit|delete|upload|delete-asset)\b/i,
+  /\bgh(?:\.exe)?["']?\s+api\b[^\n]*\s(?:-X|--method)[=\s]*["']?(?!GET\b)[A-Za-z]/i,
+  /\bgh(?:\.exe)?["']?\s+api\b(?![^\n]*\bgraphql\b)[^\n]*\s(?:-f|-F|--field|--raw-field|--input)\b/i,
+  /\bgh(?:\.exe)?["']?\s+api\b[^\n]*\bmutation\b/i,
+];
+
+/** Whether a shell command would change the repository's history, refs, index or tracked files. */
+export const isRepositoryWriteCommand = (command: string): boolean => {
+  const text = command.replace(/[\\`]\r?\n/g, " ");
+  return WRITE_PATTERNS.some((pattern) => pattern.test(text));
+};
+
+/**
+ * Refuses file edits and history changes in every permission mode, while commands that only
+ * read or run things (tests, the app) go through. A hook deny, not a removed tool, so the
+ * agent sees why and reports what should change instead.
+ */
+const writeGuard: HookCallback = async (input) => {
+  if (input.hook_event_name !== "PreToolUse") return {};
+  const toolInput = (input.tool_input ?? {}) as Record<string, unknown>;
+  const command = typeof toolInput.command === "string" ? toolInput.command : "";
+  const isEdit = (FILE_EDIT_TOOLS as ReadonlyArray<string>).includes(input.tool_name);
+  if (!isEdit && !(COMMAND_TOOLS.has(input.tool_name) && isRepositoryWriteCommand(command))) {
+    return {};
+  }
+  return denied(
+    `${WRITE_REFUSED}: this thread reviews the work and may run anything, but may not edit files or change the repository's history. Report what should change instead.`,
+  );
+};
+
 /**
  * Applies one thread's agent profile to the options T3 built for it. The profile only adds
  * instructions after T3's own and narrows tools; without one the options are unchanged.
@@ -175,6 +248,9 @@ export function applyClaudeAgentProfile(
         // Helpers run their Bash calls through the same hooks.
         ...(profile.refuseMerges === true
           ? [{ matcher: [...COMMAND_TOOLS].join("|"), hooks: [mergeGuard] }]
+          : []),
+        ...(profile.refuseWrites === true
+          ? [{ matcher: [...FILE_EDIT_TOOLS, ...COMMAND_TOOLS].join("|"), hooks: [writeGuard] }]
           : []),
       ],
     },

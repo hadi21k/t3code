@@ -1,7 +1,7 @@
 import { assert, describe, it } from "@effect/vitest";
 
-import { fixerBrief, verifierBrief } from "../src/factory/run/brief.ts";
-import { coordinatorBrief } from "../src/factory/run/coordinator.ts";
+import { fixerBrief, reviewerBrief, verifierBrief } from "../src/factory/run/brief.ts";
+import { coordinatorBrief, foremanBrief } from "../src/factory/run/coordinator.ts";
 import { freezeDefinition } from "../src/factory/run/frozen.ts";
 import {
   isCoordinatorBrief,
@@ -9,6 +9,7 @@ import {
   scriptedFix,
   scriptedMove,
   scriptedResult,
+  scriptedReview,
   scriptedVerification,
   stageTitleOf,
   t3McpTarget,
@@ -196,6 +197,83 @@ describe("factory replay agent", () => {
     assert.equal(before.classification?.type, "bug");
     assert.deepEqual(written, Array(3).fill("/evidence/run-1/ac1.txt"));
     assert.equal(before.evidence[0]?.criterion, "AC1");
+  });
+
+  it("answers a review brief, and a Foreman brief, from the server's own briefs", () => {
+    const setup = {
+      key: "SF-1",
+      title: "Orders",
+      description: "[replay:review-missing]",
+      criteria: [{ id: "AC1", text: "Totals add up." }],
+      context: [],
+    } as unknown as Parameters<typeof reviewerBrief>[0]["setup"];
+    const review = (history: Parameters<typeof reviewerBrief>[0]["history"]) =>
+      reviewerBrief({
+        definition: coordinatorDefinition,
+        setup,
+        stage: coordinatorDefinition.stages[1]!,
+        taskClass: null,
+        commit: "abc123",
+        folder: "/evidence/review-1",
+        history,
+        snapshot: { stages: [], checks: [], evidence: [], waits: [] },
+        diff: { base: "base1", stat: "1 file changed", patch: "", truncated: false },
+        savedCheck: null,
+        sendBack: null,
+        note: null,
+        instanceNote: null,
+        knowledge: null,
+        learns: false,
+      });
+    const written: Array<string> = [];
+    const write = (path: string) => void written.push(path);
+    const first = scriptedReview(review([]), write);
+    assert.deepEqual(first.missingEvidence, [
+      { criterion: "AC1", what: "A recording of the change." },
+    ]);
+    const again = scriptedReview(
+      review([
+        {
+          stage: "build",
+          kind: "agent",
+          iteration: 1,
+          outcome: "fail",
+          summary: first.summary,
+          findings: [],
+          criteria: [],
+          question: null,
+          threadId: null,
+          requestedRuntimeMode: null,
+          runtimeMode: null,
+          output: null,
+        },
+      ]),
+      write,
+    );
+    assert.deepEqual([first.outcome, again.outcome], ["fail", "pass"]);
+    assert.deepEqual(written, Array(2).fill("/evidence/review-1/review.txt"));
+    const foreman = foremanBrief({
+      definition: coordinatorDefinition,
+      setup,
+      event: { kind: "started" },
+      results: [],
+      answers: [],
+      refused: [],
+      allowed: [{ stage: "specification", skipped: [] }],
+      fallback: "specification",
+      record: {
+        head: null,
+        proof: [],
+        budgets: [],
+        turns: { used: 1, allowed: 30 },
+        evidence: [],
+        review: null,
+        waits: [],
+        behind: new Map(),
+      },
+    });
+    assert.isTrue(isCoordinatorBrief(foreman));
+    assert.equal(scriptedMove(foreman).stage, "specification");
   });
 });
 

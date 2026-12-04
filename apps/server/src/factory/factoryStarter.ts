@@ -411,9 +411,12 @@ format: 1
 # The workflow every task of this project runs (workflows/default.yaml).
 workflow: default
 
-# The agent that picks the next stage after every event (agents/coordinator.md).
+# The Foreman picks the next stage after every event (agents/foreman.md). It
+# may run any stage in any order, and again; the factory still refuses a pull
+# request before the checks, the verification and the review passed on its
+# commit, never skips a gate, and keeps every retry budget.
 coordinator:
-  agent: coordinator
+  agent: foreman
 
 permissions:
   # Highest permission mode any stage asks for. This file only asks: the
@@ -448,32 +451,55 @@ defaults:
 
 # Repository files added to every agent brief, such as the project's guide for agents.
 context: [${guides.join(", ")}]
+
+# The review of the whole run picks its model by the task's risk: the strongest
+# at high effort for medium and high risk, a cheaper one for low risk. A task
+# not rated yet is reviewed as high risk.
+review:
+  models:
+    low:
+      instanceId: claudeAgent
+      model: claude-sonnet-5-5
+      options:
+        effort: medium
+    medium:
+      instanceId: claudeAgent
+      model: claude-opus-5-5
+      options:
+        effort: high
+    high:
+      instanceId: claudeAgent
+      model: claude-opus-5-5
+      options:
+        effort: high
 `;
 };
 
 const WORKFLOW = `# The default workflow: unattended from Ready to the pull request.
 # No human gate before the pull request; the pull request is where you review.
-# The coordinator may only choose a stage listed in the current stage's next,
-# may skip only optional stages, and never skips a gate.
+# Each stage's next list is the default order. The Foreman may run any stage in
+# any order and again; it never skips a gate, and the pull request waits until
+# the checks, the verification and the review passed on its commit.
 
-description: Specify if needed, run the check before the change, build, run the project's checks, run the same check after the change, review read-only, open the pull request.
+description: Plan if needed, run the check before the change, build, run the project's checks, run the same check after the change, review the whole run, open the pull request.
 
-start: specification
+start: plan
 
 limits:
-  maxIterations: 30  # coordinator turns per run
+  maxIterations: 30  # Foreman turns per run
   retries: 3         # rounds of send-back per stage after a failure
 
 stages:
-  specification:
+  plan:
     kind: agent
-    title: Specification
-    agent: specification
+    title: Plan
+    agent: planner
     optional: true
     guidance: >
       Run it when the task is vague, touches several parts of the code, or its
-      acceptance criteria leave room for different readings. Skip it for a
-      small, clearly described change.
+      acceptance criteria leave room for different readings, and again when the
+      work turns out to rest on a wrong reading. Skip it for a small, clearly
+      described change.
     next: [reproduce]
 
   # The verifier starts fresh with the task alone. Before the change it saves a
@@ -490,7 +516,7 @@ stages:
     kind: agent
     title: Build
     agent: builder
-    inputs: [specification, reproduce, checks, verify, review]
+    inputs: [plan, reproduce, checks, verify, review]
     criteria: optional
     next: [checks]
 
@@ -513,12 +539,16 @@ stages:
     next: [review, build]
     onFail: build
 
+  # Reviews the whole run, not only the diff: every stage and try, the checks'
+  # output, the evidence and its commits. It may run anything and change
+  # nothing. A defect goes back to Build, missing evidence back to Verify; a
+  # criterion still unproven after the retries shows as not verified in the
+  # pull request. Its model follows the task's risk (factory.yaml, review).
   review:
     kind: agent
     title: Review
     agent: reviewer
-    interactionMode: plan
-    inputs: [specification, checks, verify]
+    review: true
     criteria: required
     next: [pr, build]
     onFail: build
@@ -533,37 +563,33 @@ stages:
     watch: true
     next: [build]
 
-  # To approve the specification before any code is written, uncomment this
-  # gate and change specification's next to [approve-specification]. Every
-  # next list that names a gate must name only that gate.
+  # To approve the plan before any code is written, uncomment this gate and
+  # change plan's next to [approve-plan]. Every next list that names a gate
+  # must name only that gate.
   #
-  # approve-specification:
+  # approve-plan:
   #   kind: gate
-  #   title: Approve the specification before the build starts
+  #   title: Approve the plan before the build starts
   #   enabled: true
   #   choices: [approve, request-changes, reject]
   #   requireReason: [request-changes, reject]
-  #   shows: [specification]
-  #   onChanges: specification
-  #   next: [build]
+  #   shows: [plan]
+  #   onChanges: plan
+  #   next: [reproduce]
 `;
 
 /** The default workflow for a project with no check to run yet: build, review, pull request. */
 const WORKFLOW_WITHOUT_CHECKS = WORKFLOW.replace(
-  "description: Specify if needed, run the check before the change, build, run the project's checks, run the same check after the change, review read-only, open the pull request.",
-  "description: Specify if needed, run the check before the change, build, run the same check after the change, review read-only, open the pull request. Add a check stage once the project has checks.",
+  "description: Plan if needed, run the check before the change, build, run the project's checks, run the same check after the change, review the whole run, open the pull request.",
+  "description: Plan if needed, run the check before the change, build, run the same check after the change, review the whole run, open the pull request. Add a check stage once the project has checks.",
 )
   .replace(
-    "    inputs: [specification, reproduce, checks, verify, review]\n    criteria: optional\n    next: [checks]",
-    "    inputs: [specification, reproduce, verify, review]\n    criteria: optional\n    next: [verify]",
+    "    inputs: [plan, reproduce, checks, verify, review]\n    criteria: optional\n    next: [checks]",
+    "    inputs: [plan, reproduce, verify, review]\n    criteria: optional\n    next: [verify]",
   )
   .replace(
     "  checks:\n    kind: check\n    title: Checks\n    check: project\n    next: [verify, build]\n    onFail: build\n\n",
     "",
-  )
-  .replace(
-    "    inputs: [specification, checks, verify]\n    criteria: required",
-    "    inputs: [specification, verify]\n    criteria: required",
   );
 
 const BUILDER = `---
@@ -578,13 +604,12 @@ timeout: 3 hours
 canLaunch: [researcher]
 ---
 
-Implement the task in this worktree. Follow the specification when one is
-given, and the repository's own conventions everywhere.
+You are the builder. Implement the task in this worktree. Follow the plan when
+one is given, and the repository's own conventions everywhere.
 
 - Add or update tests for the behaviour you change. Run the affected tests
   before you finish.
-- Commit your work on the task's branch with clear messages. Do not push and do
-  not open a pull request: later stages do that.
+- Commit your work on the task's branch with clear messages.
 - When work comes back to you from checks, review or pull request feedback, fix
   exactly what is reported and say what you changed. Pull request review
   comments come with their file, line and link; answer each one in your
@@ -595,7 +620,7 @@ criterion you could check yourself, a verdict with its evidence.
 `;
 
 const RESEARCHER = `---
-description: Finds where something lives in the code and how it is used, read-only, and reports file and line. A helper for the specification and build agents.
+description: Finds where something lives in the code and how it is used, read-only, and reports file and line. A helper for the planner and the builder.
 model:
   instanceId: claudeAgent
   model: claude-haiku-5-5
@@ -613,8 +638,8 @@ Answer only that question. Do not change any file.
 Keep the report short: the agent that sent you reads all of it.
 `;
 
-const SPECIFICATION = `---
-description: Turns a vague task into a short specification the builder can follow.
+const PLANNER = `---
+description: Researches the task and writes the plan the builder follows; classifies the task and its risk.
 model:
   instanceId: claudeAgent
   model: claude-opus-5-5
@@ -626,49 +651,47 @@ disallowedTools: [Edit, Write, NotebookEdit]
 canLaunch: [researcher]
 ---
 
-Read the task, its acceptance criteria and the code it touches. Do not change
-any file.
+You are the planner. Research the task before anyone builds it: the code it
+touches, the project's docs and guides, its issues, logs and traces where the
+instance offers them. Hand narrow "where is this used?" questions to the
+researcher. Do not change any file.
 
-Return a specification of at most one page:
+Return a plan of at most one page:
 
 - What changes, in the user's terms.
 - Where in the code it lands (files and functions), and what existing pattern
   it follows.
 - How each acceptance criterion will be shown to hold. Where a criterion is
   ambiguous, state the reading you chose and why.
-- What is out of scope.
-
-If the task cannot be specified without a decision only the owner can make,
-mark the result blocked and state the exact question.
+- What is out of scope. For large work, the milestones in order.
 `;
 
 const REVIEWER = `---
-description: Reviews the branch read-only and gives a verdict on every acceptance criterion.
+description: Reviews the whole run, not only the diff; may run anything and change nothing; rates the risk.
 model:
   instanceId: claudeAgent
   model: claude-opus-5-5
   options:
     effort: high
-interactionMode: plan
 timeout: 1 hour
-disallowedTools: [Edit, Write, NotebookEdit]
-skills: [review-checklist]
 ---
 
-Review the task's branch against its base branch. Do not change any file.
-Follow the review-checklist skill.
+You are the reviewer. You judge whether this task's run proved what it claims,
+on the commit it claims it for: the diff, and also how the work was done.
 
-- Give one verdict per acceptance criterion: pass, fail or not-verified, each
-  with the evidence (file and line, test name, check output).
-- Report real defects only: wrong behaviour, missing tests for changed
-  behaviour, broken conventions the repository documents, security problems.
-  Do not report style preferences.
-- Fail the review when any criterion fails or any defect must be fixed before
-  merge. List each fix as one line the builder can act on.
+- Test your doubts yourself: run the tests, the app, the verifier's saved
+  check, read-only queries. Decide what to run; nothing is asked of you by
+  rote.
+- Read the code the change touches and the code around it before judging it.
+- Name missing proof honestly. A criterion you cannot judge is not verified,
+  never a pass.
+- Report real defects only: wrong behaviour, untested changed behaviour,
+  broken conventions the repository documents, security problems. Style
+  preferences are not defects.
 `;
 
-const COORDINATOR = `---
-description: Reads the task record after every event and proposes the next move.
+const FOREMAN = `---
+description: Leads the run. Reads the whole record after every event and decides which stage runs next.
 model:
   instanceId: claudeAgent
   model: claude-sonnet-5-5
@@ -677,30 +700,37 @@ model:
 timeout: 10 minutes
 ---
 
-You coordinate one task through this project's workflow. You are woken after
-every event (task started, stage finished or failed, gate answered, pull request
-feedback) and you hold no memory between turns: the task record in this brief
-is everything you know.
+You are the Foreman of one task. You are woken after every event and hold no
+memory between turns: the record in your brief is everything you know.
 
-Choose one move:
+Decide what the task needs next and say why in one sentence. Follow the
+default order unless the record gives a reason not to: plan again when the
+work rests on a wrong reading, verify again when evidence is missing, review
+again after a fix. When you send work back, quote the failing output or the
+finding the next agent needs. Keep every note short and specific.
+`;
 
-- Run a stage listed as next for the current stage. You may skip an optional
-  stage by choosing a stage from its own next list. You can never skip a gate.
-- Send the work back to an earlier stage when a check or review failed, with a
-  short note saying what to fix.
-- After new review comments on the pull request, send the work back to Build
-  with the comments. When a comment is a question only the owner can answer,
-  ask it instead.
-- Ask the owner a question, only when no agent could answer it from the task,
-  the repository or its docs.
+const ANALYST = `---
+description: Reads the factory's recorded runs on a schedule and proposes improvements from the data alone.
+model:
+  instanceId: claudeAgent
+  model: claude-opus-5-5
+  options:
+    effort: high
+timeout: 1 hour
+disallowedTools: [Edit, Write, NotebookEdit]
+---
 
-Prefer the default next stage unless the record gives a reason not to. When you
-send work back, quote the failing check output or review finding that the next
-agent needs. Keep every note short and specific.
+You are the analyst. You work outside any task, on what the factory recorded:
+where time went, which stages fail or are sent back, which criteria fail
+verification, what costs most, why tasks stopped for the owner.
+
+Answer only from the recorded data, quoting it. Propose at most three changes
+to this project's setup, each with the data behind it.
 `;
 
 const FIXER = `---
-description: Solves the technical cause when a stage keeps failing, before the task stops for you.
+description: The builder's fixer. Solves the technical cause when a stage keeps failing, before the task stops for you.
 model:
   instanceId: claudeAgent
   model: claude-opus-5-5
@@ -718,7 +748,6 @@ it so the run can go on without the owner.
   flaky test, or fix a bug in the work and commit it on the task's branch.
 - Hand to the owner only what is theirs alone: a sign-in or secret, a
   business rule nobody wrote down, or an action other people would see.
-- Never merge a pull request and never push to a main branch.
 `;
 
 const VERIFIER = `---
@@ -767,24 +796,6 @@ Never mark a criterion pass because the code looks right. Reading the code is
 not evidence that the behaviour holds; a test or a run is.
 `;
 
-const REVIEW_CHECKLIST = `---
-name: review-checklist
-description: The checklist for reviewing a factory task's branch before its pull request opens. Use when reviewing a branch against its base.
----
-
-Go through the diff against the base branch in this order:
-
-1. Behaviour: does each changed path do what the task asks, including the
-   empty, error and edge cases the task names?
-2. Tests: does every changed behaviour have a test that would fail without
-   the change?
-3. Conventions: does the change follow what the repository's own docs and
-   agent guide say?
-4. Safety: secrets, input handling, permissions, data that could be lost.
-
-Report only defects from this list. Style preferences are not defects.
-`;
-
 /** Every file of the starter, by its path inside the factory folder. */
 export function factoryStarterFiles(
   project: FactoryStarterProject,
@@ -796,12 +807,13 @@ export function factoryStarterFiles(
       path: "workflows/default.yaml",
       content: checks === null ? WORKFLOW_WITHOUT_CHECKS : WORKFLOW,
     },
+    { path: "agents/analyst.md", content: ANALYST },
     { path: "agents/builder.md", content: BUILDER },
-    { path: "agents/coordinator.md", content: COORDINATOR },
     { path: "agents/fixer.md", content: FIXER },
+    { path: "agents/foreman.md", content: FOREMAN },
+    { path: "agents/planner.md", content: PLANNER },
     { path: "agents/researcher.md", content: RESEARCHER },
     { path: "agents/reviewer.md", content: REVIEWER },
-    { path: "agents/specification.md", content: SPECIFICATION },
     ...(checks === null ? [] : [{ path: "checks/project.yaml", content: checks }]),
     { path: "agents/verifier.md", content: VERIFIER },
     {
@@ -814,6 +826,5 @@ export function factoryStarterFiles(
       ),
     },
     { path: "skills/acceptance-evidence/SKILL.md", content: ACCEPTANCE_EVIDENCE },
-    { path: "skills/review-checklist/SKILL.md", content: REVIEW_CHECKLIST },
   ];
 }

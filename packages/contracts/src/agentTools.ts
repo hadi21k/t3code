@@ -162,6 +162,8 @@ export const AgentProfile = Schema.Struct({
   maxHelpers: Schema.optional(Schema.Int.check(Schema.isBetween({ minimum: 1, maximum: 8 }))),
   /** Shell commands that merge a pull request or push to a main branch are refused. */
   refuseMerges: Schema.optional(Schema.Boolean),
+  /** File edits and commands that change the repository's history are refused; commands still run. */
+  refuseWrites: Schema.optional(Schema.Boolean),
 });
 export type AgentProfile = typeof AgentProfile.Type;
 
