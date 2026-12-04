@@ -19,6 +19,8 @@ describe("a benchmark task's home and environment", () => {
         "\tpath = ~/.gitconfig-secrets",
         "[safe]",
         "\tdirectory = *",
+        '[credential "https://x\\"y"]',
+        "\tusername = leaked",
       ].join("\n"),
     );
     assert.include(kept, "name = Factory");
@@ -26,6 +28,7 @@ describe("a benchmark task's home and environment", () => {
     assert.notInclude(kept, "secret");
     assert.notInclude(kept, "helper");
     assert.notInclude(kept, "include");
+    assert.notInclude(kept, "leaked");
   });
 
   it("drops the MCP servers Claude's user file lists, globally and per project", () => {
@@ -50,13 +53,23 @@ describe("a benchmark task's home and environment", () => {
       GIT_CONFIG_PARAMETERS: "'http.extraHeader=x'",
       OAUTH_TOKEN: "x",
       HOME: "/data/home",
+      CLAUDE_CODE_OAUTH_TOKEN: "keep",
+      ANTHROPIC_AUTH_TOKEN: "keep",
+      AWS_SESSION_TOKEN: "keep",
+      NPM_TOKEN: "keep",
     });
     assert.equal(env.GITLAB_ACCESS_TOKEN, "");
     assert.equal(env.MY_DEPLOY_PAT, "");
+    assert.equal(env.GH_TOKEN, "");
     assert.equal(env.GIT_CONFIG_PARAMETERS, "");
     assert.equal(env.OAUTH_TOKEN, "");
     assert.isUndefined(env.PATH);
     assert.isUndefined(env.HOME);
+    // Claude's, the cloud's and the project's own keys are not a forge's: the run needs them.
+    assert.isUndefined(env.CLAUDE_CODE_OAUTH_TOKEN);
+    assert.isUndefined(env.ANTHROPIC_AUTH_TOKEN);
+    assert.isUndefined(env.AWS_SESSION_TOKEN);
+    assert.isUndefined(env.NPM_TOKEN);
     assert.equal(env.GIT_TERMINAL_PROMPT, "0");
   });
 });

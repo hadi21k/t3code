@@ -52,8 +52,6 @@ const homeConfig = Config.String("HOME").pipe(Config.withDefault("/data/home"));
 
 /** What a task's own home gets from the server's: its logins and config, never its Claude folder. */
 const HOME_COPIES = [".gitconfig", ".config/git", ".config/gh", ".ssh", ".claude.json"];
-/** A benchmark's run gets every sign-in name of the server's environment blanked (D44). */
-const LOCAL_TASK_ENV = localTaskEnv(process.env);
 /** Parts of the shared Claude folder every session obeys or runs: read-only in a task. */
 const CLAUDE_READ_ONLY = [
   "plugins",
@@ -586,10 +584,8 @@ export const layer = Layer.effect(
       wanted.set(input.taskId, input);
       const entry = {
         container: containerNameOf(input.taskId),
-        env: {
-          ...proxyEnvironment(port, token),
-          ...(input.local === true ? LOCAL_TASK_ENV : {}),
-        },
+        env: proxyEnvironment(port, token),
+        local: input.local === true,
         ensure: ensure(input.taskId),
       };
       yield* registry.register(input.worktree, entry);
@@ -629,7 +625,7 @@ export const layer = Layer.effect(
             container: entry.container,
             cwd: input.cwd,
             env: input.env,
-            extra: entry.env,
+            extra: entry.local ? { ...localTaskEnv(input.env), ...entry.env } : entry.env,
             token,
             command: "sh",
             args: ["-c", input.command],

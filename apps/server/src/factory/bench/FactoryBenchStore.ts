@@ -101,6 +101,8 @@ export class FactoryBenchStore extends Context.Service<
       benchId: string,
       input: { readonly candidate: FactoryBenchCandidate; readonly cases: ReadonlyArray<string> },
     ) => Op<boolean>;
+    /** A run whose start or measure failed: it counts against its side as a failed run. */
+    readonly markFailed: (attemptId: string) => Op<void>;
     /** Ends a benchmark by the owner's decision: the runs not started yet are left out. */
     readonly cancel: (benchId: string) => Op<void>;
     // The benchmark's workflow, one step each.
@@ -589,6 +591,8 @@ const make = Effect.gen(function* () {
     if (folder !== undefined && folder.length > 0) {
       yield* git(root, ["worktree", "remove", "--force", folder]);
     }
+    const exists = yield* git(root, ["rev-parse", "--verify", "--quiet", `refs/heads/${branch}`]);
+    if (exists === null) return;
     const removed = yield* git(root, ["branch", "-D", branch]);
     if (removed === null) {
       yield* Effect.logWarning("A benchmark run's branch could not be removed", {
@@ -891,10 +895,21 @@ const make = Effect.gen(function* () {
             (row) =>
               row !== null &&
               row.candidate_json === jsonText(input.candidate) &&
-              parse<ReadonlyArray<string>>(row.cases_json, []).join("\n") ===
-                input.cases.join("\n"),
+              parse<ReadonlyArray<string>>(row.cases_json, []).every((caseId) =>
+                input.cases.includes(caseId),
+              ),
           ),
         ),
+      );
+    }),
+
+    markFailed: Effect.fn("FactoryBenchStore.markFailed")(function* (attemptId) {
+      return yield* db(
+        "record a failed benchmark run",
+        sql`
+          UPDATE factory_bench_attempts SET status = 'failed', reason = 'error'
+          WHERE attempt_id = ${attemptId} AND status IN ('waiting', 'running')
+        `,
       );
     }),
 

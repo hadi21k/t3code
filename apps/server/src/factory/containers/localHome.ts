@@ -12,8 +12,10 @@ export const localGitConfig = (text: string): string => {
   const kept: Array<string> = [];
   let keep = false;
   for (const line of text.split("\n")) {
-    const header = /^\s*\[\s*([A-Za-z0-9.-]+)(?:\s+"[^"]*")?\s*\]/.exec(line);
-    if (header !== null) keep = KEPT_GIT_SECTIONS.has(header[1]!.toLowerCase());
+    if (/^\s*\[/.test(line)) {
+      const header = /^\s*\[\s*([A-Za-z0-9-]+)(?:\s+"[^"\\]*")?\s*\]/.exec(line);
+      keep = header !== null && KEPT_GIT_SECTIONS.has(header[1]!.toLowerCase());
+    }
     // `include` and `includeIf` sections could pull credentials in from another file.
     if (keep) kept.push(line);
   }
@@ -52,25 +54,31 @@ export const localClaudeJson = (text: string): string => {
 /** Files of `.config/git` that only shape git's output, never sign it in. */
 export const LOCAL_GIT_CONFIG_FILES = ["ignore", "attributes"];
 
-/** Environment names that may carry a sign-in, blanked for such a task whatever the server holds. */
-const SECRET_NAME =
-  /TOKEN|SECRET|PASSWORD|PASSWD|CREDENTIAL|_PAT$|^GIT_CONFIG_|^GITLAB_|^GH_|^GITHUB_|^GLAB_|^OAUTH_|^SSH_AUTH_SOCK$/i;
+/**
+ * Environment names that sign in to a forge or carry git config, blanked for such a task whatever
+ * the process holds. Claude's and cloud providers' own sign-ins are left alone: the agent needs them.
+ */
+const FORGE_NAME =
+  /^(GH|GITHUB|GITLAB|GLAB|GITEA|BITBUCKET|HUB)_|^GIT_CONFIG_(KEY|VALUE)_|^GIT_CONFIG_PARAMETERS$|_PAT$|^OAUTH_TOKEN$|^SSH_AUTH_SOCK$|^GIT_CREDENTIAL/i;
 
 /**
- * The environment such a task's processes get on top of the server's: every name that may carry
- * a sign-in blanked, and git and ssh told never to prompt.
+ * The environment such a task's process gets on top of its own: every forge sign-in name it holds
+ * blanked, and git and ssh told never to prompt.
  */
 export const localTaskEnv = (
   serverEnv: Readonly<Record<string, string | undefined>>,
 ): Readonly<Record<string, string>> => ({
   ...Object.fromEntries(
     Object.keys(serverEnv)
-      .filter((name) => SECRET_NAME.test(name))
+      .filter((name) => FORGE_NAME.test(name))
       .map((name) => [name, ""]),
   ),
   GH_TOKEN: "",
   GITHUB_TOKEN: "",
+  GH_ENTERPRISE_TOKEN: "",
   GITLAB_TOKEN: "",
+  GLAB_TOKEN: "",
+  GIT_CONFIG_COUNT: "0",
   GH_CONFIG_DIR: "/nonexistent",
   GIT_TERMINAL_PROMPT: "0",
   GIT_ASKPASS: "/bin/false",
