@@ -1178,9 +1178,14 @@ export const factoryTask = (
               classify: verifies && pos.taskClass === null,
               facts: foreman,
             });
-    const brief = briefFor(continuing !== undefined);
+    // A task of an objective reads the objective's shared context first, once per thread (D47).
+    const withObjective = (text: string, onThread: boolean) =>
+      onThread || launch.objective === undefined || launch.objective === null
+        ? text
+        : `${launch.objective}\n${text}`;
+    const brief = withObjective(briefFor(continuing !== undefined), continuing !== undefined);
     // A new thread, when the stage's own one is dropped, needs the whole task again.
-    const newThreadBrief = continuing === undefined ? brief : briefFor(false);
+    const newThreadBrief = continuing === undefined ? brief : withObjective(briefFor(false), false);
     pos.note = null;
     // The schemas share the fields a stage record reads; the verifier's and the review's extras
     // are read below.

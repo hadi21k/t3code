@@ -2481,6 +2481,8 @@ export const layerWsRpc = (
         [FACTORY_WS_METHODS.taskResume]: (input) => factory.resumeTask(input, factorySession),
         [FACTORY_WS_METHODS.approvalAnswer]: (input) => factory.answer(input, factorySession),
         [FACTORY_WS_METHODS.taskChanges]: (input) => factory.taskChanges(input),
+        [FACTORY_WS_METHODS.objectiveCommand]: (input) =>
+          factory.objectiveCommand(input, factorySession),
         [WS_METHODS.scheduledTasksSubscribe]: (_input) =>
           scheduledTasks.subscribeList().pipe(Stream.map(withVisibleWebhookUrls)),
         [WS_METHODS.scheduledTasksUpsert]: (input) => scheduledTasks.upsert(input),
