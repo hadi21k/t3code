@@ -1370,3 +1370,28 @@ it.effect("version 4 runs neither receive nor save knowledge instructions", () =
     }),
   ),
 );
+
+it.effect(
+  "a task of an objective reads the objective's shared context first, once per thread",
+  () =>
+    run(
+      Effect.gen(function* () {
+        const objective = "## Objective: Orders export\n\nGoal:\nOwners export their orders.\n";
+        const harness = yield* setup(DEFAULT_SETUP, { agents: {}, checks: [], objective });
+        harness.approvedCommands.hash = harness.definition.commandsHash;
+        yield* harness.boot(
+          Effect.gen(function* () {
+            const runId = yield* harness.startTask;
+            yield* harness.waiting(runId, "sleep pr:wait:1:1");
+            const stages = harness.agents.started.filter((start) => start.key.includes("/stage:"));
+            assert.isAbove(stages.length, 1);
+            for (const start of stages) assert.isTrue(start.prompt.startsWith(objective));
+            const coordinator = harness.agents.started.filter((start) =>
+              start.key.includes("/coordinator:"),
+            );
+            for (const start of coordinator) assert.notInclude(start.prompt, "## Objective:");
+          }),
+        );
+      }),
+    ),
+);

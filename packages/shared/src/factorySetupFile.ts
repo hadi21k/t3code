@@ -36,6 +36,9 @@ export interface FactoryProjectDraft {
   readonly maxRuntimeMode: string;
   readonly autoStart: boolean;
   readonly backlogToReady: boolean;
+  /** An objective's checkpoints (D47); on unless the setup turns one off. */
+  readonly approveBreakdown: boolean;
+  readonly milestoneReview: boolean;
   readonly model: { readonly instanceId: string; readonly model: string } | null;
   readonly timeout: string;
   readonly skills: ReadonlyArray<string>;
@@ -45,6 +48,7 @@ export function readFactoryProject(content: string): FactoryProjectDraft {
   const fields = fieldsOf(content);
   const permissions = isObj(fields.permissions) ? fields.permissions : {};
   const runs = isObj(fields.runs) ? fields.runs : {};
+  const objectives = isObj(fields.objectives) ? fields.objectives : {};
   const defaults = isObj(fields.defaults) ? fields.defaults : {};
   const model = isObj(defaults.model) ? defaults.model : null;
   return {
@@ -53,6 +57,8 @@ export function readFactoryProject(content: string): FactoryProjectDraft {
     maxRuntimeMode: text(permissions.maxRuntimeMode),
     autoStart: runs.autoStart !== false,
     backlogToReady: runs.backlogToReady === true,
+    approveBreakdown: objectives.approveBreakdown !== false,
+    milestoneReview: objectives.milestoneReview !== false,
     model: model === null ? null : { instanceId: text(model.instanceId), model: text(model.model) },
     timeout: text(defaults.timeout),
     skills: names(defaults.skills),

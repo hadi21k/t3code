@@ -113,6 +113,7 @@ function setup(
   state.board = {
     project: { ...project, definition: { ...project.definition, problems } },
     cards,
+    objectives: [],
     lastSequence: 1,
     live: true,
   };

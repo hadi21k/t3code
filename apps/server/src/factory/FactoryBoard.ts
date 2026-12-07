@@ -2,6 +2,7 @@ import {
   type FactoryBoardCounts,
   type FactoryBoardStreamItem,
   type FactoryCard,
+  type FactoryObjective,
   FactoryRequestError,
   type FactoryTaskStreamItem,
   type ProjectId,
@@ -28,10 +29,14 @@ import {
 import * as FactoryDefinitions from "./FactoryDefinitions.ts";
 import * as FactoryStore from "./FactoryStore.ts";
 import * as FactoryRunView from "./run/FactoryRunView.ts";
+import { objectiveViewsOf } from "./objectives/objectiveRecord.ts";
+import { ObjectiveStore } from "./objectives/ObjectiveStore.ts";
 import { OWNER_ASK_EVENTS, ownerStopsOf } from "./run/runView.ts";
 
 /** The window of the board's owner-stop count (D39). */
 export const OWNER_STOP_DAYS = 30;
+/** What the board last sent of the objectives, to send them again only when they changed. */
+const signatureOf = (value: unknown): string => JSON.stringify(value) ?? "";
 /** Past this many missed events a board gets a fresh snapshot instead of a replay. */
 const REPLAY_LIMIT = 500;
 
@@ -86,6 +91,9 @@ const make = Effect.gen(function* () {
   const store = yield* FactoryStore.FactoryStore;
   const definitions = yield* FactoryDefinitions.FactoryDefinitions;
   const runView = yield* Effect.serviceOption(FactoryRunView.FactoryRunView);
+  const objectiveStore = yield* ObjectiveStore;
+  const objectivesOf = (projectId: ProjectId) =>
+    objectiveViewsOf({ objectives: objectiveStore, store }, projectId);
   const cardOf = (task: FactoryStore.FactoryTaskRow, prefix: string) =>
     Option.match(runView, {
       onNone: () => Effect.succeed(factoryCardOf(task, prefix)),
@@ -145,6 +153,13 @@ const make = Effect.gen(function* () {
         const header = yield* projectState(context);
         const high = yield* store.highWater({ projectId });
         const lastSent = yield* Ref.make(high);
+        const objectives = yield* objectivesOf(projectId);
+        // Sent again only when they changed: a run's every event wakes the board.
+        const lastObjectives = yield* Ref.make(signatureOf(objectives));
+        /** Of each objective's task, what its objective shows of it; most run events change none. */
+        const shownOf = (card: FactoryCard) =>
+          `${card.column}|${card.pullRequest?.state ?? ""}|${card.pullRequest?.number ?? ""}`;
+        const lastShown = yield* Ref.make(new Map<string, string>());
 
         const cardsFor = Effect.fn("FactoryBoard.cards")(function* () {
           const [tasks, project] = yield* Effect.all([
@@ -194,6 +209,7 @@ const make = Effect.gen(function* () {
               project: header.state,
               cards,
               counts: factoryBoardCounts(cards),
+              objectives,
             },
             { kind: "synchronized" },
           ];
@@ -201,7 +217,7 @@ const make = Effect.gen(function* () {
           const { items } = yield* changedCards(afterSequence, REPLAY_LIMIT);
           initial = [
             ...items,
-            { kind: "project.updated", project: header.state },
+            { kind: "project.updated", project: header.state, objectives },
             { kind: "synchronized" },
           ];
         }
@@ -218,9 +234,38 @@ const make = Effect.gen(function* () {
               const finished = changed.items.some(
                 (item) => item.kind === "card.upserted" && item.card.column === "done",
               );
-              if (wakeUp.taskId === null || finished) {
+              // Objectives are read again only when the change could touch one: a project-level
+              // change, or a card of an objective's task.
+              const shown = new Map(yield* Ref.get(lastShown));
+              let touchesObjective = wakeUp.taskId === null;
+              for (const item of changed.items) {
+                if (item.kind === "card.removed") {
+                  touchesObjective ||= shown.delete(item.taskId);
+                } else if (item.kind === "card.upserted" && item.card.objective !== undefined) {
+                  const now = shownOf(item.card);
+                  if (shown.get(item.card.taskId) !== now) {
+                    shown.set(item.card.taskId, now);
+                    touchesObjective = true;
+                  }
+                }
+              }
+              yield* Ref.set(lastShown, shown);
+              let objectives: ReadonlyArray<FactoryObjective> | undefined;
+              if (touchesObjective) {
+                const now = yield* objectivesOf(projectId);
+                const text = signatureOf(now);
+                if (text !== (yield* Ref.get(lastObjectives))) {
+                  yield* Ref.set(lastObjectives, text);
+                  objectives = now;
+                }
+              }
+              if (wakeUp.taskId === null || finished || objectives !== undefined) {
                 const project = yield* projectState(context);
-                items.push({ kind: "project.updated", project: project.state });
+                items.push({
+                  kind: "project.updated",
+                  project: project.state,
+                  ...(objectives === undefined ? {} : { objectives }),
+                });
               }
               items.push(...changed.items);
               return items;

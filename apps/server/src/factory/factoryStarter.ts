@@ -431,6 +431,13 @@ runs:
   autoStart: true        # tasks in Ready start on their own
   backlogToReady: false  # new tasks wait in Backlog until moved
 
+# An objective is broken into tasks of one pull request each, which run in
+# dependency order. These checkpoints stop it for you; turn one off to let the
+# factory go on alone. Stops only you can answer happen either way.
+objectives:
+  approveBreakdown: true  # approve the breakdown before any of its tasks starts
+  milestoneReview: true   # review each milestone's demo: go on, adjust or stop
+
 defaults:
   model:
     instanceId: claudeAgent

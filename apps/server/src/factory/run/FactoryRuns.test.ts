@@ -27,6 +27,7 @@ import * as FactoryRunStore from "./FactoryRunStore.ts";
 import * as FactoryRuns from "./FactoryRuns.ts";
 import { holdsSlot } from "./FactoryRuns.ts";
 import * as FactoryRunView from "./FactoryRunView.ts";
+import * as ObjectiveStore from "../objectives/ObjectiveStore.ts";
 
 const encoder = new TextEncoder();
 const AT = "2026-01-01T00:00:00.000Z";
@@ -54,7 +55,7 @@ const setup = Effect.fn("setup")(function* () {
   const path = yield* Path.Path;
   const home = yield* fileSystem.makeTempDirectoryScoped({ prefix: "t3-factory-runs-" });
   const database = NodeSqliteClient.layer({ filename: path.join(home, "state.sqlite") });
-  const stores = FactoryRunStore.layer.pipe(
+  const stores = Layer.merge(FactoryRunStore.layer, ObjectiveStore.layer).pipe(
     Layer.provideMerge(FactoryStore.layer),
     Layer.provideMerge(database),
   );

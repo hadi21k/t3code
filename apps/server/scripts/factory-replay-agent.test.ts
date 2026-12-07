@@ -3,9 +3,12 @@ import { assert, describe, it } from "@effect/vitest";
 import { fixerBrief, reviewerBrief, verifierBrief } from "../src/factory/run/brief.ts";
 import { coordinatorBrief, foremanBrief } from "../src/factory/run/coordinator.ts";
 import { freezeDefinition } from "../src/factory/run/frozen.ts";
+import { plannerBrief } from "../src/factory/objectives/objectiveLogic.ts";
 import {
+  isBreakdownBrief,
   isCoordinatorBrief,
   isFixerBrief,
+  scriptedBreakdown,
   scriptedFix,
   scriptedMove,
   scriptedResult,
@@ -294,5 +297,41 @@ describe("a stage unsure what to do (D39)", () => {
       scriptedResult("[replay:blocked] You are the Build stage").ownerReason,
       "business-rule",
     );
+  });
+});
+
+describe("objective breakdowns", () => {
+  const brief = (goal: string, finished: ReadonlyArray<{ title: string; summary: string }> = []) =>
+    plannerBrief({
+      title: "Orders export",
+      goal,
+      criteria: [],
+      baseBranch: "main",
+      note: null,
+      finished,
+      replaced: [],
+      knowledge: null,
+      context: [],
+    });
+
+  it("answers the server's own Planner brief with two independent tasks and one that waits", () => {
+    const text = brief("Owners export their orders.");
+    assert.isTrue(isBreakdownBrief(text));
+    const breakdown = scriptedBreakdown(text);
+    assert.deepStrictEqual(
+      breakdown.tasks.map((task) => [task.ref, task.blockedBy, task.milestone]),
+      [
+        ["t1", [], 0],
+        ["t2", [], 0],
+        ["t3", ["t1"], 1],
+      ],
+    );
+    assert.include(breakdown.tasks[0]!.title, "Orders export");
+  });
+
+  it("breaks the work left into one task after a milestone was adjusted", () => {
+    const text = brief("Owners export their orders.", [{ title: "First", summary: "Done." }]);
+    assert.isTrue(isBreakdownBrief(text));
+    assert.strictEqual(scriptedBreakdown(text).tasks.length, 1);
   });
 });
