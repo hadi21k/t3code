@@ -58,6 +58,7 @@ import {
 } from "./FactoryStepPort.ts";
 import { commitIdentityCommands, identityToSet } from "./commitIdentity.ts";
 import { factoryTask } from "./factoryTask.ts";
+import { revertBodyOf } from "./mergePolicy.ts";
 import { applyRunOverrides, filesOf, freezeDefinition, storeFiles } from "./frozen.ts";
 import type { RunOverrides } from "./FactoryStepPort.ts";
 import { factoryDeniedToolNames } from "./t3ToolPolicy.ts";
@@ -755,7 +756,7 @@ export const setup = Effect.fn("setup")(function* (files: Record<string, string>
             state: forge.baseCi[commit] ?? "none",
             names: forge.baseCi[commit] === "failed" ? ["build"] : [],
           })),
-        revert: (_p, pullRequest) =>
+        revert: (_p, pullRequest, why) =>
           Effect.sync((): PullRequestOpened => {
             const found = forge.pullRequests.find((pr) => pr.url === pullRequest.url)!;
             const number = forge.pullRequests.length + 7;
@@ -767,7 +768,7 @@ export const setup = Effect.fn("setup")(function* (files: Record<string, string>
               pushes: 1,
               comments: [],
               actions: [`open:Revert #${found.number}`],
-              body: `Reverts #${found.number}`,
+              body: revertBodyOf(found.number, why),
               reverts: found.number,
             });
             return { number, url, commit: null, pushed: true };

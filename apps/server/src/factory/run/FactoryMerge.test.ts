@@ -231,6 +231,12 @@ it.effect(
             assert.strictEqual(revert.reverts, 7);
             assert.deepStrictEqual(revert.actions, ["open:Revert #7", "merge"]);
             assert.strictEqual(revert.state, "merged");
+            // The revert says why, for anyone reading it on the forge.
+            assert.include(
+              revert.body,
+              "The base branch's CI failed on the merge commit of #7 (build).",
+            );
+            assert.include(revert.body, "merges this revert at once");
             assert.deepInclude((yield* ofKind("merge.reverted"))[0], {
               number: 7,
               revert: 8,
@@ -269,6 +275,7 @@ it.effect(
             const revert = harness.forge.pullRequests[1]!;
             assert.strictEqual(revert.state, "open");
             assert.deepStrictEqual(revert.actions, ["open:Revert #7"]);
+            assert.include(revert.body, "leaves the merge to the owner");
             assert.deepInclude((yield* ofKind("merge.revert.proposed"))[0], {
               revert: 8,
               cause: "checks",

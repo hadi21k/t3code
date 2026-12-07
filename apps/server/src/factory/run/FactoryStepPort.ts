@@ -78,6 +78,14 @@ export interface RunSetup {
   readonly reverted?: RevertedMerge | null;
 }
 
+/** How the base branch broke after a merge (D48). */
+export interface RevertReason {
+  readonly cause: "ci" | "checks";
+  readonly names: ReadonlyArray<string>;
+  /** The factory made the merge, so it merges the revert too; else the owner decides. */
+  readonly by: "factory" | "owner";
+}
+
 /** A merge the factory reverted because the base branch broke after it. */
 export interface RevertedMerge {
   readonly number: number;
@@ -598,10 +606,11 @@ export class FactoryStepPort extends Context.Service<
       baseBranch: string,
       commit: string,
     ) => Op<BaselineRun>;
-    /** Opens the pull request that reverts a merged one; it is not merged here. */
+    /** Opens the pull request that reverts a merged one, saying why; it is not merged here. */
     readonly revert: (
       p: FactoryRunPayload,
       pullRequest: PullRequestOpened,
+      why: RevertReason,
     ) => Op<PullRequestOpened>;
   }
 >()("t3/factory/run/FactoryStepPort") {}

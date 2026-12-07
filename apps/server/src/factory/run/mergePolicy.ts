@@ -7,7 +7,7 @@ import type {
   FactoryRisk,
 } from "@t3tools/contracts";
 
-import type { MergePolicy, PullRequestStanding } from "./FactoryStepPort.ts";
+import type { MergePolicy, PullRequestStanding, RevertReason } from "./FactoryStepPort.ts";
 
 /** What the run knows of its own proof when the pull request is read (D41, D42). */
 export interface MergeEvidence {
@@ -192,6 +192,21 @@ export function readinessSectionOf(readiness: FactoryMergeReadiness): ReadonlyAr
     ...(readiness.commit === null ? [] : ["", `Checked on \`${readiness.commit.slice(0, 12)}\`.`]),
     "",
   ];
+}
+
+/** The revert pull request's description: why the factory opened it (D48). */
+export function revertBodyOf(number: number, why: RevertReason): string {
+  const names = why.names.length === 0 ? "" : ` (${why.names.join(", ")})`;
+  return [
+    `Reverts #${number}.`,
+    "",
+    why.cause === "ci"
+      ? `The base branch's CI failed on the merge commit of #${number}${names}.`
+      : `The project's checks failed on the base branch at the merge commit of #${number}${names}.`,
+    why.by === "factory"
+      ? `The Software Factory merged #${number} under the project's merge level, so it merges this revert at once and puts the task back to rework.`
+      : `#${number} was merged by the owner, so the Software Factory proposes this revert and leaves the merge to the owner.`,
+  ].join("\n");
 }
 
 /** The events a project's merge record counts, oldest first. */

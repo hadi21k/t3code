@@ -1989,7 +1989,7 @@ export const factoryTask = (
     const revert = yield* step(
       "merge:revert",
       { returns: json<PullRequestOpened>() },
-      port_.revert(p, opened),
+      port_.revert(p, opened, { ...broke, by }),
     );
     if (by === "owner") {
       yield* event(p, runId, "ev:merge:revert-proposed", {

@@ -1271,21 +1271,22 @@ export const layer = Layer.effect(
         },
       ),
       mergePolicy: Effect.fn("FactoryStepPort.mergePolicy")(function* (p) {
+        const projectId = ProjectId.make(p.projectId);
         const project = yield* store
-          .getProject(ProjectId.make(p.projectId))
+          .getProject(projectId)
           .pipe(Effect.mapError(failed("read the project")));
-        const hash = Option.match(project, {
-          onNone: () => null,
-          onSome: (row) => (row.enabled ? row.currentDefinitionHash : null),
-        });
-        if (hash === null) return readFactoryMerge(null);
-        const stored = yield* runs
-          .definitionFiles(ProjectId.make(p.projectId), hash)
+        if (Option.isNone(project) || !project.value.enabled) return readFactoryMerge(null);
+        // The version in use now, which no task may have started under yet: never the pinned one.
+        const current = yield* store
+          .currentSetup(projectId)
           .pipe(Effect.mapError(failed("read the setup")));
-        const file = Option.match(stored, {
-          onNone: () => undefined,
-          onSome: (files) => filesOf(files).find((entry) => entry.path === FACTORY_PROJECT_PATH),
-        });
+        if (Option.isNone(current)) return readFactoryMerge(null);
+        const files = yield* store
+          .setupFiles(projectId, current.value.filesHash)
+          .pipe(Effect.mapError(failed("read the setup")));
+        const file = Option.getOrUndefined(files)?.find(
+          (entry) => entry.path === FACTORY_PROJECT_PATH,
+        );
         return readFactoryMerge(file === undefined ? null : new TextDecoder().decode(file.bytes));
       }),
       standing: Effect.fn("FactoryStepPort.standing")(function* (p, pullRequest) {
@@ -1303,8 +1304,8 @@ export const layer = Layer.effect(
       baseCi: Effect.fn("FactoryStepPort.baseCi")(function* (p, pullRequest, commit) {
         return yield* forge.ci(ProjectId.make(p.projectId), pullRequest, commit);
       }),
-      revert: Effect.fn("FactoryStepPort.revert")(function* (p, pullRequest) {
-        return yield* forge.revert(ProjectId.make(p.projectId), pullRequest);
+      revert: Effect.fn("FactoryStepPort.revert")(function* (p, pullRequest, why) {
+        return yield* forge.revert(ProjectId.make(p.projectId), pullRequest, why);
       }),
     });
   }),

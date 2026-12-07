@@ -23,8 +23,10 @@ import {
   type PullRequestLook,
   type PullRequestOpened,
   type PullRequestStanding,
+  type RevertReason,
   type ReviewComment,
 } from "./FactoryStepPort.ts";
+import { revertBodyOf } from "./mergePolicy.ts";
 
 export interface OpenInput {
   readonly projectId: ProjectId;
@@ -88,6 +90,7 @@ export class FactoryForge extends Context.Service<
     readonly revert: (
       projectId: ProjectId,
       pullRequest: PullRequestOpened,
+      why: RevertReason,
     ) => Effect.Effect<PullRequestOpened, FactoryStepError>;
   }
 >()("t3/factory/run/FactoryForge") {}
@@ -545,7 +548,7 @@ export const layer = Layer.effect(
         );
         return ciStandingOf(entries);
       }),
-      revert: Effect.fn("FactoryForge.revert")(function* (_projectId, pullRequest) {
+      revert: Effect.fn("FactoryForge.revert")(function* (_projectId, pullRequest, why) {
         if (!isGitHub(pullRequest)) {
           return yield* new FactoryStepError({
             operation: "open the revert",
@@ -553,10 +556,14 @@ export const layer = Layer.effect(
           });
         }
         const host = PULL_URL.exec(pullRequest.url)?.[1];
-        const id = text(
-          record(
-            yield* ghJson("read the pull request", ["pr", "view", pullRequest.url, "--json", "id"]),
-          ).id,
+        const merged = record(
+          yield* ghJson("read the pull request", [
+            "pr",
+            "view",
+            pullRequest.url,
+            "--json",
+            "id,title",
+          ]),
         );
         const opened = record(
           yield* ghJson("open the revert", [
@@ -564,9 +571,13 @@ export const layer = Layer.effect(
             "graphql",
             ...hostArgs(host),
             "-f",
-            "query=mutation($id: ID!) { revertPullRequest(input: { pullRequestId: $id }) { revertPullRequest { number url } } }",
+            "query=mutation($id: ID!, $title: String!, $body: String!) { revertPullRequest(input: { pullRequestId: $id, title: $title, body: $body }) { revertPullRequest { number url } } }",
             "-f",
-            `id=${id}`,
+            `id=${text(merged.id)}`,
+            "-f",
+            `title=Revert "${text(merged.title)}"`,
+            "-f",
+            `body=${revertBodyOf(pullRequest.number, why)}`,
             "--jq",
             ".data.revertPullRequest.revertPullRequest",
           ]),
@@ -770,7 +781,7 @@ export const layerFake = (file: string | null) =>
             ? ({ state: "none", names: [] } as const)
             : { state: ci, names: ci === "passed" ? [] : ["ci"] };
         }),
-        revert: Effect.fn("FactoryForge.fakeRevert")(function* (projectId, pullRequest) {
+        revert: Effect.fn("FactoryForge.fakeRevert")(function* (projectId, pullRequest, why) {
           const state = yield* load;
           const found = state.pullRequests.find((pr) => pr.url === pullRequest.url);
           if (found === undefined || found.state !== "merged") {
@@ -788,7 +799,7 @@ export const layerFake = (file: string | null) =>
             branch: `revert-${found.number}`,
             baseBranch: found.baseBranch,
             title: `Revert "${found.title}"`,
-            body: `Reverts #${found.number}`,
+            body: revertBodyOf(found.number, why),
             state: "open",
             commits: [commit],
             comments: [],
