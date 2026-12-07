@@ -3,6 +3,7 @@ import * as NodeCrypto from "node:crypto";
 
 import {
   type ChatAttachment,
+  type FactoryCardObjective,
   type FactoryCriterion,
   type FactoryDefinitionProblem,
   FactoryKnowledgeSource,
@@ -119,6 +120,8 @@ export interface FactoryTaskRow {
   readonly updatedAt: string;
   readonly startedAt: string | null;
   readonly finishedAt: string | null;
+  /** The objective the task belongs to (D47); null for a task of its own. */
+  readonly objective: FactoryCardObjective | null;
 }
 
 export type FactoryEventActor = "owner" | "factory" | "coordinator" | "agent" | "engine";
@@ -468,6 +471,9 @@ interface TaskDbRow {
   readonly updated_at: string;
   readonly started_at: string | null;
   readonly finished_at: string | null;
+  readonly objective_id: string | null;
+  readonly objective_milestone: number | null;
+  readonly blocked_by_json: string;
 }
 
 const toTask = (row: TaskDbRow): FactoryTaskRow => ({
@@ -493,6 +499,14 @@ const toTask = (row: TaskDbRow): FactoryTaskRow => ({
   updatedAt: row.updated_at,
   startedAt: row.started_at,
   finishedAt: row.finished_at,
+  objective:
+    row.objective_id === null
+      ? null
+      : {
+          objectiveId: row.objective_id as FactoryCardObjective["objectiveId"],
+          milestone: row.objective_milestone ?? 0,
+          blockedBy: parseJson(row.blocked_by_json, []),
+        },
 });
 
 interface SetupEntryDbRow {

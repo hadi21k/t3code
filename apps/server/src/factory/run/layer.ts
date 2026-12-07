@@ -24,6 +24,9 @@ import { factoryStarter, FactoryStarterPort } from "../starter/factoryStarterRun
 import * as FactoryBenchStore from "../bench/FactoryBenchStore.ts";
 import { factoryBench, factoryBenchNightly } from "../bench/benchWorkflow.ts";
 import * as StarterPort from "../starter/starterPort.ts";
+import { objectivePlan, ObjectivePlanPort } from "../objectives/objectivePlan.ts";
+import * as ObjectivePlanPortLayer from "../objectives/objectivePlanPort.ts";
+import * as ObjectiveStore from "../objectives/ObjectiveStore.ts";
 
 /**
  * A file the fake forge keeps its pull requests in, for local walks and scenarios with no
@@ -57,6 +60,7 @@ export const FactoryBuiltIns = Layer.effect(
     const benches = yield* FactoryBenchStore.FactoryBenchStore;
     const current = factoryTask(port, 7);
     const bench = factoryBench(benches, current);
+    const objectives = yield* ObjectivePlanPort;
     // Older versions stay registered for runs started under them.
     return [
       factoryTask(port, 1),
@@ -69,9 +73,11 @@ export const FactoryBuiltIns = Layer.effect(
       factoryStarter(starter),
       bench,
       factoryBenchNightly(benches, bench),
+      objectivePlan(objectives),
     ];
   }),
 ).pipe(
+  Layer.provide(ObjectivePlanPortLayer.layer.pipe(Layer.provide(FactoryDefinitions.layer))),
   Layer.provide(
     StarterPort.layer.pipe(Layer.provide(FactoryDefinitions.layer), Layer.provide(containersLayer)),
   ),
@@ -84,6 +90,7 @@ export const FactoryBuiltIns = Layer.effect(
   ),
   Layer.provide(forgeLayer),
   Layer.provide(FactoryBenchStore.layer),
+  Layer.provideMerge(ObjectiveStore.layer),
   Layer.provideMerge(FactoryRunStore.layer),
   Layer.provideMerge(FactoryStore.layer),
 );

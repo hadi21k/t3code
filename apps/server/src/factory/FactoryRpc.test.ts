@@ -24,6 +24,8 @@ import * as FactoryRunRecord from "./record/FactoryRunRecord.ts";
 import * as FactoryChanges from "./run/FactoryChanges.ts";
 import * as FactoryRuns from "./run/FactoryRuns.ts";
 import * as FactoryBenchStore from "./bench/FactoryBenchStore.ts";
+import * as FactoryObjectives from "./objectives/FactoryObjectives.ts";
+import * as ObjectiveStore from "./objectives/ObjectiveStore.ts";
 import * as Workflows from "../workflows/Workflows.ts";
 
 const AT = "2026-01-01T00:00:00.000Z";
@@ -64,6 +66,13 @@ const setup = Effect.fn("setup")(function* () {
   );
   const services = FactoryRpc.layerForTest.pipe(
     Layer.provide(mocks),
+    // Objectives are tested on their own; cancelling a task never reaches them.
+    Layer.provide(
+      Layer.succeed(FactoryObjectives.FactoryObjectives, {
+        command: () => Effect.die("not used"),
+      } as never),
+    ),
+    Layer.provideMerge(ObjectiveStore.layer),
     Layer.provideMerge(FactoryStore.layer),
     Layer.provideMerge(database),
   );

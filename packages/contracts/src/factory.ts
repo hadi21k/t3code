@@ -44,6 +44,7 @@ export const FACTORY_WS_METHODS = {
   benchStart: "factory.bench.start",
   benchCancel: "factory.bench.cancel",
   benchSettings: "factory.bench.settings",
+  objectiveCommand: "factory.objective.command",
 } as const;
 
 /** A brand keeps a task id from being passed where a run id is meant. */
@@ -416,6 +417,20 @@ export const FactoryPullRequestSummary = Schema.Struct({
   checks: Schema.Literals(["passing", "failing", "pending", "none"]),
 });
 
+/** A brand keeps an objective id from being passed where a task id is meant. */
+export const FactoryObjectiveId = TrimmedNonEmptyString.pipe(Schema.brand("FactoryObjectiveId"));
+export type FactoryObjectiveId = typeof FactoryObjectiveId.Type;
+
+/** Where a task stands in its objective (D47). */
+export const FactoryCardObjective = Schema.Struct({
+  objectiveId: FactoryObjectiveId,
+  /** The milestone's place in the objective, from 0. */
+  milestone: NonNegativeInt,
+  /** Tasks whose pull requests merge before this one becomes Ready. */
+  blockedBy: Schema.Array(FactoryTaskId),
+});
+export type FactoryCardObjective = typeof FactoryCardObjective.Type;
+
 /** One card: everything the board draws and nothing it does not. */
 export const FactoryCard = Schema.Struct({
   taskId: FactoryTaskId,
@@ -439,8 +454,101 @@ export const FactoryCard = Schema.Struct({
   /** What `factory.task.move` and `update` take as `expectedRevision`. */
   revision: NonNegativeInt,
   updatedAt: IsoDateTime,
+  /** Present on a task of an objective. Absent from older servers. */
+  objective: Schema.optionalKey(FactoryCardObjective),
 });
 export type FactoryCard = typeof FactoryCard.Type;
+
+/**
+ * An objective's life (D47): the Planner breaks it down, the owner approves the breakdown, its
+ * tasks run, it stops at each milestone for the owner's review, and it ends done or stopped.
+ */
+export const FactoryObjectiveState = Schema.Literals([
+  "planning",
+  "breakdown",
+  "running",
+  "milestone-review",
+  "done",
+  "stopped",
+]);
+export type FactoryObjectiveState = typeof FactoryObjectiveState.Type;
+
+const ObjectiveText = TrimmedNonEmptyString.check(Schema.isMaxLength(500));
+const ObjectiveCriteria = Schema.Array(ObjectiveText).check(Schema.isMaxLength(30));
+/** A breakdown task's handle inside its draft, as `t1`; tasks name their blockers by it. */
+export const FactoryBreakdownRef = Schema.String.check(Schema.isPattern(/^t[1-9][0-9]{0,2}$/));
+
+/** One task of a breakdown before it is approved: one pull request's worth of work. */
+export const FactoryBreakdownTask = Schema.Struct({
+  ref: FactoryBreakdownRef,
+  title: TrimmedNonEmptyString.check(Schema.isMaxLength(200)),
+  description: TrimmedString.check(Schema.isMaxLength(20_000)),
+  criteria: ObjectiveCriteria,
+  blockedBy: Schema.Array(FactoryBreakdownRef).check(Schema.isMaxLength(30)),
+  milestone: NonNegativeInt,
+});
+export type FactoryBreakdownTask = typeof FactoryBreakdownTask.Type;
+
+export const FACTORY_BREAKDOWN_MAX_TASKS = 30;
+export const FACTORY_MAX_MILESTONES = 10;
+
+export const FactoryMilestone = Schema.Struct({
+  title: TrimmedNonEmptyString.check(Schema.isMaxLength(120)),
+  /** Waiting on an earlier one, working, waiting for the owner's review, or reviewed. */
+  state: Schema.Literals(["waiting", "working", "review", "passed"]),
+});
+export type FactoryMilestone = typeof FactoryMilestone.Type;
+
+/** What one finished task of a milestone shows in its review: the demo and its evidence. */
+export const FactoryMilestoneDemoTask = Schema.Struct({
+  taskId: FactoryTaskId,
+  number: PositiveInt,
+  key: Schema.String,
+  title: Schema.String,
+  /** Written once by the engine when the task's pull request merged. */
+  summary: Schema.String,
+  pullRequest: Schema.NullOr(Schema.Struct({ number: PositiveInt, url: Schema.String })),
+  criteria: Schema.Array(
+    Schema.Struct({ id: Schema.String, text: Schema.String, verdict: FactoryVerdict }),
+  ),
+  /** What the verifier kept for the task's last commit: its kind and the criterion it proves. */
+  evidence: Schema.Array(
+    Schema.Struct({ kind: FactoryEvidenceKind, criterion: Schema.NullOr(Schema.String) }),
+  ),
+});
+export type FactoryMilestoneDemoTask = typeof FactoryMilestoneDemoTask.Type;
+
+export const FactoryObjective = Schema.Struct({
+  objectiveId: FactoryObjectiveId,
+  projectId: ProjectId,
+  number: PositiveInt,
+  title: Schema.String,
+  goal: Schema.String,
+  criteria: Schema.Array(Schema.String),
+  state: FactoryObjectiveState,
+  /** The project's checkpoints as they stand now; the owner relaxes them in the setup. */
+  checkpoints: Schema.Struct({ approveBreakdown: Schema.Boolean, milestoneReview: Schema.Boolean }),
+  milestones: Schema.Array(FactoryMilestone),
+  /** The breakdown waiting for approval; empty once its tasks exist. */
+  breakdown: Schema.Array(FactoryBreakdownTask),
+  /** Why the Planner left no breakdown, in plain words; null when it did or is still at work. */
+  planFailure: Schema.NullOr(Schema.String),
+  /** The owner's last note to the Planner. */
+  note: Schema.NullOr(Schema.String),
+  /** The milestone waiting for its review, with its demo. */
+  review: Schema.NullOr(
+    Schema.Struct({ milestone: NonNegativeInt, tasks: Schema.Array(FactoryMilestoneDemoTask) }),
+  ),
+  /** Judgement calls its tasks' agents recorded (D39), oldest first. */
+  decisions: Schema.Array(
+    Schema.Struct({ taskKey: Schema.String, stage: Schema.String, text: Schema.String }),
+  ),
+  baseBranch: Schema.String,
+  revision: NonNegativeInt,
+  createdAt: IsoDateTime,
+  updatedAt: IsoDateTime,
+});
+export type FactoryObjective = typeof FactoryObjective.Type;
 
 export const FactoryDefinitionProblem = Schema.Struct({
   severity: Schema.Literals(["error", "warning"]),
@@ -568,6 +676,8 @@ export const FactoryBoardStreamItem = Schema.Union([
     project: FactoryProjectState,
     cards: Schema.Array(FactoryCard),
     counts: FactoryBoardCounts,
+    /** The project's objectives, newest first. Absent from older servers. */
+    objectives: Schema.optionalKey(Schema.Array(FactoryObjective)),
   }),
   /** The snapshot or replay is complete; what follows is live. */
   Schema.Struct({ kind: Schema.Literal("synchronized") }),
@@ -586,6 +696,12 @@ export const FactoryBoardStreamItem = Schema.Union([
   Schema.Struct({
     kind: Schema.Literal("project.updated"),
     project: FactoryProjectState,
+    /**
+     * Every objective of the project as it is now, when they changed; absent when they did not.
+     * Carried here rather than as an item of its own, so a client that predates them still reads
+     * the stream.
+     */
+    objectives: Schema.optionalKey(Schema.Array(FactoryObjective)),
   }),
 ]);
 export type FactoryBoardStreamItem = typeof FactoryBoardStreamItem.Type;
@@ -802,6 +918,50 @@ export const FactoryTaskCreateResult = Schema.Struct({
   column: Schema.Literals(["backlog", "ready"]),
 });
 export type FactoryTaskCreateResult = typeof FactoryTaskCreateResult.Type;
+
+const ObjectiveTarget = { objectiveId: FactoryObjectiveId, expectedRevision: NonNegativeInt };
+const OwnerNote = TrimmedNonEmptyString.check(Schema.isMaxLength(4000));
+
+/** Every change the owner makes to an objective, by `action` (D47). */
+export const FactoryObjectiveCommandInput = Schema.Union([
+  Command({
+    action: Schema.Literal("create"),
+    projectId: ProjectId,
+    title: TaskTitle,
+    goal: TrimmedNonEmptyString.check(Schema.isMaxLength(20_000)),
+    criteria: ObjectiveCriteria,
+    /** Defaults from the project's checkout. */
+    baseBranch: Schema.optionalKey(TrimmedNonEmptyString),
+  }),
+  /** The breakdown as the owner edited it, while it waits for approval. */
+  Command({
+    action: Schema.Literal("edit"),
+    ...ObjectiveTarget,
+    milestones: Schema.Array(TrimmedNonEmptyString.check(Schema.isMaxLength(120))).check(
+      Schema.isMaxLength(FACTORY_MAX_MILESTONES),
+    ),
+    breakdown: Schema.Array(FactoryBreakdownTask).check(
+      Schema.isMaxLength(FACTORY_BREAKDOWN_MAX_TASKS),
+    ),
+  }),
+  Command({ action: Schema.Literal("approve"), ...ObjectiveTarget }),
+  /** The Planner breaks the work down again with the owner's note. */
+  Command({ action: Schema.Literal("plan-again"), ...ObjectiveTarget, note: OwnerNote }),
+  /** At a milestone's review: carry on with the next milestone. */
+  Command({ action: Schema.Literal("go-on"), ...ObjectiveTarget }),
+  /** At a milestone's review: the Planner breaks the work left down again with the note. */
+  Command({ action: Schema.Literal("adjust"), ...ObjectiveTarget, note: OwnerNote }),
+  /** Ends the objective; tasks not started are archived, running ones finish on their own. */
+  Command({ action: Schema.Literal("stop"), ...ObjectiveTarget }),
+]);
+export type FactoryObjectiveCommandInput = typeof FactoryObjectiveCommandInput.Type;
+
+export const FactoryObjectiveCommandResult = Schema.Struct({
+  objectiveId: FactoryObjectiveId,
+  number: PositiveInt,
+  revision: NonNegativeInt,
+});
+export type FactoryObjectiveCommandResult = typeof FactoryObjectiveCommandResult.Type;
 
 export const FactoryTaskUpdateInput = Command({
   taskId: FactoryTaskId,
@@ -1307,6 +1467,12 @@ export const FactoryKnowledgeUpdateRpc = Rpc.make(FACTORY_WS_METHODS.knowledgeUp
 export const FactoryProjectEnableRpc = Rpc.make(FACTORY_WS_METHODS.projectEnable, {
   payload: FactoryProjectEnableInput,
   success: FactoryCommandAck,
+  error: FactoryError,
+});
+
+export const FactoryObjectiveCommandRpc = Rpc.make(FACTORY_WS_METHODS.objectiveCommand, {
+  payload: FactoryObjectiveCommandInput,
+  success: FactoryObjectiveCommandResult,
   error: FactoryError,
 });
 

@@ -316,6 +316,14 @@ const make = Effect.gen(function* () {
       // An archived task comes back to Backlog this way, and only this way.
       if (Option.isSome(stored) && stored.value.state === "archived" && input.to === "backlog") {
         yield* enabledProject(stored.value.projectId);
+        // Its objective planned it; a new breakdown, not a restore, brings its work back (D47).
+        if (stored.value.objective !== null)
+          return yield* new FactoryRequestError({
+            reason: "move-refused",
+            taskId: stored.value.taskId,
+            message:
+              "A task of an objective cannot come back on its own. Adjust the objective to plan the work again.",
+          });
         if (stored.value.revision !== input.expectedRevision) return yield* stale();
         // A restored task goes back where it was archived from: Backlog, or Done for a finished run.
         const archivedFrom = yield* archivedStateOf(stored.value);
@@ -365,6 +373,14 @@ const make = Effect.gen(function* () {
       const key = factoryTaskKey(row.taskPrefix, task.number);
       const from = factoryColumnOf(task);
       const decision = factoryMoveDecision(from, input.to);
+      // An objective moves its own tasks to Ready once their blockers merged (D47).
+      if (decision.kind === "allowed" && task.objective !== null)
+        return yield* new FactoryRequestError({
+          reason: "move-refused",
+          refusal: "moves-on-its-own",
+          taskId: task.taskId,
+          message: `${key} belongs to an objective, which moves it to Ready once the tasks it waits on are merged.`,
+        });
       if (decision.kind === "refused")
         return yield* new FactoryRequestError({
           reason: "move-refused",

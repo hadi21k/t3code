@@ -515,6 +515,7 @@ import {
   FactoryProjectEnableRpc,
   FactoryProjectUpdateRpc,
   FactoryApprovalAnswerRpc,
+  FactoryObjectiveCommandRpc,
   FactoryReportsRpc,
   FactoryTaskArchiveRpc,
   FactoryTaskCancelRpc,
@@ -2903,4 +2904,5 @@ export const WsRpcGroup = RpcGroup.make(
   FactoryBenchStartRpc,
   FactoryBenchCancelRpc,
   FactoryBenchSettingsRpc,
+  FactoryObjectiveCommandRpc,
 ).middleware(RpcScopeAuthorization);

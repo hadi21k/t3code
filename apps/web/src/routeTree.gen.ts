@@ -61,6 +61,7 @@ import { Route as ChatProjectsProjectKeyFactoryReportsRouteImport } from './rout
 import { Route as ChatProjectsProjectKeyFactoryBenchmarksRouteImport } from './routes/_chat.projects.$projectKey.factory.benchmarks'
 import { Route as ChatProjectsProjectKeyFactoryNumberRouteImport } from './routes/_chat.projects.$projectKey.factory.$number'
 import { Route as ChatLinkedViaEnvironmentIdLinkedEnvironmentIdLinkedThreadIdRouteImport } from './routes/_chat.linked.$viaEnvironmentId.$linkedEnvironmentId.$linkedThreadId'
+import { Route as ChatProjectsProjectKeyFactoryObjectivesNumberRouteImport } from './routes/_chat.projects.$projectKey.factory.objectives.$number'
 
 const WelcomeRoute = WelcomeRouteImport.update({
   id: '/welcome',
@@ -335,6 +336,12 @@ const ChatLinkedViaEnvironmentIdLinkedEnvironmentIdLinkedThreadIdRoute =
       getParentRoute: () => ChatRoute,
     } as any,
   )
+const ChatProjectsProjectKeyFactoryObjectivesNumberRoute =
+  ChatProjectsProjectKeyFactoryObjectivesNumberRouteImport.update({
+    id: '/projects/$projectKey/factory/objectives/$number',
+    path: '/projects/$projectKey/factory/objectives/$number',
+    getParentRoute: () => ChatRoute,
+  } as any)
 
 export interface FileRoutesByFullPath {
   '/': typeof ChatIndexRoute
@@ -388,6 +395,7 @@ export interface FileRoutesByFullPath {
   '/projects/$projectKey/factory/reports': typeof ChatProjectsProjectKeyFactoryReportsRoute
   '/projects/$projectKey/factory/setup': typeof ChatProjectsProjectKeyFactorySetupRoute
   '/projects/$projectKey/factory/': typeof ChatProjectsProjectKeyFactoryIndexRoute
+  '/projects/$projectKey/factory/objectives/$number': typeof ChatProjectsProjectKeyFactoryObjectivesNumberRoute
 }
 export interface FileRoutesByTo {
   '/approve-agent': typeof ApproveAgentRoute
@@ -441,6 +449,7 @@ export interface FileRoutesByTo {
   '/projects/$projectKey/factory/reports': typeof ChatProjectsProjectKeyFactoryReportsRoute
   '/projects/$projectKey/factory/setup': typeof ChatProjectsProjectKeyFactorySetupRoute
   '/projects/$projectKey/factory': typeof ChatProjectsProjectKeyFactoryIndexRoute
+  '/projects/$projectKey/factory/objectives/$number': typeof ChatProjectsProjectKeyFactoryObjectivesNumberRoute
 }
 export interface FileRoutesById {
   __root__: typeof rootRouteImport
@@ -496,6 +505,7 @@ export interface FileRoutesById {
   '/_chat/projects/$projectKey/factory/reports': typeof ChatProjectsProjectKeyFactoryReportsRoute
   '/_chat/projects/$projectKey/factory/setup': typeof ChatProjectsProjectKeyFactorySetupRoute
   '/_chat/projects/$projectKey/factory/': typeof ChatProjectsProjectKeyFactoryIndexRoute
+  '/_chat/projects/$projectKey/factory/objectives/$number': typeof ChatProjectsProjectKeyFactoryObjectivesNumberRoute
 }
 export interface FileRouteTypes {
   fileRoutesByFullPath: FileRoutesByFullPath
@@ -551,6 +561,7 @@ export interface FileRouteTypes {
     | '/projects/$projectKey/factory/reports'
     | '/projects/$projectKey/factory/setup'
     | '/projects/$projectKey/factory/'
+    | '/projects/$projectKey/factory/objectives/$number'
   fileRoutesByTo: FileRoutesByTo
   to:
     | '/approve-agent'
@@ -604,6 +615,7 @@ export interface FileRouteTypes {
     | '/projects/$projectKey/factory/reports'
     | '/projects/$projectKey/factory/setup'
     | '/projects/$projectKey/factory'
+    | '/projects/$projectKey/factory/objectives/$number'
   id:
     | '__root__'
     | '/_chat'
@@ -658,6 +670,7 @@ export interface FileRouteTypes {
     | '/_chat/projects/$projectKey/factory/reports'
     | '/_chat/projects/$projectKey/factory/setup'
     | '/_chat/projects/$projectKey/factory/'
+    | '/_chat/projects/$projectKey/factory/objectives/$number'
   fileRoutesById: FileRoutesById
 }
 export interface RootRouteChildren {
@@ -1038,6 +1051,13 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof ChatLinkedViaEnvironmentIdLinkedEnvironmentIdLinkedThreadIdRouteImport
       parentRoute: typeof ChatRoute
     }
+    '/_chat/projects/$projectKey/factory/objectives/$number': {
+      id: '/_chat/projects/$projectKey/factory/objectives/$number'
+      path: '/projects/$projectKey/factory/objectives/$number'
+      fullPath: '/projects/$projectKey/factory/objectives/$number'
+      preLoaderRoute: typeof ChatProjectsProjectKeyFactoryObjectivesNumberRouteImport
+      parentRoute: typeof ChatRoute
+    }
   }
 }
 
@@ -1123,6 +1143,7 @@ interface ChatRouteChildren {
   ChatProjectsProjectKeyFactoryReportsRoute: typeof ChatProjectsProjectKeyFactoryReportsRoute
   ChatProjectsProjectKeyFactorySetupRoute: typeof ChatProjectsProjectKeyFactorySetupRoute
   ChatProjectsProjectKeyFactoryIndexRoute: typeof ChatProjectsProjectKeyFactoryIndexRoute
+  ChatProjectsProjectKeyFactoryObjectivesNumberRoute: typeof ChatProjectsProjectKeyFactoryObjectivesNumberRoute
 }
 
 const ChatRouteChildren: ChatRouteChildren = {
@@ -1147,6 +1168,8 @@ const ChatRouteChildren: ChatRouteChildren = {
     ChatProjectsProjectKeyFactorySetupRoute,
   ChatProjectsProjectKeyFactoryIndexRoute:
     ChatProjectsProjectKeyFactoryIndexRoute,
+  ChatProjectsProjectKeyFactoryObjectivesNumberRoute:
+    ChatProjectsProjectKeyFactoryObjectivesNumberRoute,
 }
 
 const ChatRouteWithChildren = ChatRoute._addFileChildren(ChatRouteChildren)

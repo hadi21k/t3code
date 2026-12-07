@@ -312,6 +312,52 @@ const titlesOf = (
     names.map((name) => stages.find((stage) => stage.name === name)?.title || name),
   );
 
+/**
+ * An objective's checkpoints (D47): approving its breakdown before any task starts, and a review
+ * at each milestone. Both on by default; turning one off lets the factory go on alone there.
+ */
+export function FactoryObjectivesSection(props: SectionProps) {
+  const gt = useGT();
+  const apply = useApplyEdits(props);
+  const content = contentOf(props.files, FACTORY_PROJECT_PATH);
+  if (content === null) return null;
+  const project = readFactoryProject(content);
+  const set = (key: "approveBreakdown" | "milestoneReview", on: boolean) =>
+    apply(FACTORY_PROJECT_PATH, [{ path: ["objectives", key], value: on }]);
+  return (
+    <SettingsSection title={gt("Objectives")}>
+      <SettingsRow
+        title={gt("Approve the breakdown")}
+        description={gt(
+          "Off: the tasks the Planner breaks an objective into start without waiting for you.",
+        )}
+        control={
+          <Switch
+            checked={project.approveBreakdown}
+            disabled={props.readOnly}
+            aria-label={gt("Approve the breakdown")}
+            onCheckedChange={(on) => void set("approveBreakdown", on)}
+          />
+        }
+      />
+      <SettingsRow
+        title={gt("Review each milestone")}
+        description={gt(
+          "Off: the next milestone starts once the last one's tasks are merged, without a demo for you.",
+        )}
+        control={
+          <Switch
+            checked={project.milestoneReview}
+            disabled={props.readOnly}
+            aria-label={gt("Review each milestone")}
+            onCheckedChange={(on) => void set("milestoneReview", on)}
+          />
+        }
+      />
+    </SettingsSection>
+  );
+}
+
 export function FactoryWorkflowSection(props: SectionProps) {
   const gt = useGT();
   const locale = useLocale();

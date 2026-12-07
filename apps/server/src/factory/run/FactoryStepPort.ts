@@ -116,6 +116,11 @@ export interface StageLaunch {
    * in older journals and for the coordinator.
    */
   readonly knowledge?: string | null;
+  /**
+   * The objective's goal, decisions and finished tasks when the task belongs to one (D47), as
+   * the stage received it. Absent in older journals and for a task of its own.
+   */
+  readonly objective?: string | null;
   /** The Tool Room's lines for that note: the project's tools, by name and one line (D46). */
   readonly toolNote?: string | null;
   /** The task's images for the stage's first message, as copies its thread claims. */

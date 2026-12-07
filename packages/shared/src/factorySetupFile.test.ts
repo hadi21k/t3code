@@ -73,6 +73,8 @@ describe("factorySetupFile", () => {
       maxRuntimeMode: "full-access",
       autoStart: true,
       backlogToReady: false,
+      approveBreakdown: true,
+      milestoneReview: true,
       model: { instanceId: "claudeAgent", model: "claude-sonnet-5-5" },
       timeout: "2 hours",
       skills: ["acceptance-evidence"],
@@ -265,5 +267,18 @@ describe("the review's model by risk", () => {
       withFactoryReviewModel("review:\n  models: 3\n", "low", { instanceId: "a", model: "b" }),
     ).toBeNull();
     expect(withFactoryReviewModel("stages: [", "low", { instanceId: "a", model: "b" })).toBeNull();
+  });
+});
+
+describe("an objective's checkpoints", () => {
+  it("are on unless the setup turns one off", () => {
+    expect(readFactoryProject("format: 1\n")).toMatchObject({
+      approveBreakdown: true,
+      milestoneReview: true,
+    });
+    expect(readFactoryProject("format: 1\nobjectives:\n  milestoneReview: false\n")).toMatchObject({
+      approveBreakdown: true,
+      milestoneReview: false,
+    });
   });
 });

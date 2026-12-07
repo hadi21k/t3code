@@ -123,6 +123,7 @@ export const CLIENT_GUARDED_RPC_SCOPES = {
   [FACTORY_WS_METHODS.benchCancel]: AuthOrchestrationOperateScope,
   // Turning the nightly sample on starts agents by themselves each night.
   [FACTORY_WS_METHODS.benchSettings]: AuthOrchestrationOperateScope,
+  [FACTORY_WS_METHODS.objectiveCommand]: AuthOrchestrationOperateScope,
   [FACTORY_WS_METHODS.projectEnable]: AuthSettingsWriteScope,
   [FACTORY_WS_METHODS.projectUpdate]: AuthSettingsWriteScope,
   // The saved files hold the commands the factory runs, as a workflow file does.

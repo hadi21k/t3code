@@ -173,6 +173,8 @@ export interface Script {
   readonly diff?: WorktreeDiff;
   /** The type the owner gave the task before it started (D41). */
   readonly ownerType?: "bug" | "feature" | "refactor" | "docs" | "config";
+  /** The objective's shared context each stage launch gets, for a task of an objective (D47). */
+  readonly objective?: string;
 }
 
 /** The default workflow with a verifier before and after the change (D41). */
@@ -611,6 +613,9 @@ export const setup = Effect.fn("setup")(function* (files: Record<string, string>
             return {
               ...(role === "coordinator" ? {} : (script.files ?? {})),
               ...(knowledge === null ? {} : { knowledge }),
+              ...(role === "coordinator" || script.objective === undefined
+                ? {}
+                : { objective: script.objective }),
               ...stageLaunchOf({
                 definition: frozen,
                 stage:

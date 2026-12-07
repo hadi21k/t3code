@@ -222,6 +222,49 @@ export function scriptedResult(
 
 export const isFixerBrief = (text: string) => text.includes("You are the fixer.");
 
+/** A Planner's turn on a whole objective (D47), by the brief's own job line. */
+export const isBreakdownBrief = (text: string) =>
+  text.includes("Break this objective into tasks.") ||
+  text.includes("Break the work left of this objective into tasks.");
+
+/**
+ * A breakdown in two milestones: two independent tasks first, then one that waits on the first.
+ * `[replay:breakdown-one]` in the objective's goal gives a single task instead.
+ */
+export function scriptedBreakdown(text: string) {
+  const title = /^## Objective: (.+)$/m.exec(text)?.[1]?.trim() ?? "the objective";
+  const replanned = text.includes("Break the work left of this objective into tasks.");
+  const task = (
+    ref: string,
+    name: string,
+    blockedBy: ReadonlyArray<string>,
+    milestone: number,
+  ) => ({
+    ref,
+    title: `${name} of ${title}`,
+    description: `The ${name.toLowerCase()} of ${title}, in its own pull request.`,
+    criteria: [`The ${name.toLowerCase()} of ${title} is in place`],
+    blockedBy,
+    milestone,
+  });
+  if (text.includes("[replay:breakdown-one]") || replanned) {
+    return {
+      summary: "One task covers the work.",
+      milestones: [{ title: replanned ? "The rest" : "All of it" }],
+      tasks: [task("t1", replanned ? "Rest" : "Whole change", [], 0)],
+    };
+  }
+  return {
+    summary: "Two independent parts first, then the part that builds on the first.",
+    milestones: [{ title: "Foundations" }, { title: "On top" }],
+    tasks: [
+      task("t1", "First part", [], 0),
+      task("t2", "Second part", [], 0),
+      task("t3", "Third part", ["t1"], 1),
+    ],
+  };
+}
+
 export interface FixerResult {
   readonly outcome: "fixed" | "owner" | "failed";
   readonly cause: string;
@@ -550,13 +593,15 @@ function runAgent(): void {
     if (owedOutputSchema(text) !== undefined) {
       const result = isCoordinatorBrief(text)
         ? scriptedMove(text)
-        : isFixerBrief(text)
-          ? scriptedFix(text, runShell(session.cwd))
-          : text.includes("You are the verifier of this task")
-            ? scriptedVerification(text, (file, body) => NodeFS.writeFileSync(file, body))
-            : text.includes("You review this task's whole run")
-              ? scriptedReview(text, (file, body) => NodeFS.writeFileSync(file, body))
-              : scriptedResult(text, notes);
+        : isBreakdownBrief(text)
+          ? scriptedBreakdown(text)
+          : isFixerBrief(text)
+            ? scriptedFix(text, runShell(session.cwd))
+            : text.includes("You are the verifier of this task")
+              ? scriptedVerification(text, (file, body) => NodeFS.writeFileSync(file, body))
+              : text.includes("You review this task's whole run")
+                ? scriptedReview(text, (file, body) => NodeFS.writeFileSync(file, body))
+                : scriptedResult(text, notes);
       if (session.mcp === undefined) {
         reply.push("No t3-code MCP server reached this session, so no result was submitted.");
       } else {
@@ -569,7 +614,9 @@ function runAgent(): void {
               ? `T3 rejected the result: ${submitted.text}`
               : "kind" in result
                 ? `Submitted move ${result.kind} ${result.stage ?? ""}.`.replace(" .", ".")
-                : `Submitted outcome ${result.outcome}.`,
+                : "tasks" in result
+                  ? `Submitted a breakdown of ${result.tasks.length} tasks.`
+                  : `Submitted outcome ${result.outcome}.`,
           );
         } catch (error) {
           reply.push(`Could not submit the result: ${(error as Error).message}`);

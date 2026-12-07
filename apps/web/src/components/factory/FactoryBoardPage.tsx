@@ -31,6 +31,7 @@ import {
   PlusIcon,
   SlidersHorizontalIcon,
   SquareKanbanIcon,
+  TargetIcon,
   type LucideIcon,
 } from "lucide-react";
 import { T, useGT, useMessages, Var } from "gt-react";
@@ -67,7 +68,10 @@ import {
   newFactoryRequestId,
 } from "./factoryBoard.logic";
 import { useFactoryQuery } from "./factoryFailure";
+import { FactoryNewObjectiveDialog } from "./FactoryNewObjectiveDialog";
 import { FactoryNewTaskDialog } from "./FactoryNewTaskForm";
+import { waitsOnOf } from "./factoryObjective.logic";
+import { FactoryObjectivesList } from "./FactoryObjectivesList";
 import { FactoryPage, useFactoryPageTarget } from "./FactoryPage";
 import { useFactorySetupSearch } from "./FactorySetupPage";
 import { FactoryStarterButton } from "./FactoryStarterButton";
@@ -238,6 +242,7 @@ export function FactoryBoard({
   const [query, setQuery] = useState("");
   const [priority, setPriority] = useState<FactoryPriority | "all">("all");
   const [formOpen, setFormOpen] = useState(false);
+  const [objectiveFormOpen, setObjectiveFormOpen] = useState(false);
   const [pending, setPending] = useState<ReadonlySet<string>>(new Set());
   const [dragging, setDragging] = useState<FactoryCardData | null>(null);
   const sensors = useSensors(useSensor(PointerSensor, { activationConstraint: { distance: 6 } }));
@@ -463,6 +468,16 @@ export function FactoryBoard({
         </Button>
         <OfflineHint offline={offline}>
           <Button
+            variant="outline"
+            disabled={offline || !canOperate || state === null}
+            onClick={() => setObjectiveFormOpen(true)}
+          >
+            <TargetIcon />
+            <T>New objective</T>
+          </Button>
+        </OfflineHint>
+        <OfflineHint offline={offline}>
+          <Button
             disabled={offline || !canOperate || state === null}
             onClick={() => setFormOpen(true)}
           >
@@ -612,6 +627,20 @@ export function FactoryBoard({
             onClose={() => setFormOpen(false)}
           />
         ) : null}
+        {objectiveFormOpen ? (
+          <FactoryNewObjectiveDialog
+            environmentId={environmentId}
+            projectId={projectId}
+            projectKey={projectKey}
+            onClose={() => setObjectiveFormOpen(false)}
+          />
+        ) : null}
+        <FactoryObjectivesList
+          objectives={state.objectives}
+          cards={state.cards}
+          environmentId={environmentId}
+          projectKey={projectKey}
+        />
         <DndContext
           sensors={sensors}
           onDragStart={(event) =>
@@ -639,6 +668,7 @@ export function FactoryBoard({
                       card={card}
                       environmentId={environmentId}
                       projectKey={projectKey}
+                      waitsOn={waitsOnOf(card, state.cards)}
                       pending={pending.has(card.taskId)}
                       disabled={offline || !canOperate}
                       offline={offline}

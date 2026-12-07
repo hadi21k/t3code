@@ -55,6 +55,7 @@ export function factoryCardOf(task: FactoryTaskRow, prefix: string): FactoryCard
     waitingUntil: null,
     revision: task.revision,
     updatedAt: task.updatedAt,
+    ...(task.objective === null ? {} : { objective: task.objective }),
   };
 }
 
@@ -182,9 +183,22 @@ export function factoryTimelineEntryOf(event: FactoryEventRow): FactoryTimelineE
   };
   switch (event.kind) {
     case "task.created":
-      return { ...base, tone: "muted", text: "Task created" };
+      return {
+        ...base,
+        tone: "muted",
+        text:
+          typeof data.objective === "number"
+            ? "Task created from its objective's breakdown"
+            : "Task created",
+      };
+    case "task.ready":
+      return { ...base, tone: "info", text: "Moved to Ready: every task it waits on is merged" };
     case "task.archived":
-      return { ...base, tone: "muted", text: "Archived" };
+      return {
+        ...base,
+        tone: "muted",
+        text: data.by === "objective" ? "Archived with its objective's plan" : "Archived",
+      };
     case "task.restored":
       return {
         ...base,
