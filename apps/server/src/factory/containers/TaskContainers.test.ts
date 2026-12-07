@@ -142,28 +142,36 @@ it.effect("a run that has ended never gets its task's container back", () => {
 });
 
 it.effect(
-  "a benchmark's agents are asked to stop before its container goes; a task's are not",
+  "a benchmark's agents are asked to stop before its container stops or goes; a task's are not",
   () => {
     const docker = scriptedDocker();
-    const stopsBeforeRemoval = () => {
-      const removal = docker.calls.findIndex((args) => args[0] === "rm");
+    const asksFirst = (verb: "rm" | "stop") => {
+      const end = docker.calls.findIndex((args) => args[0] === verb);
       const ask = docker.calls.findIndex(
         (args) => args[0] === "exec" && args.some((arg) => arg.includes("kill -TERM")),
       );
-      return ask !== -1 && ask < removal;
+      return ask !== -1 && end !== -1 && ask < end;
     };
     return Effect.gen(function* () {
       const containers = yield* TaskContainers.TaskContainers;
       yield* containers.enter(entering("run-1"));
       yield* containers.run(check);
+      yield* containers.pause("task-1");
+      assert.isFalse(asksFirst("stop"));
+      yield* containers.run(check);
       yield* containers.remove("task-1", "run-1");
-      assert.isFalse(stopsBeforeRemoval());
+      assert.isFalse(asksFirst("rm"));
 
       docker.calls.length = 0;
       yield* containers.enter({ ...entering("run-2"), local: true });
       yield* containers.run(check);
+      // A run's work ends before it is graded: its container stops, then goes.
+      yield* containers.pause("task-1");
+      assert.isTrue(asksFirst("stop"));
+      docker.calls.length = 0;
+      yield* containers.run(check);
       yield* containers.remove("task-1", "run-2");
-      assert.isTrue(stopsBeforeRemoval());
+      assert.isTrue(asksFirst("rm"));
     }).pipe(Effect.provide(layerOf(docker)), Effect.scoped);
   },
 );
