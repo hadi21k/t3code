@@ -140,3 +140,30 @@ it.effect("a run that has ended never gets its task's container back", () => {
     assert.isTrue(docker.containers.has("t3-factory-task-1"));
   }).pipe(Effect.provide(layerOf(docker)), Effect.scoped);
 });
+
+it.effect(
+  "a benchmark's agents are asked to stop before its container goes; a task's are not",
+  () => {
+    const docker = scriptedDocker();
+    const stopsBeforeRemoval = () => {
+      const removal = docker.calls.findIndex((args) => args[0] === "rm");
+      const ask = docker.calls.findIndex(
+        (args) => args[0] === "exec" && args.some((arg) => arg.includes("kill -TERM")),
+      );
+      return ask !== -1 && ask < removal;
+    };
+    return Effect.gen(function* () {
+      const containers = yield* TaskContainers.TaskContainers;
+      yield* containers.enter(entering("run-1"));
+      yield* containers.run(check);
+      yield* containers.remove("task-1", "run-1");
+      assert.isFalse(stopsBeforeRemoval());
+
+      docker.calls.length = 0;
+      yield* containers.enter({ ...entering("run-2"), local: true });
+      yield* containers.run(check);
+      yield* containers.remove("task-1", "run-2");
+      assert.isTrue(stopsBeforeRemoval());
+    }).pipe(Effect.provide(layerOf(docker)), Effect.scoped);
+  },
+);

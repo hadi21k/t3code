@@ -33,6 +33,7 @@ import {
   clearAgentsArgs,
   containerNameOf,
   egressArgs,
+  endAgentsArgs,
   execArgs,
   killArgs,
   randomToken,
@@ -684,6 +685,10 @@ export const layer = Layer.effect(
       yield* lock.withPermits(1)(
         Effect.gen(function* () {
           const name = containerNameOf(taskId);
+          // A benchmark's cost is a measure: its agents get to write what their sessions cost.
+          if (running.has(taskId) && wanted.get(taskId)?.local === true) {
+            yield* docker(endAgentsArgs(name, 10)).pipe(Effect.ignore);
+          }
           const children = yield* startedBy(taskId, true);
           yield* docker(["rm", "--force", name, ...children]).pipe(Effect.ignore);
           running.delete(taskId);
