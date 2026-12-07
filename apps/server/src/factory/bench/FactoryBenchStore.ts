@@ -787,7 +787,6 @@ const make = Effect.gen(function* () {
             pending += usage.pending;
             const counted = countedOf(attempt, measures);
             if (counted !== null) sides[attempt.side].push(counted);
-            const grade = parse<{ readonly summary?: string } | null>(attempt.grade_json, null);
             const [engine] =
               attempt.status === "running" && attempt.run_id !== null
                 ? yield* sql<{ readonly status: string }>`
@@ -809,8 +808,7 @@ const make = Effect.gen(function* () {
               regressions: attempt.regressions,
               ownerStops: attempt.owner_stops,
               reachedPullRequest: attempt.reached_pr === null ? null : attempt.reached_pr === 1,
-              costUsd: usage.usd,
-              summary: grade?.summary ?? null,
+              costUsd: usage.pending > 0 ? null : usage.usd,
             });
           }
           let baseline: FactoryBenchDetail["baseline"] = "production";

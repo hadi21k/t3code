@@ -5930,7 +5930,6 @@
   "9a059b376a6863cd": "Uruchomienie",
   "c4fd26165af09899": "Ocena",
   "37270a5f8e032a96": "Zatrzymano z powodu błędu. Anuluj benchmark, aby go zakończyć.",
-  "f25226af23550a0c": "Notatki recenzenta",
   "b53648c363f7b48e": "Stąd zadanie można przenieść tylko do „Gotowe do startu”. Dalej przenosi je fabryka.",
   "e45198d18e902438": "{key} przesuwa się samo, gdy fabryka pracuje. Aby to zatrzymać, otwórz zadanie i anuluj uruchomienie.",
   "d3e01e03403187ff": "Nie udało się przenieść {key}",

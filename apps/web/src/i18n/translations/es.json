@@ -5928,7 +5928,6 @@
   "9a059b376a6863cd": "Ejecución",
   "c4fd26165af09899": "Evaluación",
   "37270a5f8e032a96": "Se detuvo por un error. Cancela el benchmark para terminarlo.",
-  "f25226af23550a0c": "Las notas del revisor",
   "b53648c363f7b48e": "Desde aquí una tarea solo puede pasar a Listo. Después, la factoría la mueve.",
   "e45198d18e902438": "{key} avanza sola mientras la factoría trabaja. Para detenerla, abre la tarea y cancela la ejecución.",
   "d3e01e03403187ff": "No se pudo mover {key}",

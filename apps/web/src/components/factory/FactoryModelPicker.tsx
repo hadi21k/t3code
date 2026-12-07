@@ -23,11 +23,16 @@ export function useFactoryModelName(environmentId: EnvironmentId, projectId: Pro
   const options = getCustomModelOptionsByInstance(settings, providers);
   const entries = providerInstanceEntriesFor(providers, settings, projectId);
   return (value: FactoryModelValue) => {
-    const option = (
-      options.get(value.instanceId as ProviderInstanceId) ??
-      options.get((entries[0]?.instanceId ?? "") as ProviderInstanceId) ??
-      []
-    ).find((candidate) => candidate.slug === value.model);
+    const option =
+      (
+        options.get(value.instanceId as ProviderInstanceId) ??
+        options.get((entries[0]?.instanceId ?? "") as ProviderInstanceId) ??
+        []
+      ).find((candidate) => candidate.slug === value.model) ??
+      // A model named without its instance (a benchmark's record): any instance that lists it.
+      (value.instanceId === ""
+        ? [...options.values()].flat().find((candidate) => candidate.slug === value.model)
+        : undefined);
     return option === undefined ? value.model : getDisplayModelName(option);
   };
 }

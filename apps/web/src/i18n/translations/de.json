@@ -5930,7 +5930,6 @@
   "9a059b376a6863cd": "Lauf",
   "c4fd26165af09899": "Bewertung",
   "37270a5f8e032a96": "Wegen eines Fehlers angehalten. Brich den Benchmark ab, um ihn zu beenden.",
-  "f25226af23550a0c": "Die Notizen des Reviewers",
   "b53648c363f7b48e": "Eine Aufgabe kann von hier aus nur nach „Bereit“ verschoben werden. Danach übernimmt die Factory.",
   "e45198d18e902438": "{key} wird automatisch weiterbewegt, solange die Factory arbeitet. Um das zu stoppen, öffne die Aufgabe und brich den Lauf ab.",
   "d3e01e03403187ff": "{key} konnte nicht verschoben werden",

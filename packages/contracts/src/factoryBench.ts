@@ -202,8 +202,6 @@ export const FactoryBenchAttempt = Schema.Struct({
   ownerStops: Schema.NullOr(NonNegativeInt),
   reachedPullRequest: Schema.NullOr(Schema.Boolean),
   costUsd: Schema.NullOr(Schema.Finite),
-  /** The reference reviewer's summary. */
-  summary: Schema.NullOr(Schema.String),
 });
 export type FactoryBenchAttempt = typeof FactoryBenchAttempt.Type;
 

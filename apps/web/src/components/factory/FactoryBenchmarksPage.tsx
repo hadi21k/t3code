@@ -75,7 +75,6 @@ import {
 } from "./factoryBench.logic";
 import { newFactoryRequestId } from "./factoryBoard.logic";
 import { type FactoryQueryView, useFactoryQuery } from "./factoryFailure";
-import { FactoryInlineCode } from "./FactoryInlineCode";
 import {
   useFactoryModelName,
   FactoryModelPicker,
@@ -1386,19 +1385,6 @@ function BenchRuns({
                             .join(" · ")}
                         </span>
                       </span>
-                      {attempt.summary === null ? null : (
-                        <Collapsible>
-                          <CollapsibleTrigger className="flex items-center gap-1 text-xs text-muted-foreground hover:text-foreground">
-                            <ChevronDownIcon className="size-3.5" aria-hidden />
-                            <T>The reviewer's notes</T>
-                          </CollapsibleTrigger>
-                          <CollapsiblePanel>
-                            <p className="mt-1 text-xs whitespace-normal text-muted-foreground">
-                              <FactoryInlineCode text={attempt.summary} />
-                            </p>
-                          </CollapsiblePanel>
-                        </Collapsible>
-                      )}
                     </div>
                   )}
                 </td>

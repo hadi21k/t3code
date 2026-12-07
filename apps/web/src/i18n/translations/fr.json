@@ -5929,7 +5929,6 @@
   "9a059b376a6863cd": "Exécution",
   "c4fd26165af09899": "Évaluation",
   "37270a5f8e032a96": "Arrêté sur une erreur. Annulez le benchmark pour y mettre fin.",
-  "f25226af23550a0c": "Les notes du relecteur",
   "b53648c363f7b48e": "Depuis ici, une tâche ne peut aller que dans Prêt. Ensuite, la factory la déplace.",
   "e45198d18e902438": "{key} avance toute seule pendant que la factory travaille. Pour l'arrêter, ouvre la tâche et annule l'exécution.",
   "d3e01e03403187ff": "Impossible de déplacer {key}",

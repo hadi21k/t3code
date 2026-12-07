@@ -5929,7 +5929,6 @@
   "9a059b376a6863cd": "Körning",
   "c4fd26165af09899": "Betyg",
   "37270a5f8e032a96": "Stoppades av ett fel. Avbryt benchmarken för att avsluta den.",
-  "f25226af23550a0c": "Granskarens anteckningar",
   "b53648c363f7b48e": "Härifrån kan en uppgift bara flyttas till Redo. Sedan flyttar fabriken den.",
   "e45198d18e902438": "{key} flyttas av sig självt medan fabriken arbetar. För att stoppa den, öppna uppgiften och avbryt körningen.",
   "d3e01e03403187ff": "Det gick inte att flytta {key}",
