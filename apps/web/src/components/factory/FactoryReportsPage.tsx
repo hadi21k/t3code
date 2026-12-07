@@ -483,7 +483,7 @@ function FactoryMergesReport({
           {merges.risks.length === 0 ? null : (
             <table className="w-full text-sm">
               <thead>
-                <tr className="border-b border-border text-right text-xs text-muted-foreground">
+                <tr className="border-b border-border text-right text-xs whitespace-nowrap text-muted-foreground">
                   <th className="w-full py-2 pl-2 text-left font-normal">
                     <T>Review's rating</T>
                   </th>
