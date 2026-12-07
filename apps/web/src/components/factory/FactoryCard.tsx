@@ -28,6 +28,7 @@ import { readLocalApi } from "~/localApi";
 import { formatUpcomingTimestamp } from "~/timestampFormat";
 
 import { FACTORY_PRIORITIES, FACTORY_STOP_REASON_WORDS } from "./factoryBoard.logic";
+import type { WaitsOn } from "./factoryObjective.logic";
 
 /** Three bars, as the issue lists show priority; the label carries it, never the colour alone. */
 function FactoryPriorityBars({ priority }: { readonly priority: FactoryCardData["priority"] }) {
@@ -108,8 +109,8 @@ export function FactoryCard({
   readonly card: FactoryCardData;
   readonly environmentId: EnvironmentId;
   readonly projectKey: string;
-  /** The keys of the tasks of its objective it still waits on (D47). */
-  readonly waitsOn: ReadonlyArray<string>;
+  /** What it still waits on among its objective's tasks (D47). */
+  readonly waitsOn: WaitsOn;
   /** A move of this card waits for the server. */
   readonly pending: boolean;
   readonly disabled: boolean;
@@ -282,12 +283,18 @@ export function FactoryCard({
           </span>
         ) : null}
       </div>
-      {waitsOn.length === 0 ? null : (
+      {waitsOn.keys.length === 0 ? null : (
         <div className="flex items-center gap-1.5 text-muted-foreground text-xs">
           <LinkIcon aria-hidden className="size-3 shrink-0" />
-          {gt("Waits on {keys}", { keys: waitsOn.join(", ") })}
+          {gt("Waits on {keys}", { keys: waitsOn.keys.join(", ") })}
         </div>
       )}
+      {waitsOn.archived ? (
+        <div className="flex items-start gap-1.5 text-warning-foreground text-xs">
+          <CircleAlertIcon aria-hidden className="mt-0.5 size-3 shrink-0" />
+          {gt("Waits on a task that was archived. Adjust the objective to plan this work again.")}
+        </div>
+      ) : null}
       {card.attention?.reason === undefined ? null : (
         <div className="flex items-center gap-1.5 text-warning-foreground text-xs">
           <CircleAlertIcon aria-hidden className="size-3 shrink-0" />

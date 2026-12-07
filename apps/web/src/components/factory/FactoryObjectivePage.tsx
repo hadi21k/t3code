@@ -10,6 +10,7 @@ import type {
 } from "@t3tools/contracts";
 import { Link, useParams } from "@tanstack/react-router";
 import {
+  CircleAlertIcon,
   ClockIcon,
   ExternalLinkIcon,
   LinkIcon,
@@ -71,6 +72,7 @@ import {
   objectiveActive,
   objectiveCardsOf,
   objectiveProgressOf,
+  type WaitsOn,
   waitsOnOf,
   withBreakdownTask,
   withoutBreakdownTask,
@@ -269,6 +271,8 @@ function FactoryObjectiveView({
 
   const milestoneTitles = objective.milestones.map((milestone) => milestone.title);
   const firstOpen = objective.milestones.filter((milestone) => milestone.state === "passed").length;
+  /** Tasks that wait on one the owner archived: only Adjust lets the work go on (D47). */
+  const stuck = own.filter((card) => waitsOnOf(card, cards).archived).map((card) => card.key);
   const details: ReadonlyArray<readonly [string, ReactNode]> = [
     [gt("Base branch"), objective.baseBranch],
     [
@@ -276,9 +280,7 @@ function FactoryObjectiveView({
       progress.total > 0
         ? gt("{merged} of {total} merged", { merged: progress.merged, total: progress.total })
         : objective.state === "breakdown" && objective.breakdown.length > 0
-          ? gt("{count, plural, one {{count} in the breakdown} other {{count} in the breakdown}}", {
-              count: objective.breakdown.length,
-            })
+          ? gt("{count} planned", { count: objective.breakdown.length })
           : gt("None yet", { $context: "an objective has no tasks yet" }),
     ],
     [
@@ -443,6 +445,38 @@ function FactoryObjectiveView({
                 projectKey={projectKey}
               />
             </FactoryCheckpointCard>
+          ) : objective.state === "running" && stuck.length > 0 ? (
+            <FactoryCheckpointCard
+              key={`stuck:${objective.revision}`}
+              title={gt("A task waits on a task that was archived")}
+              why={gt(
+                "{keys} cannot start: a task it waits on was archived and will never merge. Adjust the objective to plan the work left again.",
+                { keys: stuck.join(", ") },
+              )}
+              problem={null}
+              noteLabel={gt("Note for the Planner")}
+              noteHint={gt("needed to adjust")}
+              notePlaceholder={gt("What the rest of the work should change")}
+              disabled={disabled}
+              quiet={null}
+              primary={{
+                label: gt("Adjust", { $context: "replan the rest of a factory objective" }),
+                disabled: false,
+                missing: gt("Say what the rest of the work should change."),
+                run: async (note) => {
+                  if (
+                    await send(
+                      { action: "adjust", ...current, note },
+                      gt("Could not adjust the plan"),
+                    )
+                  )
+                    toastManager.add({
+                      type: "success",
+                      title: gt("The Planner is breaking down the rest with your note."),
+                    });
+                },
+              }}
+            />
           ) : null}
           <section className="flex flex-col gap-2">
             <h2 className="text-sm font-medium">
@@ -638,18 +672,31 @@ function FactoryCheckpointCard({
     readonly needsNote: boolean;
     readonly missing: string;
     readonly run: (note: string) => Promise<void>;
-  };
+  } | null;
   readonly primary: {
     readonly label: string;
     readonly disabled: boolean;
-    readonly run: () => Promise<void>;
+    /** Said when the action needs the note and it is empty; none when it takes no note. */
+    readonly missing?: string;
+    readonly run: (note: string) => Promise<void>;
   };
   readonly children?: ReactNode;
 }) {
   const gt = useGT();
   const [note, setNote] = useState("");
-  const [missing, setMissing] = useState(false);
+  /** What to say under the note when an action needed it and it was empty. */
+  const [missing, setMissing] = useState<string | null>(null);
   const noteRef = useRef<HTMLTextAreaElement>(null);
+  /** Runs an action, first asking for the note when it needs one. */
+  const act = (run: (note: string) => Promise<void>, needs: string | undefined) => {
+    const text = note.trim();
+    if (needs !== undefined && text === "") {
+      setMissing(needs);
+      noteRef.current?.focus();
+      return;
+    }
+    void run(text);
+  };
   return (
     <section
       aria-label={gt("Needs you")}
@@ -675,41 +722,35 @@ function FactoryCheckpointCard({
           rows={2}
           value={note}
           disabled={disabled}
-          aria-invalid={missing || undefined}
-          aria-describedby={missing ? `${NOTE_ID}-error` : undefined}
+          aria-invalid={missing !== null || undefined}
+          aria-describedby={missing !== null ? `${NOTE_ID}-error` : undefined}
           placeholder={notePlaceholder}
           onChange={(event) => {
             setNote(event.target.value);
-            setMissing(false);
+            setMissing(null);
           }}
         />
       </Field>
-      {missing ? (
+      {missing !== null ? (
         <p id={`${NOTE_ID}-error`} role="alert" className="text-xs text-destructive">
-          {quiet.missing}
+          {missing}
         </p>
       ) : null}
       <div className="flex items-center justify-end gap-2">
-        <Button
-          size="sm"
-          variant="ghost-muted"
-          disabled={disabled}
-          onClick={() => {
-            const text = note.trim();
-            if (quiet.needsNote && text === "") {
-              setMissing(true);
-              noteRef.current?.focus();
-              return;
-            }
-            void quiet.run(text);
-          }}
-        >
-          {quiet.label}
-        </Button>
+        {quiet === null ? null : (
+          <Button
+            size="sm"
+            variant="ghost-muted"
+            disabled={disabled}
+            onClick={() => act(quiet.run, quiet.needsNote ? quiet.missing : undefined)}
+          >
+            {quiet.label}
+          </Button>
+        )}
         <Button
           size="sm"
           disabled={disabled || primary.disabled}
-          onClick={() => void primary.run()}
+          onClick={() => act(primary.run, primary.missing)}
         >
           {primary.label}
         </Button>
@@ -830,7 +871,7 @@ function FactoryObjectiveTaskRow({
   projectKey,
 }: {
   readonly card: FactoryCard;
-  readonly waitsOn: ReadonlyArray<string>;
+  readonly waitsOn: WaitsOn;
   readonly environmentId: EnvironmentId;
   readonly projectKey: string;
 }) {
@@ -869,12 +910,18 @@ function FactoryObjectiveTaskRow({
               : resolve(column.name)}
         </Badge>
       </div>
-      {waitsOn.length === 0 && card.pullRequest === null ? null : (
+      {waitsOn.archived ? (
+        <p className="flex items-start gap-1 text-warning-foreground text-xs">
+          <CircleAlertIcon aria-hidden className="mt-0.5 size-3 shrink-0" />
+          {gt("Waits on a task that was archived. Adjust the objective to plan this work again.")}
+        </p>
+      ) : null}
+      {waitsOn.keys.length === 0 && card.pullRequest === null ? null : (
         <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-muted-foreground text-xs">
-          {waitsOn.length === 0 ? null : (
+          {waitsOn.keys.length === 0 ? null : (
             <span className="inline-flex items-center gap-1">
               <LinkIcon aria-hidden className="size-3 shrink-0" />
-              {gt("Waits on {keys}", { keys: waitsOn.join(", ") })}
+              {gt("Waits on {keys}", { keys: waitsOn.keys.join(", ") })}
             </span>
           )}
           {card.pullRequest === null ? null : (

@@ -76,16 +76,25 @@ export function objectiveProgressOf(
   return { merged: own.filter(merged).length, total: own.length };
 }
 
-/** The keys of the tasks a card still waits on: its blockers not merged yet. */
-export function waitsOnOf(
-  card: FactoryCard,
-  cards: ReadonlyArray<FactoryCard>,
-): ReadonlyArray<string> {
+export interface WaitsOn {
+  /** The keys of the blockers on the board not merged yet. */
+  readonly keys: ReadonlyArray<string>;
+  /**
+   * A blocker was archived (it is off the board): it never merges, so the task waits until the
+   * owner adjusts the objective.
+   */
+  readonly archived: boolean;
+}
+
+/** What a task of an objective still waits on, while it has not started. */
+export function waitsOnOf(card: FactoryCard, cards: ReadonlyArray<FactoryCard>): WaitsOn {
   const blockers = card.objective?.blockedBy ?? [];
-  if (blockers.length === 0) return [];
-  return cards
-    .filter((other) => blockers.includes(other.taskId) && !merged(other))
-    .map((other) => other.key);
+  if (blockers.length === 0) return { keys: [], archived: false };
+  const onBoard = cards.filter((other) => blockers.includes(other.taskId));
+  return {
+    keys: onBoard.filter((other) => !merged(other)).map((other) => other.key),
+    archived: card.column === "backlog" && onBoard.length < blockers.length,
+  };
 }
 
 /** The next free handle for a task added to a breakdown by hand. */

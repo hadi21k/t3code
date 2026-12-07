@@ -110,14 +110,15 @@ describe("objectiveStepOf", () => {
     );
   });
 
-  it("lets a task go once the owner archived the task it waited on", () => {
+  it("keeps holding a task whose blocker was archived: an archived task never merged", () => {
     const step = objectiveStepOf(
       facts({
         milestoneCount: 1,
         tasks: [task("a", { state: "archived" }), task("c", { blockedBy: ["a"] })],
       }),
     );
-    assert.deepStrictEqual(step.ready, ["c"]);
+    assert.deepStrictEqual(step.ready, []);
+    assert.strictEqual(step.state, "running");
   });
 
   it("passes a milestone with no tasks on its own", () => {

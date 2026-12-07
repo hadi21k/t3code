@@ -191,3 +191,48 @@ it.effect("an edit cannot drop or rename a milestone the owner already reviewed"
     }).pipe(Effect.provide(services));
   }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
 );
+
+it.effect(
+  "Adjust while running re-plans the work left, keeping the milestones already reviewed",
+  () =>
+    Effect.gen(function* () {
+      const { services, started } = yield* setup();
+      yield* Effect.gen(function* () {
+        yield* seedProject;
+        const created = yield* send({
+          action: "create",
+          requestId: request("req-1"),
+          projectId: PROJECT,
+          title: "Orders export",
+          goal: "Owners export their orders.",
+          criteria: [],
+        });
+        const store = yield* ObjectiveStore.ObjectiveStore;
+        const planning = Option.getOrThrow(yield* store.get(created.objectiveId));
+        // Running in its second milestone, with a task that waits on an archived one.
+        const running = Option.getOrThrow(
+          yield* store.change(
+            created.objectiveId,
+            planning.revision,
+            { state: "running", milestones: ["Data", "Screen"], reviewedThrough: 0 },
+            null,
+          ),
+        );
+        yield* send({
+          action: "adjust",
+          requestId: request("req-2"),
+          objectiveId: created.objectiveId,
+          expectedRevision: running.revision,
+          note: "The export task was archived; plan the screen without it.",
+        });
+        const adjusted = Option.getOrThrow(yield* store.get(created.objectiveId));
+        assert.strictEqual(adjusted.state, "planning");
+        assert.strictEqual(adjusted.reviewedThrough, 0);
+        assert.strictEqual(
+          adjusted.note,
+          "The export task was archived; plan the screen without it.",
+        );
+        assert.strictEqual(started.length, 2);
+      }).pipe(Effect.provide(services));
+    }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
+);

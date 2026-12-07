@@ -42,10 +42,9 @@ export interface ObjectiveStep {
 }
 
 /**
- * The next step of a running objective. A task becomes Ready once every task it waits on has
- * merged (one the owner archived no longer holds it) and, while milestone reviews are on, once
- * every earlier milestone has been reviewed. A milestone whose tasks all merged stops the
- * objective for its review; a milestone with no tasks passes on its own.
+ * A task becomes Ready once every task it waits on merged (an archived one never does, so it
+ * holds until the owner adjusts) and, with milestone reviews on, every earlier milestone was
+ * reviewed. A milestone whose tasks all merged stops for its review; an empty one passes.
  */
 export function objectiveStepOf(facts: ObjectiveFacts): ObjectiveStep {
   const unchanged = { ready: [], state: facts.state, reviewedThrough: facts.reviewedThrough };
@@ -54,7 +53,7 @@ export function objectiveStepOf(facts: ObjectiveFacts): ObjectiveStep {
   const byId = new Map(facts.tasks.map((task) => [task.taskId, task]));
   const holds = (blocker: string) => {
     const task = byId.get(blocker);
-    return task !== undefined && task.state !== "archived" && !task.merged;
+    return task === undefined || !task.merged;
   };
   let reviewedThrough = facts.reviewedThrough;
   if (facts.milestoneReview) {

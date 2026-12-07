@@ -321,16 +321,24 @@ const make = Effect.gen(function* () {
           return resultOf(changed.value);
         }
         case "adjust": {
+          // At a review it accepts the milestone; while running (a task waits on one that was
+          // archived, say) it re-plans the work left from the milestone at work.
           const objective = yield* objectiveIn(
             input,
-            ["milestone-review"],
-            "This milestone is no longer waiting for your review.",
+            ["milestone-review", "running"],
+            "This objective is no longer running.",
           );
           return resultOf(
             yield* startPlan(
               objective,
               input.expectedRevision,
-              { note: input.note, reviewedThrough: objective.reviewedThrough + 1 },
+              {
+                note: input.note,
+                reviewedThrough:
+                  objective.state === "milestone-review"
+                    ? objective.reviewedThrough + 1
+                    : objective.reviewedThrough,
+              },
               { kind: "milestone.adjusted", sessionId: session.sessionId, dedupeKey },
             ),
           );
