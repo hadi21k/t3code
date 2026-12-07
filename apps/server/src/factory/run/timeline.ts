@@ -362,9 +362,74 @@ export function factoryRunEntryOf(
       return {
         ...base,
         tone: "ok",
-        text: `Pull request #${num(data.number) ?? "?"} merged`,
+        text: `Pull request #${num(data.number) ?? "?"} merged${data.by === "factory" ? " by the factory" : ""}`,
         link: linkUrl,
       };
+    case "merge.readiness": {
+      const checks = Array.isArray(data.checks) ? data.checks.map(record) : [];
+      const open = checks.filter((check) => check.state !== "met").length;
+      return {
+        ...base,
+        tone: data.ready === true ? "ok" : "muted",
+        text:
+          data.ready === true
+            ? `Ready to merge: every condition met on ${str(data.commit).slice(0, 7)}`
+            : `Not ready to merge: ${open} of ${checks.length} conditions not met`,
+      };
+    }
+    case "merge.refused":
+      return {
+        ...base,
+        tone: "warn",
+        text: `The repository did not accept the merge of #${num(data.number) ?? "?"}. The factory tries again at its next look`,
+      };
+    case "merge.watching":
+      return {
+        ...base,
+        tone: "info",
+        text: "Watching the base branch after the merge",
+      };
+    case "merge.watched": {
+      const names = Array.isArray(data.names)
+        ? data.names.filter((n) => typeof n === "string")
+        : [];
+      const listed = names.length === 0 ? "" : ` (${names.join(", ")})`;
+      return data.after === "broken"
+        ? {
+            ...base,
+            tone: "err",
+            text:
+              data.cause === "ci"
+                ? `The base branch's CI failed after the merge${listed}`
+                : `The project's checks failed on the base branch after the merge${listed}`,
+          }
+        : data.after === "unknown"
+          ? {
+              ...base,
+              tone: "warn",
+              text: "The base branch's CI did not finish; the project's checks passed on it",
+            }
+          : { ...base, tone: "ok", text: "The base branch passed after the merge" };
+    }
+    case "merge.reverted":
+      return {
+        ...base,
+        tone: data.merged === true ? "warn" : "err",
+        text:
+          data.merged === true
+            ? `Merged the revert #${num(data.revert) ?? "?"} of #${num(data.number) ?? "?"}. Back to rework`
+            : `Opened the revert #${num(data.revert) ?? "?"}, but the repository did not accept its merge. Merge it yourself. Back to rework`,
+        link: linkUrl,
+      };
+    case "merge.revert.proposed":
+      return {
+        ...base,
+        tone: "warn",
+        text: `Proposed the revert #${num(data.revert) ?? "?"} of your merge of #${num(data.number) ?? "?"}`,
+        link: linkUrl,
+      };
+    case "task.rework":
+      return { ...base, tone: "warn", text: "Back in Ready to build the change again" };
     case "pr.closed":
       return {
         ...base,

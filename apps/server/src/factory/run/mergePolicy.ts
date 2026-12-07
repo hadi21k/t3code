@@ -1,6 +1,7 @@
 import type {
   FactoryMergeCheck,
   FactoryMergeReadiness,
+  FactoryMergeRecord,
   FactoryReviewFinding,
   FactoryReviewRoute,
   FactoryRisk,
@@ -191,6 +192,88 @@ export function readinessSectionOf(readiness: FactoryMergeReadiness): ReadonlyAr
     ...(readiness.commit === null ? [] : ["", `Checked on \`${readiness.commit.slice(0, 12)}\`.`]),
     "",
   ];
+}
+
+/** The events a project's merge record counts, oldest first. */
+export const MERGE_RECORD_EVENTS = [
+  "pr.merged",
+  "pr.closed",
+  "merge.watched",
+  "merge.reverted",
+  "merge.revert.proposed",
+] as const;
+
+/**
+ * A project's merge record (D48): how often the owner decided as the report said, the factory's
+ * and the owner's merges at level 2 or 3, merges that broke the base, reverts, and the reviewer's
+ * rating against how each pull request ended. Level 1 merges have no report and are not counted.
+ */
+export function mergeRecordOf(
+  rows: ReadonlyArray<{ readonly taskId: string; readonly kind: string; readonly data: unknown }>,
+): FactoryMergeRecord {
+  const risks = new Map<FactoryRisk, { merged: number; brokeAfter: number; closed: number }>();
+  const riskRow = (risk: FactoryRisk) => {
+    const found = risks.get(risk) ?? { merged: 0, brokeAfter: 0, closed: 0 };
+    risks.set(risk, found);
+    return found;
+  };
+  const isRisk = (value: unknown): value is FactoryRisk =>
+    value === "low" || value === "medium" || value === "high";
+  const mergedRisk = new Map<string, FactoryRisk>();
+  const record = {
+    decided: 0,
+    matched: 0,
+    factoryMerges: 0,
+    ownerMerges: 0,
+    brokeAfter: 0,
+    reverts: 0,
+  };
+  for (const row of rows) {
+    const data = (row.data ?? {}) as Record<string, unknown>;
+    switch (row.kind) {
+      case "pr.merged": {
+        if (typeof data.level !== "number" || data.level < 2) break;
+        if (data.by === "factory") record.factoryMerges += 1;
+        else {
+          record.ownerMerges += 1;
+          if (typeof data.ready === "boolean") {
+            record.decided += 1;
+            if (data.ready) record.matched += 1;
+          }
+        }
+        if (isRisk(data.risk)) {
+          riskRow(data.risk).merged += 1;
+          mergedRisk.set(row.taskId, data.risk);
+        }
+        break;
+      }
+      case "pr.closed":
+        if (typeof data.ready === "boolean") {
+          record.decided += 1;
+          if (!data.ready) record.matched += 1;
+        }
+        if (isRisk(data.risk)) riskRow(data.risk).closed += 1;
+        break;
+      case "merge.watched": {
+        if (data.after !== "broken") break;
+        record.brokeAfter += 1;
+        const risk = mergedRisk.get(row.taskId);
+        if (risk !== undefined) riskRow(risk).brokeAfter += 1;
+        break;
+      }
+      case "merge.reverted":
+      case "merge.revert.proposed":
+        record.reverts += 1;
+        break;
+    }
+  }
+  return {
+    ...record,
+    risks: (["low", "medium", "high"] as const).flatMap((risk) => {
+      const row = risks.get(risk);
+      return row === undefined ? [] : [{ risk, ...row }];
+    }),
+  };
 }
 
 /** The report as it stands, without its time: a new report is written only when this changes. */

@@ -31,6 +31,7 @@ import * as ServerSettings from "../../serverSettings.ts";
 import { FactoryStore } from "../FactoryStore.ts";
 import { coordinatorStageOf, fixerStageOf } from "../run/agentProfile.ts";
 import type { CheckCommandResult, PullRequestLook } from "../run/FactoryStepPort.ts";
+import { MERGE_RECORD_EVENTS, mergeRecordOf } from "../run/mergePolicy.ts";
 import {
   filesOf,
   freezeDefinition,
@@ -997,9 +998,27 @@ export const layer = Layer.effect(
             })),
             Effect.orElseSucceed(() => null),
           );
+          const mergeEvents = yield* sql<{
+            readonly task_id: string;
+            readonly kind: string;
+            readonly data_json: string;
+          }>`
+          SELECT task_id, kind, data_json FROM factory_task_events
+          WHERE project_id = ${projectId} AND at >= ${since}
+            AND kind IN ${sql.in(MERGE_RECORD_EVENTS)}
+          ORDER BY seq
+        `;
+          const merges = mergeRecordOf(
+            mergeEvents.map((row) => ({
+              taskId: row.task_id,
+              kind: row.kind,
+              data: Option.getOrElse(decodeJson(row.data_json), () => ({})),
+            })),
+          );
           return {
             days,
             runs: runs.length,
+            merges,
             time: {
               stages: stages.map((row) => ({
                 stage: row.stage,

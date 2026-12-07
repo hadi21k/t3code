@@ -341,7 +341,6 @@ export const FactoryMergeState = Schema.Struct({
     Schema.Struct({
       by: Schema.Literals(["factory", "owner"]),
       commit: Schema.NullOr(Schema.String),
-      at: Schema.String,
     }),
   ),
   /** How the base branch did after the merge; null while not merged or not watched. */

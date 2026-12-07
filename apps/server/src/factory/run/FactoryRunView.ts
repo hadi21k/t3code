@@ -26,6 +26,7 @@ import {
   criteriaOf,
   currentStageOf,
   decisionsOf,
+  mergeStateOf,
   openQuestionOf,
   preExistingChecksOf,
   pipelineOf,
@@ -224,6 +225,7 @@ export const layer = Layer.effect(
           review: Option.getOrNull(
             yield* runs.review(task.taskId).pipe(Effect.orElseSucceed(() => Option.none())),
           ),
+          merge: mergeStateOf(state.events),
         };
       }),
     });

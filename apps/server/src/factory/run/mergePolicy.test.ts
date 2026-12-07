@@ -1,7 +1,13 @@
 import { assert, describe, it } from "@effect/vitest";
 
 import type { MergePolicy, PullRequestStanding } from "./FactoryStepPort.ts";
-import { type MergeEvidence, mergeReadinessOf, readinessSectionOf } from "./mergePolicy.ts";
+import {
+  type MergeEvidence,
+  mergeReadinessOf,
+  mergeRecordOf,
+  readinessSectionOf,
+} from "./mergePolicy.ts";
+import { mergeStateOf } from "./runView.ts";
 
 const LEVEL_3_LOW: MergePolicy = { level: 3, allowRisks: ["low"] };
 
@@ -224,5 +230,74 @@ describe("readinessSectionOf", () => {
     );
     assert.include(text, "| The reviewer's risk rating: low | Met |");
     assert.include(text, "Checked on `c2`.");
+  });
+});
+
+describe("mergeRecordOf", () => {
+  it("counts how the owner's decisions matched the report, merges, breaks, reverts and risks", () => {
+    const record = mergeRecordOf([
+      // Ready, and the owner merged it: a match.
+      { taskId: "a", kind: "pr.merged", data: { level: 2, by: "owner", ready: true, risk: "low" } },
+      // Not ready, and the owner merged it anyway: not a match.
+      {
+        taskId: "b",
+        kind: "pr.merged",
+        data: { level: 2, by: "owner", ready: false, risk: "medium" },
+      },
+      // Not ready, and the owner closed it: a match.
+      { taskId: "c", kind: "pr.closed", data: { level: 2, ready: false, risk: "high" } },
+      {
+        taskId: "d",
+        kind: "pr.merged",
+        data: { level: 3, by: "factory", ready: true, risk: "low" },
+      },
+      { taskId: "d", kind: "merge.watched", data: { after: "broken", cause: "ci" } },
+      { taskId: "d", kind: "merge.reverted", data: { merged: true } },
+      // Level 1 has no report: not counted.
+      { taskId: "e", kind: "pr.merged", data: { level: 1, by: "owner" } },
+      { taskId: "f", kind: "pr.closed", data: {} },
+    ]);
+    assert.deepStrictEqual(record, {
+      decided: 3,
+      matched: 2,
+      factoryMerges: 1,
+      ownerMerges: 2,
+      brokeAfter: 1,
+      reverts: 1,
+      risks: [
+        { risk: "low", merged: 2, brokeAfter: 1, closed: 0 },
+        { risk: "medium", merged: 1, brokeAfter: 0, closed: 0 },
+        { risk: "high", merged: 0, brokeAfter: 0, closed: 1 },
+      ],
+    });
+  });
+});
+
+describe("mergeStateOf", () => {
+  it("reads the latest report, who merged, the base after it and the revert from the run", () => {
+    const report = mergeReadinessOf(LEVEL_3_LOW, STANDING, EVIDENCE);
+    assert.deepStrictEqual(
+      mergeStateOf([
+        { kind: "merge.readiness", data: { number: 7, ...report } },
+        { kind: "pr.merged", data: { level: 3, by: "factory", commit: "m7" } },
+        { kind: "merge.watching", data: {} },
+        { kind: "merge.watched", data: { after: "broken", cause: "checks", names: ["tests"] } },
+        {
+          kind: "merge.reverted",
+          data: { revert: 8, url: "https://forge.invalid/pull/8", merged: true },
+        },
+      ]),
+      {
+        readiness: report,
+        merged: { by: "factory", commit: "m7" },
+        after: "broken",
+        broke: { cause: "checks", names: ["tests"] },
+        revert: { number: 8, url: "https://forge.invalid/pull/8", merged: true },
+      },
+    );
+  });
+
+  it("is null at level 1, where the run never reports on readiness", () => {
+    assert.isNull(mergeStateOf([{ kind: "pr.merged", data: { level: 1, by: "owner" } }]));
   });
 });

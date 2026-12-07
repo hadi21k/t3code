@@ -7,6 +7,8 @@ import {
   type FactoryPipelineStep,
   type FactoryStageResult,
   type FactoryDecision,
+  type FactoryMergeReadiness,
+  type FactoryMergeState,
   type FactoryOwnerStops,
   type FactoryPreExistingCheck,
   FACTORY_STOP_REASONS,
@@ -143,6 +145,61 @@ export function decisionsOf(events: ReadonlyArray<TaskEvent>): ReadonlyArray<Fac
   });
 }
 
+/**
+ * The run's readiness report, merge, the base branch after it and any revert (D48); null when
+ * the run never reported on readiness nor merged at level 2 or 3.
+ */
+export function mergeStateOf(events: ReadonlyArray<TaskEvent>): FactoryMergeState | null {
+  let readiness: FactoryMergeReadiness | null = null;
+  let merged: FactoryMergeState["merged"] = null;
+  let after: FactoryMergeState["after"] = null;
+  let broke: FactoryMergeState["broke"] = null;
+  let revert: FactoryMergeState["revert"] = null;
+  const names = (value: unknown) =>
+    Array.isArray(value) ? value.filter((name): name is string => typeof name === "string") : [];
+  for (const event of events) {
+    const data = record(event.data);
+    switch (event.kind) {
+      case "merge.readiness": {
+        const { number: _number, ...report } = data;
+        readiness = report as unknown as FactoryMergeReadiness;
+        break;
+      }
+      case "pr.merged":
+        if (typeof data.level === "number" && data.level > 1) {
+          merged = {
+            by: data.by === "factory" ? "factory" : "owner",
+            commit: typeof data.commit === "string" ? data.commit : null,
+          };
+        }
+        break;
+      case "merge.watching":
+        after = "watching";
+        break;
+      case "merge.watched":
+        after =
+          data.after === "broken" ? "broken" : data.after === "unknown" ? "unknown" : "healthy";
+        broke =
+          data.cause === "ci" || data.cause === "checks"
+            ? { cause: data.cause, names: names(data.names) }
+            : null;
+        break;
+      case "merge.reverted":
+      case "merge.revert.proposed":
+        if (typeof data.revert === "number" && typeof data.url === "string") {
+          revert = {
+            number: data.revert,
+            url: data.url,
+            merged: event.kind === "merge.reverted" && data.merged === true,
+          };
+        }
+        break;
+    }
+  }
+  if (readiness === null && merged === null) return null;
+  return { readiness, merged, after, broke, revert };
+}
+
 /** Checks the run found already failing on the base commit (D39). */
 export function preExistingChecksOf(
   events: ReadonlyArray<TaskEvent>,
@@ -273,7 +330,9 @@ export function runOverlayOf(input: RunOverlayInput): CardOverlay {
   if (run.status === "completed") {
     const label =
       ended?.kind === "pr.merged"
-        ? "Merged"
+        ? lastOf(events, ["merge.revert.proposed"]) === undefined
+          ? "Merged"
+          : "Merged · revert proposed"
         : pullRequest !== null
           ? "Pull request opened"
           : "Finished";
@@ -389,6 +448,15 @@ export function runOverlayOf(input: RunOverlayInput): CardOverlay {
         "Waiting for your answer",
         `${stageTitle ?? "A stage"} asks to ${String(record(waitingPermission.data).tool ?? "act")}.`,
       ),
+    };
+  }
+  // After a merge at level 2 or 3 the run still follows it, on the base branch (D48).
+  if (pullRequest?.state === "merged" && lastOf(events, ["merge.watching"]) !== undefined) {
+    return {
+      ...base,
+      column: "in-review",
+      stageLabel: "Merged · watching the base branch",
+      attention: null,
     };
   }
   if (pullRequest !== null && pullRequest.state === "open") {
