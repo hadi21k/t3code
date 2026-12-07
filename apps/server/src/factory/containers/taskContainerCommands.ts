@@ -255,6 +255,19 @@ export const reapArgs = (container: string, keep: ReadonlyArray<string>): Readon
   ...keep,
 ];
 
+/**
+ * `docker exec` that asks every agent group to stop and waits up to `seconds` for them to go.
+ * Claude writes what a session cost only when it exits on a signal it can handle.
+ */
+export const endAgentsArgs = (container: string, seconds: number): ReadonlyArray<string> => [
+  "exec",
+  container,
+  "/bin/sh",
+  "-c",
+  `for f in ${AGENT_PIDS}/*; do [ -f "$f" ] && kill -TERM -"$(cat "$f")" 2>/dev/null; done; i=0; while [ "$i" -lt "$0" ]; do left=0; for f in ${AGENT_PIDS}/*; do [ -f "$f" ] && kill -0 -"$(cat "$f")" 2>/dev/null && left=1; done; [ "$left" = 0 ] && exit 0; sleep 1; i=$((i+1)); done; exit 0`,
+  String(seconds),
+];
+
 /** `docker exec` that forgets the pid files of a container that was stopped. */
 export const clearAgentsArgs = (container: string): ReadonlyArray<string> => [
   "exec",

@@ -34,8 +34,24 @@ export const RunOverrides = Schema.Struct({
   /** Gates the repository leaves off and this instance switches on. */
   gates: Schema.Array(Schema.String),
   maxRuntimeMode: RuntimeMode,
+  /** Agent name to the instructions a benchmark's candidate gives it in place of its own (D44). */
+  instructions: Schema.optional(Schema.Record(Schema.String, Schema.String)),
 });
 export type RunOverrides = typeof RunOverrides.Type;
+
+/**
+ * A benchmark's run of a case (D44): it pushes nothing and opens no pull request, it ends where
+ * it would reach the owner, and the reference reviewer grades it against the case's saved checks.
+ */
+export const BenchRun = Schema.Struct({
+  attemptId: Schema.String,
+  caseId: Schema.String,
+  /** The production setup the benchmark started with, whose checks find regressions for both sides. */
+  gradeHash: Schema.String,
+  /** A stop case (D39) is graded on its stops alone, so the reference does not run. */
+  kind: Schema.Literals(["task", "stop"]),
+});
+export type BenchRun = typeof BenchRun.Type;
 
 export const FactoryRunPayload = Schema.Struct({
   taskId: Schema.String,
@@ -44,6 +60,7 @@ export const FactoryRunPayload = Schema.Struct({
   definitionHash: Schema.String,
   /** Part of the payload, so the run keeps them however the instance's overrides change. */
   overrides: Schema.optional(RunOverrides),
+  bench: Schema.optional(BenchRun),
 });
 export type FactoryRunPayload = typeof FactoryRunPayload.Type;
 
@@ -574,6 +591,10 @@ export class FactoryStepPort extends Context.Service<
       worktree: string,
       snapshot: WorktreeSnapshot,
     ) => Op<void>;
+    /** A benchmark case's saved checks, read only for the reference reviewer's brief (D44). */
+    readonly benchKey: (caseId: string) => Op<ReadonlyArray<string>>;
+    /** Ties a benchmark's run to its task and its attempt, as a started task's run is tied. */
+    readonly benchAttached: (p: FactoryRunPayload, runId: string) => Op<void>;
     /** Keeps one review of the whole run with its risk rating (D42). */
     readonly recordReview: (
       p: FactoryRunPayload,

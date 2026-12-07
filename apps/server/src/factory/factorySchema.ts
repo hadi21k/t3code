@@ -596,6 +596,108 @@ const step009FactoryReviews = Effect.gen(function* () {
   `;
 });
 
+const step011FactoryBenchmarks = Effect.gen(function* () {
+  const sql = yield* SqlClient.SqlClient;
+  // A case is a finished task kept to run again (D44): its text, its base commit and the
+  // verifier's saved check, the hidden answer key no candidate sees. A stop case is a D39
+  // situation; it has no saved check and is graded on the stops it makes.
+  yield* sql`
+    CREATE TABLE factory_bench_cases (
+      case_id TEXT PRIMARY KEY,
+      project_id TEXT NOT NULL REFERENCES factory_projects(project_id) ON DELETE CASCADE,
+      kind TEXT NOT NULL CHECK (kind IN ('task', 'stop')),
+      task_id TEXT,
+      title TEXT NOT NULL,
+      description TEXT NOT NULL,
+      criteria_json TEXT NOT NULL CHECK (json_valid(criteria_json)),
+      attachments_json TEXT NOT NULL DEFAULT '[]' CHECK (json_valid(attachments_json)),
+      task_type TEXT,
+      risk TEXT,
+      base_branch TEXT NOT NULL,
+      base_commit TEXT,
+      checks_json TEXT NOT NULL DEFAULT '[]' CHECK (json_valid(checks_json)),
+      solved_hash TEXT,
+      solved_version INTEGER,
+      created_at TEXT NOT NULL,
+      UNIQUE (project_id, task_id)
+    ) WITHOUT ROWID
+  `;
+  yield* sql`
+    CREATE TABLE factory_bench_runs (
+      bench_id TEXT PRIMARY KEY,
+      project_id TEXT NOT NULL REFERENCES factory_projects(project_id) ON DELETE CASCADE,
+      kind TEXT NOT NULL CHECK (kind IN ('candidate', 'nightly')),
+      candidate_json TEXT NOT NULL CHECK (json_valid(candidate_json)),
+      production_hash TEXT NOT NULL,
+      production_version INTEGER,
+      candidate_hash TEXT NOT NULL,
+      cases_json TEXT NOT NULL CHECK (json_valid(cases_json)),
+      repeats INTEGER NOT NULL CHECK (repeats BETWEEN 1 AND 5),
+      cap_usd REAL CHECK (cap_usd IS NULL OR cap_usd > 0),
+      status TEXT NOT NULL CHECK (
+        status IN ('running', 'finished', 'capped', 'cancelled', 'failed')
+      ),
+      reason TEXT,
+      run_id TEXT,
+      actor TEXT NOT NULL,
+      created_at TEXT NOT NULL,
+      ended_at TEXT
+    ) WITHOUT ROWID
+  `;
+  yield* sql`CREATE INDEX factory_bench_runs_project ON factory_bench_runs (project_id, created_at)`;
+  // One run of one case under one side. Its measures are filled when it is graded.
+  yield* sql`
+    CREATE TABLE factory_bench_attempts (
+      attempt_id TEXT PRIMARY KEY,
+      bench_id TEXT NOT NULL REFERENCES factory_bench_runs(bench_id) ON DELETE CASCADE,
+      case_id TEXT NOT NULL,
+      side TEXT NOT NULL CHECK (side IN ('production', 'candidate')),
+      repeat INTEGER NOT NULL,
+      task_id TEXT,
+      run_id TEXT,
+      status TEXT NOT NULL CHECK (
+        status IN ('waiting', 'running', 'graded', 'failed', 'skipped')
+      ),
+      reason TEXT,
+      ended_as TEXT,
+      reached_pr INTEGER,
+      owner_stops INTEGER,
+      send_backs INTEGER,
+      solved INTEGER,
+      verdict TEXT CHECK (verdict IS NULL OR verdict IN ('pass', 'fail')),
+      grade_json TEXT CHECK (grade_json IS NULL OR json_valid(grade_json)),
+      regressions INTEGER,
+      duration_ms INTEGER,
+      wait_ms INTEGER,
+      tokens INTEGER,
+      cost_usd REAL,
+      grade_cost_usd REAL,
+      usage_pending INTEGER,
+      verifier_agreed REAL,
+      reviewer_agreed INTEGER,
+      started_at TEXT,
+      ended_at TEXT,
+      UNIQUE (bench_id, case_id, side, repeat)
+    ) WITHOUT ROWID
+  `;
+  // A benchmark's runs are tasks of their own, kept off the board and out of its reports.
+  yield* sql`ALTER TABLE factory_tasks ADD COLUMN bench_attempt_id TEXT`;
+  yield* sql`
+    CREATE VIEW factory_view_bench_cases AS
+    SELECT c.case_id, c.project_id, c.kind, c.task_id, c.title, c.task_type, c.risk,
+      c.base_branch, c.base_commit, json_array_length(c.criteria_json) AS criteria,
+      json_array_length(c.checks_json) AS saved_checks, c.solved_version, c.created_at
+    FROM factory_bench_cases c
+  `;
+  yield* sql`
+    CREATE VIEW factory_view_bench_attempts AS
+    SELECT a.*, r.project_id, r.kind AS bench_kind, c.title AS case_title
+    FROM factory_bench_attempts a
+    JOIN factory_bench_runs r ON r.bench_id = a.bench_id
+    LEFT JOIN factory_bench_cases c ON c.case_id = a.case_id
+  `;
+});
+
 const step010FactoryObjectives = Effect.gen(function* () {
   const sql = yield* SqlClient.SqlClient;
   // An objective above tasks (D47). It is the memory its tasks' Foremen do not keep (D3):
@@ -701,6 +803,7 @@ const factorySchemaSteps = [
   ["008_FactoryEvidence", step008FactoryEvidence],
   ["009_FactoryReviews", step009FactoryReviews],
   ["010_FactoryObjectives", step010FactoryObjectives],
+  ["011_FactoryBenchmarks", step011FactoryBenchmarks],
   ["012_FactoryMergeLevels", step012FactoryMergeLevels],
 ] as const;
 

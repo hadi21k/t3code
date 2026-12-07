@@ -8,6 +8,7 @@ import * as Ref from "effect/Ref";
 
 import { ProcessRunner } from "../../processRunner.ts";
 import { FactoryStepError } from "../run/FactoryStepPort.ts";
+import { localTaskEnv } from "./localHome.ts";
 import {
   containerHolding,
   containerNameOf,
@@ -22,6 +23,8 @@ export interface Entry {
   readonly container: string;
   /** What a process entering the container gets beyond the server's environment. */
   readonly env: Readonly<Record<string, string>>;
+  /** Its work stays on the instance: each process's forge sign-ins are blanked (D44). */
+  readonly local?: boolean;
   /** Gets the container running and its network ruled; fails when it cannot. */
   readonly ensure: Effect.Effect<void, FactoryStepError>;
 }
@@ -184,7 +187,8 @@ export const layerAgentScope = Layer.effect(
           container: entry.container,
           cwd: input.cwd,
           env: input.env,
-          extra: entry.env,
+          extra:
+            entry.local === true ? { ...localTaskEnv(input.env ?? {}), ...entry.env } : entry.env,
           token,
           command: input.command,
           args: input.args,

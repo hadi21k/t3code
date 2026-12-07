@@ -1228,6 +1228,9 @@ export const WorktreeCleanup = Schema.NullOr(
 );
 export type WorktreeCleanup = typeof WorktreeCleanup.Type;
 
+/** A benchmark usage cap in US dollars at API prices (D40); null is no cap. */
+const FactoryBenchCapUsd = Schema.NullOr(Schema.Finite.check(Schema.isGreaterThan(0)));
+
 export const PROJECT_SCOPED_SERVER_SETTING_KEYS = [
   "worktreeCleanup",
   "defaultModelSelection",
@@ -1258,6 +1261,9 @@ export const PROJECT_SCOPED_SERVER_SETTING_KEYS = [
   "speechProjectCustomWords",
   "mcpServers",
   "disabledSkills",
+  "factoryBenchNightly",
+  "factoryBenchNightCapUsd",
+  "factoryBenchCapUsd",
 ] as const;
 export type ProjectScopedServerSettingKey = (typeof PROJECT_SCOPED_SERVER_SETTING_KEYS)[number];
 
@@ -1302,6 +1308,9 @@ export const ProjectSettingsOverrides = Schema.Struct({
   // Sparse: merged per name over the environment's value, not a replacement.
   mcpServers: ForwardCompatibleOptional(McpServerProjectOverrides),
   disabledSkills: ForwardCompatibleOptional(DisabledSkillsProjectOverride),
+  factoryBenchNightly: Schema.optionalKey(Schema.Boolean),
+  factoryBenchNightCapUsd: Schema.optionalKey(FactoryBenchCapUsd),
+  factoryBenchCapUsd: Schema.optionalKey(FactoryBenchCapUsd),
   // The project's factory Tool Room (D56): its own, never inherited, so not a scoped setting.
   factoryTools: ForwardCompatibleOptional(FactoryTools),
 } satisfies Record<ProjectScopedServerSettingKey | "providerInstances" | "factoryTools", unknown>);
@@ -1331,6 +1340,8 @@ const NULLABLE_PROJECT_SETTINGS_OVERRIDES: ReadonlySet<ProjectScopedServerSettin
   "reviewGuideModelSelection",
   "pullRequestMergeMethod",
   "sidebarAutoSettleAfterDays",
+  "factoryBenchNightCapUsd",
+  "factoryBenchCapUsd",
 ]);
 
 /** Reclaimable bytes from which the offline `t3 doctor` repair is worth suggesting. */
@@ -1604,6 +1615,14 @@ export const ServerSettings = Schema.Struct({
   factoryOutboundAllowList: FactoryOutboundAllowList.pipe(
     Schema.withDecodingDefault(Effect.succeed([])),
   ),
+  /** Benchmarks (D44): each night the newest finished tasks run again under production. */
+  factoryBenchNightly: Schema.Boolean.pipe(Schema.withDecodingDefault(Effect.succeed(false))),
+  /** What the nightly sample may spend in one night. */
+  factoryBenchNightCapUsd: FactoryBenchCapUsd.pipe(
+    Schema.withDecodingDefault(Effect.succeed(null)),
+  ),
+  /** The most one benchmark may spend. */
+  factoryBenchCapUsd: FactoryBenchCapUsd.pipe(Schema.withDecodingDefault(Effect.succeed(null))),
   /** Beta: Claude and Codex predict the next prompt after completed turns. Codex follows a change at once; open Claude threads after they restart. */
   promptSuggestionsEnabled: Schema.Boolean.pipe(Schema.withDecodingDefault(Effect.succeed(false))),
   sidebarAutoSettleKeepPullRequests: Schema.Boolean.pipe(
@@ -2056,6 +2075,9 @@ export const ServerSettingsPatch = Schema.Struct({
   factoryTaskCpus: Schema.optionalKey(FactoryTaskCpus),
   factoryOutboundAllowListEnabled: Schema.optionalKey(Schema.Boolean),
   factoryOutboundAllowList: Schema.optionalKey(FactoryOutboundAllowList),
+  factoryBenchNightly: Schema.optionalKey(Schema.Boolean),
+  factoryBenchNightCapUsd: Schema.optionalKey(FactoryBenchCapUsd),
+  factoryBenchCapUsd: Schema.optionalKey(FactoryBenchCapUsd),
   promptSuggestionsEnabled: Schema.optionalKey(Schema.Boolean),
   backgroundActivity: Schema.optionalKey(
     Schema.Struct({
@@ -2154,6 +2176,17 @@ function carriesProjectScripts(patch: ServerSettingsPatch): boolean {
   );
 }
 
+const BENCH_SETTING_KEYS = [
+  "factoryBenchNightly",
+  "factoryBenchNightCapUsd",
+  "factoryBenchCapUsd",
+] as const;
+
+/** A project's override is written whole, so the server checks it against what is stored. */
+function carriesBenchSettings(patch: ServerSettingsPatch): boolean {
+  return BENCH_SETTING_KEYS.some((key) => patch[key] !== undefined);
+}
+
 export function requiredScopesForServerSettingsPatch(
   patch: ServerSettingsPatch,
 ): ReadonlyArray<AuthEnvironmentScope> {
@@ -2202,6 +2235,8 @@ export function requiredScopesForServerSettingsPatch(
     ...(changesAccess ? [AuthAccessWriteScope] : []),
     // Saving a script is choosing a command for the host to run, wherever the patch carries it.
     ...(carriesProjectScripts(patch) ? [AuthOrchestrationOperateScope] : []),
+    // The nightly sample starts agents by itself, and its caps bound what they spend.
+    ...(carriesBenchSettings(patch) ? [AuthOrchestrationOperateScope] : []),
     // Sealing lets unattended factory agents run with full access, which is a shell on the host.
     ...(patch.factorySealedInstance === undefined ? [] : [AuthTerminalOperateScope]),
     // The allow-list is what unattended agents may reach: loosening it is the same kind of grant.

@@ -72,6 +72,7 @@ export * from "./milestones.ts";
 export * from "./workflow.ts";
 export * from "./factory.ts";
 export * from "./factoryTools.ts";
+export * from "./factoryBench.ts";
 export * from "./worktreeMcp.ts";
 export * from "./resourceTelemetry.ts";
 export * from "./rpc.ts";

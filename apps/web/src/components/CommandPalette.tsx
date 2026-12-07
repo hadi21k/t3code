@@ -64,6 +64,7 @@ import { useLocation, useNavigate, useRouter } from "@tanstack/react-router";
 import {
   ArrowLeftIcon,
   BugIcon,
+  GaugeIcon,
   ChartColumnIcon,
   ChartNoAxesColumnIcon,
   CheckIcon,
@@ -841,6 +842,7 @@ function OpenCommandPaletteDialog(props: {
       : { environmentId: currentProjectEnvironmentId, projectId: currentProjectId };
   const openFactory = useFactoryLink(factoryOnScreen);
   const openFactoryReports = useFactoryLink(factoryOnScreen, "reports");
+  const openFactoryBenchmarks = useFactoryLink(factoryOnScreen, "benchmarks");
   const currentProject = resolveCommandPaletteProject(
     projectByKey,
     currentProjectEnvironmentId,
@@ -1874,6 +1876,17 @@ function OpenCommandPaletteDialog(props: {
       title: gt("Open factory reports"),
       icon: <ChartColumnIcon className={ITEM_ICON_CLASS} />,
       run: openFactoryReports,
+    });
+  }
+
+  if (openFactoryBenchmarks !== null) {
+    actionItems.push({
+      kind: "action",
+      value: "action:factory-benchmarks",
+      searchTerms: ["factory", "benchmarks", "compare", "setup", "candidate", "nightly"],
+      title: gt("Open factory benchmarks"),
+      icon: <GaugeIcon className={ITEM_ICON_CLASS} />,
+      run: openFactoryBenchmarks,
     });
   }
 

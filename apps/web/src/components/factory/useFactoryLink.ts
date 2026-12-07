@@ -13,7 +13,7 @@ import { useFactoryEnvironmentIds } from "./useFactoryEnvironmentIds";
  */
 export function useFactoryLink(
   onScreen: { readonly environmentId: EnvironmentId; readonly projectId: ProjectId } | null = null,
-  page: "board" | "reports" = "board",
+  page: "board" | "reports" | "benchmarks" = "board",
 ): (() => Promise<void>) | null {
   const navigate = useNavigate();
   const project = pickFactoryProject(useProjects(), useFactoryEnvironmentIds(), onScreen);
@@ -22,5 +22,7 @@ export function useFactoryLink(
   return () =>
     page === "reports"
       ? navigate({ to: "/projects/$projectKey/factory/reports", ...target })
-      : navigate({ to: "/projects/$projectKey/factory", ...target });
+      : page === "benchmarks"
+        ? navigate({ to: "/projects/$projectKey/factory/benchmarks", ...target })
+        : navigate({ to: "/projects/$projectKey/factory", ...target });
 }

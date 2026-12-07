@@ -23,6 +23,7 @@ import * as FactoryTasks from "./FactoryTasks.ts";
 import * as FactoryRunRecord from "./record/FactoryRunRecord.ts";
 import * as FactoryChanges from "./run/FactoryChanges.ts";
 import * as FactoryRuns from "./run/FactoryRuns.ts";
+import * as FactoryBenchStore from "./bench/FactoryBenchStore.ts";
 import * as FactoryObjectives from "./objectives/FactoryObjectives.ts";
 import * as ObjectiveStore from "./objectives/ObjectiveStore.ts";
 import * as Workflows from "../workflows/Workflows.ts";
@@ -47,6 +48,7 @@ const setup = Effect.fn("setup")(function* () {
     Layer.succeed(FactoryChanges.FactoryChanges, {} as never),
     Layer.succeed(FactoryRunRecord.FactoryRunRecord, {} as never),
     Layer.succeed(Workflows.Workflows, {} as never),
+    Layer.succeed(FactoryBenchStore.FactoryBenchStore, {} as never),
     Layer.succeed(FactoryRuns.FactoryRuns, {
       // A task already off its run refuses, as the real cancel does.
       cancel: (_taskId: string, _session: unknown, requestId: string) =>

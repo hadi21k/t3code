@@ -164,6 +164,8 @@ export const AgentProfile = Schema.Struct({
   refuseMerges: Schema.optional(Schema.Boolean),
   /** File edits and commands that change the repository's history are refused; commands still run. */
   refuseWrites: Schema.optional(Schema.Boolean),
+  /** Every push and every pull request or issue write is refused: work that must stay local. */
+  refusePublish: Schema.optional(Schema.Boolean),
 });
 export type AgentProfile = typeof AgentProfile.Type;
 
