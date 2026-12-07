@@ -2182,13 +2182,9 @@ const BENCH_SETTING_KEYS = [
   "factoryBenchCapUsd",
 ] as const;
 
+/** A project's override is written whole, so the server checks it against what is stored. */
 function carriesBenchSettings(patch: ServerSettingsPatch): boolean {
-  return (
-    BENCH_SETTING_KEYS.some((key) => patch[key] !== undefined) ||
-    Object.values(patch.projectSettingsOverrides ?? {}).some((overrides) =>
-      BENCH_SETTING_KEYS.some((key) => overrides?.[key] !== undefined),
-    )
-  );
+  return BENCH_SETTING_KEYS.some((key) => patch[key] !== undefined);
 }
 
 export function requiredScopesForServerSettingsPatch(

@@ -300,6 +300,7 @@ import * as SessionStore from "./auth/SessionStore.ts";
 import { failEnvironmentAuthInvalid, failEnvironmentInternal } from "./auth/http.ts";
 import * as SourceControlRateLimit from "@t3tools/source-control-core/server/SourceControlRateLimit";
 import { isNetworkPath } from "@t3tools/shared/path";
+import { changesProjectBenchSettings } from "@t3tools/shared/projectSettings";
 import * as RelayClient from "@t3tools/shared/relayClient";
 import {
   SOCKET_FRAME_PARTS_QUERY_PARAM,
@@ -2989,6 +2990,14 @@ export const layerWsRpc = (
                 )
               : undefined;
             const nextPatch = { ...patch, ...(deviceHosts ? { deviceHosts } : {}) };
+            // The nightly sample starts agents by itself; a project's override, removal included,
+            // is only visible against what is stored.
+            if (
+              !currentSession.scopes.includes(AuthOrchestrationOperateScope) &&
+              changesProjectBenchSettings(yield* serverSettings.getSettings, nextPatch)
+            ) {
+              return yield* rpcAuthorizationError(AuthOrchestrationOperateScope);
+            }
             const settings = yield* providerInstanceMutation === undefined
               ? serverSettings.updateSettings(nextPatch)
               : serverSettings.updateProviderInstance(providerInstanceMutation, nextPatch);
