@@ -1,5 +1,6 @@
 import {
   FACTORY_OWNER_REASONS,
+  type FactoryMergeReadiness,
   type FactoryOwnerReason,
   type FactoryReviewFinding,
   type FactoryReviewRoute,
@@ -52,15 +53,20 @@ import {
   stagesBehind,
 } from "./coordinator.ts";
 import { type FrozenDefinition, type FrozenStage, stageOf } from "./frozen.ts";
+import { mergeReadinessOf, readinessKey } from "./mergePolicy.ts";
 import { changesSince } from "./worktreeSnapshot.ts";
 import {
   type ApprovalRecord,
   type BaselineRun,
   type CheckRun,
+  type CiStanding,
   type FactoryEventWrite,
   FactoryRunPayload,
   type FactoryStepPort,
   type KeptEvidence,
+  type MergeOutcome,
+  type MergePolicy,
+  type PullRequestStanding,
   type WorktreeHead,
   type PullRequestLook,
   type PullRequestOpened,
@@ -141,7 +147,24 @@ interface Position {
   readonly evidenceRounds: Map<string, number>;
   /** The latest review of the run, for the pull request and the Foreman (D42). */
   review: LatestReview | null;
+  /** The commit the pull request carries, as the run proved it before pushing (D41). */
+  pushed: string | null;
+  /** The latest readiness report at merge level 2 or 3, and its key without its time (D48). */
+  readiness: FactoryMergeReadiness | null;
+  readinessKey: string | null;
+  /** The last reason the forge refused the factory's merge, so it is reported once. */
+  refusal: string | null;
 }
+
+/** Looks at the base branch's CI after a merge before the factory stops waiting on it (D48). */
+const WATCH_LOOKS = 12;
+
+/** A new push, or a level lowered to 1, leaves no report standing (D48). */
+const forgetReadiness = (pos: Position) => {
+  pos.readiness = null;
+  pos.readinessKey = null;
+  pos.refusal = null;
+};
 
 interface LatestReview {
   readonly result: ReviewResult;
@@ -268,7 +291,7 @@ const bump = (map: Map<string, number>, key: string) => {
  */
 export const factoryTask = (
   port: FactoryStepPort["Service"],
-  version: 1 | 2 | 3 | 4 | 5 | 6 | 7 = 7,
+  version: 1 | 2 | 3 | 4 | 5 | 6 | 7 | 8 = 8,
 ) => {
   const coordinated = version >= 2;
   const sealedRuns = version >= 3;
@@ -276,6 +299,7 @@ export const factoryTask = (
   const learns = version >= 5;
   const verifies = version >= 6;
   const foreman = version >= 7;
+  const merges = version >= 8;
 
   /** Keeps what a stage or fixer saved for the next agents, once per turn (D55). */
   const keepKnowledge = (
@@ -1718,6 +1742,7 @@ export const factoryTask = (
           port.commitWork(p, worktree, `${setup.key} ${setup.title}`),
         )
       : head.commit;
+    pos.pushed = commit;
     // Whatever reran on the way here, evidence of any other commit no longer proves this one.
     const marked = yield* step(
       `stale:pr:${n}`,
@@ -1767,6 +1792,226 @@ export const factoryTask = (
       },
     });
     return { stage: first.name, sendBack: null };
+  });
+
+  /** The pull request's body as it stands, with the readiness report when there is one. */
+  const bodyOf = (definition: FrozenDefinition, setup: RunSetup, pos: Position) =>
+    pullRequestBody({
+      setup,
+      latest: pos.latest,
+      decisions: pos.decisions,
+      preExisting: pos.preExisting,
+      ...(verifies ? { proof: proofRows(definition, setup, pos) } : {}),
+      ...(foreman
+        ? { review: pos.review?.result ?? null, reviewModel: pos.review?.model ?? null }
+        : {}),
+      ...(merges ? { readiness: pos.readiness } : {}),
+    });
+
+  /**
+   * One look's readiness report at merge level 2 or 3 (D48), written to the task and the pull
+   * request when it changed. At level 3 with every condition met the engine merges, pinned to the
+   * commit it checked: the merge commit, or null when the forge did not say. Undefined when the
+   * pull request stays open.
+   */
+  const followReadiness = Effect.fn("factory.readiness")(function* (
+    port_: FactoryStepPort["Service"],
+    p: FactoryRunPayload,
+    runId: string,
+    definition: FrozenDefinition,
+    setup: RunSetup,
+    pos: Position,
+    n: number,
+    k: number,
+  ) {
+    const opened = pos.pullRequest!;
+    const policy = yield* step(
+      `pr:policy:${n}:${k}`,
+      { returns: json<MergePolicy>() },
+      port_.mergePolicy(p),
+    );
+    if (policy.level === 1) {
+      forgetReadiness(pos);
+      return undefined;
+    }
+    const standing = yield* step(
+      `pr:standing:${n}:${k}`,
+      { returns: json<PullRequestStanding>() },
+      port_.standing(p, opened),
+    );
+    const review =
+      pos.review === null
+        ? null
+        : {
+            commit: pos.review.commit,
+            route: pos.review.route,
+            risk: pos.review.result.risk.rating,
+            findings: pos.review.result.findings,
+            missing: pos.review.result.missingEvidence.map(
+              (item) => `${item.criterion === null ? "" : `${item.criterion}: `}${item.what}`,
+            ),
+          };
+    const readiness = mergeReadinessOf(policy, standing, {
+      pushed: pos.pushed,
+      unproven: missingProofOf(definition, pos.proof, standing.head).map((stage) => stage.title),
+      review,
+      verdicts: proofRows(definition, setup, pos).map((row) => ({
+        id: row.id,
+        verdict: row.verdict,
+      })),
+    });
+    pos.readiness = readiness;
+    const key = readinessKey(readiness);
+    if (key !== pos.readinessKey) {
+      pos.readinessKey = key;
+      yield* event(p, runId, `ev:merge:readiness:${n}:${k}`, {
+        kind: "merge.readiness",
+        actor: "engine",
+        data: { number: opened.number, ...readiness },
+      });
+      // The report on the pull request is a courtesy: a forge that refuses the edit stops nothing.
+      yield* step(
+        `pr:readiness-body:${n}:${k}`,
+        { returns: Schema.Boolean },
+        port_
+          .describePullRequest(
+            p,
+            opened,
+            bodyOf(definition, setup, pos),
+            proofRows(definition, setup, pos).flatMap((row) =>
+              row.image === null ? [] : [row.image],
+            ),
+          )
+          .pipe(
+            Effect.as(true),
+            Effect.catch((error) =>
+              Effect.logWarning("The pull request's readiness report was not written", {
+                error,
+              }).pipe(Effect.as(false)),
+            ),
+          ),
+      );
+    }
+    if (policy.level !== 3 || !readiness.ready) return undefined;
+    const outcome = yield* step(
+      `pr:merge:${n}:${k}`,
+      { returns: json<MergeOutcome>() },
+      port_.merge(p, opened, readiness.commit),
+    );
+    if (outcome.merged) return outcome.commit;
+    if (outcome.detail !== pos.refusal) {
+      pos.refusal = outcome.detail;
+      yield* event(p, runId, `ev:merge:refused:${n}:${k}`, {
+        kind: "merge.refused",
+        actor: "engine",
+        data: { number: opened.number, commit: readiness.commit, detail: outcome.detail },
+      });
+    }
+    return undefined;
+  });
+
+  /**
+   * After a merge at level 2 or 3, waits for the base branch's CI on the merge commit and runs the
+   * project's checks there (D48). When either fails, the factory reverts its own merge at once and
+   * the task goes back to rework; a merge the owner made gets a revert proposal instead.
+   */
+  const watchBase = Effect.fn("factory.watchBase")(function* (
+    port_: FactoryStepPort["Service"],
+    p: FactoryRunPayload,
+    runId: string,
+    definition: FrozenDefinition,
+    setup: RunSetup,
+    pos: Position,
+    opened: PullRequestOpened,
+    commit: string,
+    by: "factory" | "owner",
+  ) {
+    yield* event(p, runId, "ev:merge:watching", {
+      kind: "merge.watching",
+      actor: "engine",
+      data: { number: opened.number, commit, by },
+    });
+    let ci: CiStanding | null = null;
+    for (let w = 1; w <= WATCH_LOOKS; w++) {
+      yield* sleep(`merge:wait:${w}`, duration(setup.lookEvery));
+      ci = yield* step(
+        `merge:ci:${w}`,
+        { returns: json<CiStanding>() },
+        port_.baseCi(p, opened, commit),
+      );
+      if (ci.state !== "running") break;
+    }
+    let broke: { readonly cause: "ci" | "checks"; readonly names: ReadonlyArray<string> } | null =
+      ci?.state === "failed" ? { cause: "ci", names: ci.names } : null;
+    // A check that already failed on the base before this task is not this merge's doing (D39).
+    const known = new Set(pos.preExisting.map((check) => check.name));
+    const checks = [
+      ...new Set(
+        definition.stages.flatMap((stage) =>
+          stage.kind === "check" && stage.check !== null ? [stage.check] : [],
+        ),
+      ),
+    ];
+    if (broke === null && pos.worktree !== null) {
+      for (const check of checks) {
+        const ran = yield* step(
+          `merge:checks:${check}`,
+          { returns: json<BaselineRun>() },
+          port_.checksAt(p, runId, pos.worktree, check, definition, setup.baseBranch, commit),
+        );
+        const failing = ran.commands
+          .filter((command) => command.exitCode !== 0 && !known.has(command.name))
+          .map((command) => command.name);
+        if (failing.length > 0) {
+          broke = { cause: "checks", names: failing };
+          break;
+        }
+      }
+    }
+    yield* event(p, runId, "ev:merge:watched", {
+      kind: "merge.watched",
+      actor: "engine",
+      data: {
+        number: opened.number,
+        commit,
+        by,
+        after: broke !== null ? "broken" : ci?.state === "running" ? "unknown" : "healthy",
+        cause: broke?.cause ?? null,
+        names: broke?.names ?? [],
+      },
+    });
+    if (broke === null) return;
+    const revert = yield* step(
+      "merge:revert",
+      { returns: json<PullRequestOpened>() },
+      port_.revert(p, opened),
+    );
+    if (by === "owner") {
+      yield* event(p, runId, "ev:merge:revert-proposed", {
+        kind: "merge.revert.proposed",
+        actor: "factory",
+        data: { number: opened.number, revert: revert.number, url: revert.url, ...broke },
+      });
+      return;
+    }
+    const outcome = yield* step(
+      "merge:revert:merge",
+      { returns: json<MergeOutcome>() },
+      port_.merge(p, revert, null),
+    );
+    // The run's end reads this event to put the task back to rework.
+    yield* event(p, runId, "ev:merge:reverted", {
+      kind: "merge.reverted",
+      actor: "factory",
+      data: {
+        number: opened.number,
+        revert: revert.number,
+        url: revert.url,
+        merged: outcome.merged,
+        detail: outcome.merged ? null : outcome.detail,
+        ...broke,
+      },
+    });
   });
 
   /** The pull request's table: the latest after-change verdicts, with their commit (D41). */
@@ -1860,6 +2105,10 @@ export const factoryTask = (
       approved: new Map(),
       evidenceRounds: new Map(),
       review: null,
+      pushed: null,
+      readiness: null,
+      readinessKey: null,
+      refusal: null,
     };
     if (verifies) {
       pos.taskClass = yield* step(
@@ -2036,10 +2285,12 @@ export const factoryTask = (
             });
           }
           pos.pullRequest = opened;
+          forgetReadiness(pos);
           if (!stage.watch) return { outcome: "opened" as const };
           // Waiting on reviewers is not running: the container stops until a round of fixes.
           yield* port_.pause(p);
           let look: PullRequestLook | null = null;
+          let mergedByFactory: string | null | undefined;
           for (let k = 1; ; k++) {
             yield* sleep(`pr:wait:${n}:${k}`, duration(setup.lookEvery));
             look = yield* step(
@@ -2061,21 +2312,73 @@ export const factoryTask = (
               });
               pos.seen.push(comment.id);
             }
+            if (merges && look.state === "open" && look.comments.length === 0) {
+              const merged = yield* followReadiness(port_, p, run.id, definition, setup, pos, n, k);
+              if (merged !== undefined) {
+                mergedByFactory = merged;
+                break;
+              }
+            }
             if (look.state !== "open" || look.comments.length > 0) break;
           }
-          if (look.state === "merged") {
+          if (mergedByFactory !== undefined || look.state === "merged") {
+            const by = mergedByFactory === undefined ? "owner" : "factory";
+            // The level when it merged decides whether the base branch is watched: never at 1.
+            const level = !merges
+              ? 1
+              : by === "factory"
+                ? 3
+                : (yield* step(
+                    `pr:policy:merged:${n}`,
+                    { returns: json<MergePolicy>() },
+                    port_.mergePolicy(p),
+                  )).level;
+            const commit =
+              mergedByFactory ??
+              (level === 1
+                ? null
+                : (yield* step(
+                    `pr:standing:merged:${n}`,
+                    { returns: json<PullRequestStanding>() },
+                    port_.standing(p, opened),
+                  )).mergeCommit);
             yield* event(p, run.id, `ev:pr:merged`, {
               kind: "pr.merged",
-              actor: "engine",
-              data: { number: opened.number, url: opened.url },
+              actor: by === "factory" ? "factory" : "engine",
+              data: {
+                number: opened.number,
+                url: opened.url,
+                ...(merges
+                  ? {
+                      by,
+                      level,
+                      commit,
+                      ready: pos.readiness?.ready ?? null,
+                      risk: pos.review?.result.risk.rating ?? null,
+                    }
+                  : {}),
+              },
             });
+            if (merges && level > 1 && commit !== null) {
+              yield* watchBase(port_, p, run.id, definition, setup, pos, opened, commit, by);
+            }
             return { outcome: "merged" as const };
           }
           if (look.state === "closed") {
             yield* event(p, run.id, `ev:pr:closed`, {
               kind: "pr.closed",
               actor: "engine",
-              data: { number: opened.number, url: opened.url },
+              data: {
+                number: opened.number,
+                url: opened.url,
+                ...(merges && pos.readiness !== null
+                  ? {
+                      level: pos.readiness.level,
+                      ready: pos.readiness.ready,
+                      risk: pos.review?.result.risk.rating ?? null,
+                    }
+                  : {}),
+              },
             });
             return yield* stop("pr-closed");
           }

@@ -41,7 +41,11 @@ import type { CoordinatorMove } from "./coordinator.ts";
 import * as FactoryRunStore from "./FactoryRunStore.ts";
 import {
   type CheckCommandResult,
+  type CiStanding,
   type CommitIdentity,
+  type MergeOutcome,
+  type MergePolicy,
+  type PullRequestStanding,
   FactoryStepError,
   FactoryStepPort,
   type PullRequestOpened,
@@ -160,7 +164,11 @@ export interface Script {
   /** The coordinator's moves in order; past the end, the default next stage its brief names. */
   readonly coordinator?: Array<CoordinatorMove>;
   /** The workflow version the engine runs; the newest by default. */
-  readonly version?: 1 | 2 | 3 | 4 | 5 | 6 | 7;
+  readonly version?: 1 | 2 | 3 | 4 | 5 | 6 | 7 | 8;
+  /** The project's merge settings (D48); level 1 when absent. The test may change it mid-run. */
+  readonly merge?: MergePolicy;
+  /** The project's checks on the commit a merge made, each command's result; all pass when absent. */
+  readonly afterMerge?: ReadonlyArray<CommandScript>;
   /** A sealed instance (D37): its cap is full access. */
   readonly sealed?: boolean;
   /** The fixer's results in order; past the end, it could not fix it. */
@@ -445,10 +453,23 @@ const testForge = () => {
     body: string;
     /** The images uploaded with the body (D41). */
     images?: Array<string>;
+    /** The commit its branch carries, as the run last pushed it. */
+    head?: string;
+    /** CI on its head; none when absent (D48). */
+    ci?: CiStanding["state"];
+    /** What the repository's rules say of merging it; allowed when absent. */
+    protection?: PullRequestStanding["protection"];
+    mergeCommit?: string | null;
+    /** The pull request this one reverts. */
+    reverts?: number;
   }> = [];
   /** Logins without write access to the repository. */
   const readers: Array<string> = [];
-  return { pullRequests, readers };
+  /** CI on base branch commits after a merge, by commit; none when absent (D48). */
+  const baseCi: Record<string, CiStanding["state"]> = {};
+  /** A merge the forge refuses, with this reason, while set. */
+  const refuse = { reason: null as string | null };
+  return { pullRequests, readers, baseCi, refuse };
 };
 
 const commandResult = (command: CommandScript): CheckCommandResult => ({
@@ -546,6 +567,13 @@ export const setup = Effect.fn("setup")(function* (files: Record<string, string>
   const restored: Array<WorktreeSnapshot> = [];
   /** The reviews kept, as the port was given them. */
   const reviews: Array<ReviewRecordInput & { readonly step: string }> = [];
+  /** The project's merge settings as the run reads them at each look (D48). */
+  const mergePolicy: { level: MergePolicy["level"]; allowRisks: MergePolicy["allowRisks"] } = {
+    level: script.merge?.level ?? 1,
+    allowRisks: script.merge?.allowRisks ?? [],
+  };
+  /** The base commits the project's checks ran on after a merge. */
+  const afterMergeRuns: Array<string> = [];
 
   const port = Layer.effect(
     FactoryStepPort,
@@ -684,6 +712,61 @@ export const setup = Effect.fn("setup")(function* (files: Record<string, string>
                   ),
                 };
               }),
+        checksAt: (_p, _runId, _worktree, _check, _definition, _baseBranch, commit) =>
+          Effect.sync(() => {
+            afterMergeRuns.push(commit);
+            return {
+              commit,
+              commands: (script.afterMerge ?? [{ name: "tests", exitCode: 0 }]).map(commandResult),
+            };
+          }),
+        mergePolicy: () => Effect.sync(() => ({ ...mergePolicy })),
+        standing: (_p, pullRequest) =>
+          Effect.sync((): PullRequestStanding => {
+            const found = forge.pullRequests.find((pr) => pr.url === pullRequest.url)!;
+            return {
+              state: found.state,
+              head: found.head ?? null,
+              ci: { state: found.ci ?? "none", names: found.ci === "failed" ? ["build"] : [] },
+              protection: found.protection ?? "allowed",
+              mergeCommit: found.mergeCommit ?? null,
+              at: "2026-12-01T10:00:00.000Z",
+            };
+          }),
+        merge: (_p, pullRequest, commit) =>
+          Effect.sync((): MergeOutcome => {
+            const found = forge.pullRequests.find((pr) => pr.url === pullRequest.url)!;
+            found.actions.push(`merge${commit === null ? "" : `:${commit}`}`);
+            if (forge.refuse.reason !== null) return { merged: false, detail: forge.refuse.reason };
+            if (commit !== null && found.head !== commit) {
+              return { merged: false, detail: "the head moved" };
+            }
+            found.state = "merged";
+            found.mergeCommit = `m${found.number}`;
+            return { merged: true, commit: found.mergeCommit };
+          }),
+        baseCi: (_p, _pullRequest, commit) =>
+          Effect.sync((): CiStanding => ({
+            state: forge.baseCi[commit] ?? "none",
+            names: forge.baseCi[commit] === "failed" ? ["build"] : [],
+          })),
+        revert: (_p, pullRequest) =>
+          Effect.sync((): PullRequestOpened => {
+            const found = forge.pullRequests.find((pr) => pr.url === pullRequest.url)!;
+            const number = forge.pullRequests.length + 7;
+            const url = `https://forge.invalid/pull/${number}`;
+            forge.pullRequests.push({
+              number,
+              url,
+              state: "open",
+              pushes: 1,
+              comments: [],
+              actions: [`open:Revert #${found.number}`],
+              body: `Reverts #${found.number}`,
+              reverts: found.number,
+            });
+            return { number, url, commit: null, pushed: true };
+          }),
         followUp: (_p, input) =>
           Effect.sync(() => {
             followUps.push(input);
@@ -709,6 +792,7 @@ export const setup = Effect.fn("setup")(function* (files: Record<string, string>
             if (open !== undefined) {
               open.pushes += 1;
               open.body = input.body;
+              open.head = `c${heads.count}`;
               return {
                 number: open.number,
                 url: open.url,
@@ -725,6 +809,7 @@ export const setup = Effect.fn("setup")(function* (files: Record<string, string>
               comments: [],
               actions: [`open:${input.title}`],
               body: input.body,
+              head: `c${heads.count}`,
             });
             return {
               number,
@@ -1023,6 +1108,8 @@ export const setup = Effect.fn("setup")(function* (files: Record<string, string>
     launches,
     restored,
     reviews,
+    mergePolicy,
+    afterMergeRuns,
     home,
   };
 });

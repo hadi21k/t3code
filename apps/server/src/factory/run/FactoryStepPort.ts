@@ -74,6 +74,15 @@ export interface RunSetup {
   readonly lookEvery: string;
   /** Who the task's commits are by (D39). Absent in setups journaled before it. */
   readonly commitIdentity?: CommitIdentity | null;
+  /** The task's last pull request the factory merged and then reverted (D48), for the rework. */
+  readonly reverted?: RevertedMerge | null;
+}
+
+/** A merge the factory reverted because the base branch broke after it. */
+export interface RevertedMerge {
+  readonly number: number;
+  readonly cause: "ci" | "checks";
+  readonly names: ReadonlyArray<string>;
 }
 
 export interface CommitIdentity {
@@ -189,6 +198,37 @@ export interface PullRequestLook {
     readonly closedAt: string | null;
   };
 }
+
+/** The project's merge settings as its current setup holds them (D48). */
+export interface MergePolicy {
+  readonly level: 1 | 2 | 3;
+  readonly allowRisks: ReadonlyArray<FactoryRisk>;
+}
+
+/** CI on one commit as the forge reports it; `none` when nothing ran or reported on it. */
+export interface CiStanding {
+  readonly state: "passed" | "failed" | "running" | "none";
+  /** The checks that failed, or that still run. */
+  readonly names: ReadonlyArray<string>;
+}
+
+/** The pull request as a merge needs it: its head, its CI and what the repository allows (D48). */
+export interface PullRequestStanding {
+  readonly state: "open" | "merged" | "closed";
+  readonly head: string | null;
+  readonly ci: CiStanding;
+  /** Whether the repository's own rules let it merge now; `unknown` where the forge cannot say. */
+  readonly protection: "allowed" | "blocked" | "conflict" | "behind" | "draft" | "unknown";
+  /** The commit the merge made on the base branch, once merged. */
+  readonly mergeCommit: string | null;
+  /** When the forge was read, so a report journals the time it stood at. */
+  readonly at: string;
+}
+
+/** A merge the forge made, or why it refused one. */
+export type MergeOutcome =
+  | { readonly merged: true; readonly commit: string | null }
+  | { readonly merged: false; readonly detail: string };
 
 export interface ApprovalRecord {
   readonly decision: "approve" | "request-changes" | "reject" | "retry" | "answer" | "withdrawn";
@@ -518,5 +558,45 @@ export class FactoryStepPort extends Context.Service<
       step: string,
       review: ReviewRecordInput,
     ) => Op<void>;
+    /**
+     * The project's merge settings from its setup in use now, not the version the task pinned,
+     * so a level the owner lowers holds for every open pull request at once (D48).
+     */
+    readonly mergePolicy: (p: FactoryRunPayload) => Op<MergePolicy>;
+    /** The pull request's head, its CI on that head and whether the repository lets it merge. */
+    readonly standing: (
+      p: FactoryRunPayload,
+      pullRequest: PullRequestOpened,
+    ) => Op<PullRequestStanding>;
+    /**
+     * Merges the pull request by the repository's usual method, refused unless its head is still
+     * `commit` (null for a revert, which has no proof of its own). The engine's step, never a tool.
+     */
+    readonly merge: (
+      p: FactoryRunPayload,
+      pullRequest: PullRequestOpened,
+      commit: string | null,
+    ) => Op<MergeOutcome>;
+    /** CI on a commit of the base branch, after a merge (D48). */
+    readonly baseCi: (
+      p: FactoryRunPayload,
+      pullRequest: PullRequestOpened,
+      commit: string,
+    ) => Op<CiStanding>;
+    /** The check's commands on a commit of the base branch, after a merge put it there (D48). */
+    readonly checksAt: (
+      p: FactoryRunPayload,
+      runId: string,
+      worktree: string,
+      check: string,
+      definition: FrozenDefinition,
+      baseBranch: string,
+      commit: string,
+    ) => Op<BaselineRun>;
+    /** Opens the pull request that reverts a merged one; it is not merged here. */
+    readonly revert: (
+      p: FactoryRunPayload,
+      pullRequest: PullRequestOpened,
+    ) => Op<PullRequestOpened>;
   }
 >()("t3/factory/run/FactoryStepPort") {}

@@ -4,7 +4,9 @@ import {
   ProviderDriverKind,
   ProviderInstanceId,
 } from "@t3tools/contracts";
+import { FACTORY_PROJECT_PATH, readFactoryMerge } from "@t3tools/shared/factorySetupFile";
 import * as HostProcess from "@t3tools/shared/HostProcess";
+import { resolveProjectSettings } from "@t3tools/shared/projectSettings";
 import * as Clock from "effect/Clock";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
@@ -54,6 +56,7 @@ import {
   FactoryStepError,
   FactoryStepPort,
   type KeptEvidence,
+  type RevertedMerge,
 } from "./FactoryStepPort.ts";
 import { lowerMode } from "./factoryTask.ts";
 import { cleanEntries, knowledgeBriefOf } from "../knowledge.ts";
@@ -71,6 +74,21 @@ const PLUGIN_MANIFEST = JSON.stringify({
 const LOOK_EVERY = process.env.T3CODE_FACTORY_PR_LOOK_EVERY ?? "30 minutes";
 /** The fake forge (layer.ts) opens pull requests with no login an agent could use. */
 const FAKE_FORGE = (process.env.T3CODE_FACTORY_FAKE_FORGE ?? "").length > 0;
+
+const fieldsOf = (value: unknown): Record<string, unknown> =>
+  value !== null && typeof value === "object" ? (value as Record<string, unknown>) : {};
+
+/** A `merge.reverted` event as the next attempt's brief reads it (D48). */
+const revertedOf = (data: unknown): RevertedMerge => {
+  const fields = fieldsOf(data);
+  return {
+    number: typeof fields.number === "number" ? fields.number : 0,
+    cause: fields.cause === "ci" ? "ci" : "checks",
+    names: Array.isArray(fields.names)
+      ? fields.names.filter((name): name is string => typeof name === "string")
+      : [],
+  };
+};
 
 const decodeJson = Schema.decodeUnknownOption(Schema.fromJsonString(Schema.Unknown));
 const encodeJson = Schema.encodeEffect(Schema.fromJsonString(Schema.Unknown));
@@ -344,6 +362,118 @@ export const layer = Layer.effect(
       return filled;
     });
 
+    /**
+     * The check's commands on a commit of the base branch: the one the task's branch started from
+     * (D39), or `at`, a commit a merge put there (D48), fetched first since the forge made it.
+     */
+    const checksOnBase = Effect.fn("FactoryStepPort.checksOnBase")(function* (
+      p: FactoryRunPayload,
+      runId: string,
+      worktree: string,
+      check: string,
+      definition: FrozenDefinition,
+      baseBranch: string,
+      at: string | null,
+    ) {
+      const root = yield* rootOf(p);
+      // The worktree's own `.git` pointer is the task's to change; git here reads the folders
+      // the server made (D49), and makes and removes checkouts from the project itself.
+      const taskGit = yield* taskGitOf(root, worktree).pipe(
+        Effect.provideService(FileSystem.FileSystem, fileSystem),
+        Effect.provideService(Path.Path, path),
+        Effect.orElseSucceed(() => null),
+      );
+      const git = (args: ReadonlyArray<string>, inWorktree = true) =>
+        runner
+          .run({
+            command: "git",
+            args,
+            cwd: inWorktree ? worktree : root,
+            ...(inWorktree && taskGit !== null ? { env: taskGitEnv(taskGit, worktree) } : {}),
+          })
+          .pipe(Effect.mapError(failed(`run git ${args[0]}`)));
+      let commit: string;
+      if (at === null) {
+        const found = yield* git(["merge-base", "HEAD", baseBranch]);
+        commit = found.stdout.trim();
+        if (Number(found.code ?? 1) !== 0 || commit.length === 0) {
+          return yield* new FactoryStepError({
+            operation: "find the base commit",
+            detail: found.stderr.trim() || `no common commit with ${baseBranch}`,
+          });
+        }
+      } else {
+        commit = at;
+        const fetched = yield* git(["fetch", "--quiet", "origin", baseBranch], false);
+        if (Number(fetched.code ?? 1) !== 0) {
+          return yield* new FactoryStepError({
+            operation: "fetch the base branch",
+            detail: fetched.stderr.trim(),
+          });
+        }
+      }
+      // Once per base commit, command set and check, whichever task asks first.
+      const cached = path.join(
+        factoryHome,
+        "baselines",
+        p.projectId,
+        // `v2`: results kept before a base failure could count as unknown are not reused.
+        `v2-${commit}-${definition.commandsHash.slice(0, 16)}-${check}.json`,
+      );
+      const kept = yield* fileSystem.readFileString(cached).pipe(Effect.option);
+      const parsed = Option.flatMap(kept, decodeJson);
+      if (Option.isSome(parsed)) return parsed.value as BaselineRun;
+      // A checkout of its own: the task's worktree is never moved off its branch. It sits in the
+      // task's own folder, which its container holds (D49).
+      const folder = path.join(containers.scratchOf(p.taskId), "baselines", `${runId}-${check}`);
+      yield* containers.enter({
+        taskId: p.taskId,
+        runId,
+        stage: check,
+        kind: "baseline",
+        projectRoot: root,
+        worktree,
+        readOnly: [],
+      });
+      yield* fileSystem
+        .remove(folder, { recursive: true })
+        .pipe(Effect.orElseSucceed(() => undefined));
+      yield* git(["worktree", "prune"], false);
+      const added = yield* git(["worktree", "add", "--detach", folder, commit], false);
+      if (Number(added.code ?? 1) !== 0) {
+        return yield* new FactoryStepError({
+          operation: "check out the base commit",
+          detail: added.stderr.trim(),
+        });
+      }
+      const commands = yield* runCommands(
+        definition.checks[check] ?? [],
+        folder,
+        path.join(factoryHome, "logs", p.taskId, runId),
+        `baseline-${commit.slice(0, 12)}`,
+      ).pipe(
+        Effect.ensuring(git(["worktree", "remove", "--force", folder], false).pipe(Effect.ignore)),
+      );
+      yield* keep(
+        "the base check runs",
+        record.recordChecks({
+          taskId: p.taskId,
+          runId,
+          step: `baseline:${check}:${commit.slice(0, 12)}`,
+          commit,
+          onBase: true,
+          commands,
+        }),
+      );
+      const run: BaselineRun = { commit, commands };
+      yield* fileSystem.makeDirectory(path.dirname(cached), { recursive: true }).pipe(
+        Effect.andThen(encodeJson(run)),
+        Effect.flatMap((text) => fileSystem.writeFileString(cached, text)),
+        Effect.mapError(failed("keep the base run")),
+      );
+      return run;
+    });
+
     return FactoryStepPort.of({
       definition: Effect.fn("FactoryStepPort.definition")(function* (p) {
         return applyRunOverrides(
@@ -412,6 +542,13 @@ export const layer = Layer.effect(
           context,
           lookEvery: LOOK_EVERY,
           commitIdentity: yield* commitIdentity(),
+          reverted: yield* runs
+            .lastRunEvent(FactoryTaskId.make(p.taskId), ["merge.reverted"], true)
+            .pipe(
+              Effect.map(Option.map((found) => revertedOf(found.data))),
+              Effect.map(Option.getOrNull),
+              Effect.mapError(failed("read the task's last revert")),
+            ),
         };
       }),
       event: Effect.fn("FactoryStepPort.event")(function* (p, runId, step, write) {
@@ -682,99 +819,12 @@ export const layer = Layer.effect(
         },
       ),
       baselineChecks: Effect.fn("FactoryStepPort.baselineChecks")(
-        function* (p, runId, worktree, check, definition, baseBranch) {
-          const root = yield* rootOf(p);
-          // The worktree's own `.git` pointer is the task's to change; git here reads the folders
-          // the server made (D49), and makes and removes checkouts from the project itself.
-          const taskGit = yield* taskGitOf(root, worktree).pipe(
-            Effect.provideService(FileSystem.FileSystem, fileSystem),
-            Effect.provideService(Path.Path, path),
-            Effect.orElseSucceed(() => null),
-          );
-          const git = (args: ReadonlyArray<string>, inWorktree = true) =>
-            runner
-              .run({
-                command: "git",
-                args,
-                cwd: inWorktree ? worktree : root,
-                ...(inWorktree && taskGit !== null ? { env: taskGitEnv(taskGit, worktree) } : {}),
-              })
-              .pipe(Effect.mapError(failed(`run git ${args[0]}`)));
-          const found = yield* git(["merge-base", "HEAD", baseBranch]);
-          const commit = found.stdout.trim();
-          if (Number(found.code ?? 1) !== 0 || commit.length === 0) {
-            return yield* new FactoryStepError({
-              operation: "find the base commit",
-              detail: found.stderr.trim() || `no common commit with ${baseBranch}`,
-            });
-          }
-          // Once per base commit, command set and check, whichever task asks first.
-          const cached = path.join(
-            factoryHome,
-            "baselines",
-            p.projectId,
-            // `v2`: results kept before a base failure could count as unknown are not reused.
-            `v2-${commit}-${definition.commandsHash.slice(0, 16)}-${check}.json`,
-          );
-          const kept = yield* fileSystem.readFileString(cached).pipe(Effect.option);
-          const parsed = Option.flatMap(kept, decodeJson);
-          if (Option.isSome(parsed)) return parsed.value as BaselineRun;
-          // A checkout of its own: the task's worktree is never moved off its branch. It sits in the
-          // task's own folder, which its container holds (D49).
-          const folder = path.join(
-            containers.scratchOf(p.taskId),
-            "baselines",
-            `${runId}-${check}`,
-          );
-          yield* containers.enter({
-            taskId: p.taskId,
-            runId,
-            stage: check,
-            kind: "baseline",
-            projectRoot: root,
-            worktree,
-            readOnly: [],
-          });
-          yield* fileSystem
-            .remove(folder, { recursive: true })
-            .pipe(Effect.orElseSucceed(() => undefined));
-          yield* git(["worktree", "prune"], false);
-          const added = yield* git(["worktree", "add", "--detach", folder, commit], false);
-          if (Number(added.code ?? 1) !== 0) {
-            return yield* new FactoryStepError({
-              operation: "check out the base commit",
-              detail: added.stderr.trim(),
-            });
-          }
-          const commands = yield* runCommands(
-            definition.checks[check] ?? [],
-            folder,
-            path.join(factoryHome, "logs", p.taskId, runId),
-            `baseline-${commit.slice(0, 12)}`,
-          ).pipe(
-            Effect.ensuring(
-              git(["worktree", "remove", "--force", folder], false).pipe(Effect.ignore),
-            ),
-          );
-          yield* keep(
-            "the base check runs",
-            record.recordChecks({
-              taskId: p.taskId,
-              runId,
-              step: `baseline:${check}:${commit.slice(0, 12)}`,
-              commit,
-              onBase: true,
-              commands,
-            }),
-          );
-          const run: BaselineRun = { commit, commands };
-          yield* fileSystem.makeDirectory(path.dirname(cached), { recursive: true }).pipe(
-            Effect.andThen(encodeJson(run)),
-            Effect.flatMap((text) => fileSystem.writeFileString(cached, text)),
-            Effect.mapError(failed("keep the base run")),
-          );
-          return run;
-        },
+        (p, runId, worktree, check, definition, baseBranch) =>
+          checksOnBase(p, runId, worktree, check, definition, baseBranch, null),
+      ),
+      checksAt: Effect.fn("FactoryStepPort.checksAt")(
+        (p, runId, worktree, check, definition, baseBranch, commit) =>
+          checksOnBase(p, runId, worktree, check, definition, baseBranch, commit),
       ),
       followUp: Effect.fn("FactoryStepPort.followUp")(function* (p, input) {
         const project = yield* store
@@ -906,6 +956,28 @@ export const layer = Layer.effect(
               dedupeKey: `run:${end.id}:cancelled`,
             })
             .pipe(Effect.mapError(failed("return the task to the backlog")));
+        }
+        // The factory reverted its own merge (D48): the task goes back to Ready for rework.
+        const reverted =
+          end.outcome === "completed"
+            ? yield* runs
+                .lastRunEvent(taskId, ["merge.reverted"])
+                .pipe(Effect.mapError(failed("read the run's revert")))
+            : Option.none();
+        if (Option.isSome(reverted)) {
+          yield* runs
+            .returnToBacklog(
+              taskId,
+              end.id,
+              {
+                kind: "task.rework",
+                actor: "engine",
+                data: { runId: end.id, ...fieldsOf(reverted.value.data) },
+                dedupeKey: `run:${end.id}:rework`,
+              },
+              "ready",
+            )
+            .pipe(Effect.mapError(failed("return the task for rework")));
         }
         yield* runs
           .finishTask(taskId, end.id, event)
@@ -1130,6 +1202,42 @@ export const layer = Layer.effect(
           yield* forge.describe(ProjectId.make(p.projectId), pullRequest, body, images);
         },
       ),
+      mergePolicy: Effect.fn("FactoryStepPort.mergePolicy")(function* (p) {
+        const project = yield* store
+          .getProject(ProjectId.make(p.projectId))
+          .pipe(Effect.mapError(failed("read the project")));
+        const hash = Option.match(project, {
+          onNone: () => null,
+          onSome: (row) => (row.enabled ? row.currentDefinitionHash : null),
+        });
+        if (hash === null) return readFactoryMerge(null);
+        const stored = yield* runs
+          .definitionFiles(ProjectId.make(p.projectId), hash)
+          .pipe(Effect.mapError(failed("read the setup")));
+        const file = Option.match(stored, {
+          onNone: () => undefined,
+          onSome: (files) => filesOf(files).find((entry) => entry.path === FACTORY_PROJECT_PATH),
+        });
+        return readFactoryMerge(file === undefined ? null : new TextDecoder().decode(file.bytes));
+      }),
+      standing: Effect.fn("FactoryStepPort.standing")(function* (p, pullRequest) {
+        return yield* forge.standing(ProjectId.make(p.projectId), pullRequest);
+      }),
+      merge: Effect.fn("FactoryStepPort.merge")(function* (p, pullRequest, commit) {
+        const current = yield* settings.getSettings.pipe(
+          Effect.mapError(failed("read the settings")),
+        );
+        // The method the owner set for this project in T3 Code, else the repository's first.
+        const method = resolveProjectSettings(current, ProjectId.make(p.projectId)).settings
+          .pullRequestMergeMethod;
+        return yield* forge.merge(ProjectId.make(p.projectId), pullRequest, commit, method);
+      }),
+      baseCi: Effect.fn("FactoryStepPort.baseCi")(function* (p, pullRequest, commit) {
+        return yield* forge.ci(ProjectId.make(p.projectId), pullRequest, commit);
+      }),
+      revert: Effect.fn("FactoryStepPort.revert")(function* (p, pullRequest) {
+        return yield* forge.revert(ProjectId.make(p.projectId), pullRequest);
+      }),
     });
   }),
 );

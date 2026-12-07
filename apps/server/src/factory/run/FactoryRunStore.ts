@@ -274,6 +274,8 @@ export class FactoryRunStore extends Context.Service<
     readonly lastRunEvent: (
       taskId: FactoryTaskId,
       kinds: ReadonlyArray<string>,
+      /** Look back past the latest start, across every attempt of the task. */
+      everyAttempt?: boolean,
     ) => Effect.Effect<
       Option.Option<{ readonly kind: string; readonly data: unknown }>,
       FactoryStoreError
@@ -1108,15 +1110,23 @@ const make = Effect.gen(function* () {
         }),
       );
     }),
-    lastRunEvent: Effect.fn("FactoryRunStore.lastRunEvent")(function* (taskId, kinds) {
+    lastRunEvent: Effect.fn("FactoryRunStore.lastRunEvent")(function* (
+      taskId,
+      kinds,
+      everyAttempt = false,
+    ) {
       return yield* read(
         "read a task's last run event",
         sql<{ readonly kind: string; readonly data_json: string }>`
           SELECT kind, data_json FROM factory_task_events
-          WHERE task_id = ${taskId} AND kind IN ${sql.in(kinds)} AND seq >= coalesce((
+          WHERE task_id = ${taskId} AND kind IN ${sql.in(kinds)} AND seq >= ${
+            everyAttempt
+              ? sql`0`
+              : sql`coalesce((
             SELECT max(seq) FROM factory_task_events
             WHERE task_id = ${taskId} AND kind = 'run.requested'
-          ), 0)
+          ), 0)`
+          }
           ORDER BY seq DESC LIMIT 1
         `.pipe(
           Effect.map((rows) =>

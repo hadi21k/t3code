@@ -306,6 +306,15 @@ const factoryShape: Shape = {
       }),
     ),
     context: list(relativePath, { max: 10 }),
+    // Who merges the project's pull requests (D48): level 1 unless the owner raised it.
+    merge: deep((p, f, a, v) =>
+      checkObject(p, f, a, v, {
+        fields: {
+          level: plain(int(1, 3)),
+          allowRisks: list(oneOf(["low", "medium", "high"]), { max: 3 }),
+        },
+      }),
+    ),
     // The review's model by the task's risk (D42); a risk left out keeps the reviewer's own.
     review: deep((p, f, a, v) =>
       checkObject(p, f, a, v, {

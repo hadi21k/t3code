@@ -1,5 +1,6 @@
 import {
   FactoryEvidenceKind,
+  type FactoryMergeReadiness,
   FactoryMissingEvidence,
   FactoryOwnerReason,
   FactoryProcessFinding,
@@ -15,11 +16,13 @@ import { KNOWLEDGE_SAVE_TEXT } from "../knowledge.ts";
 import type { EvidenceRule, FrozenDefinition, FrozenStage } from "./frozen.ts";
 import type {
   ReviewComment,
+  RevertedMerge,
   RunRecordSnapshot,
   RunSetup,
   StageRecord,
   WorktreeDiff,
 } from "./FactoryStepPort.ts";
+import { readinessSectionOf } from "./mergePolicy.ts";
 
 /** What a stage or fixer keeps for the project's next agents (D55); its topic replaces an entry. */
 const KnowledgeSaved = Schema.optional(
@@ -595,6 +598,17 @@ const sendBackText = (sendBack: SendBack) => {
  * The stage's brief (factory-format 4.1). Task text, results and comments are data under
  * headings; the agent's own instructions are its thread's, not part of the brief.
  */
+/** Why the last attempt's merge was undone, so this attempt does not break the base again. */
+const revertedText = (reverted: RevertedMerge) =>
+  [
+    `The factory merged this task's pull request #${reverted.number} and then reverted it, because ${
+      reverted.cause === "ci"
+        ? "the base branch's CI failed after the merge"
+        : "the project's checks failed on the base branch after the merge"
+    }${reverted.names.length === 0 ? "" : ` (${reverted.names.join(", ")})`}.`,
+    "The base branch no longer has that change. Build it again from the base, and make sure the failure above does not happen again.",
+  ].join("\n");
+
 export function buildBrief(input: {
   readonly definition: FrozenDefinition;
   readonly setup: RunSetup;
@@ -649,6 +663,9 @@ export function buildBrief(input: {
         ].join("\n"),
       ),
     );
+    if (setup.reverted !== undefined && setup.reverted !== null) {
+      parts.push(section("An earlier attempt was reverted", revertedText(setup.reverted)));
+    }
     if (input.files !== undefined && input.files.length > 0) {
       parts.push(
         section(
@@ -844,6 +861,8 @@ export function pullRequestBody(input: {
   readonly review?: ReviewResult | null;
   /** The model the review ran on, as its id. */
   readonly reviewModel?: string | null;
+  /** The readiness report at merge level 2 or 3 (D48). */
+  readonly readiness?: FactoryMergeReadiness | null;
 }): string {
   const decisions = input.decisions ?? [];
   const preExisting = input.preExisting ?? [];
@@ -885,6 +904,9 @@ export function pullRequestBody(input: {
     ...(input.review === undefined || input.review === null
       ? []
       : reviewSectionOf(input.review, input.reviewModel ?? null)),
+    ...(input.readiness === undefined || input.readiness === null
+      ? []
+      : readinessSectionOf(input.readiness)),
     "## Stages",
     ...summaries,
     "",

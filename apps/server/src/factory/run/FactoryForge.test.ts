@@ -151,3 +151,46 @@ it.effect("comments from people without write access come back apart from the ag
     ]);
   }),
 );
+
+it("reads a commit's CI as failed, running, passed or none, in that order of weight", () => {
+  const run = (name: string, status: string | null, conclusion: string | null) => ({
+    name,
+    status,
+    conclusion,
+  });
+  assert.deepStrictEqual(
+    FactoryForge.ciStandingOf([
+      run("lint", "COMPLETED", "SUCCESS"),
+      run("tests", "COMPLETED", "FAILURE"),
+      run("e2e", "IN_PROGRESS", null),
+    ]),
+    { state: "failed", names: ["tests"] },
+  );
+  assert.deepStrictEqual(
+    FactoryForge.ciStandingOf([
+      run("lint", "COMPLETED", "SUCCESS"),
+      run("deploy", null, "pending"),
+    ]),
+    { state: "running", names: ["deploy"] },
+  );
+  assert.deepStrictEqual(FactoryForge.ciStandingOf([run("e2e", "queued", null)]), {
+    state: "running",
+    names: ["e2e"],
+  });
+  assert.deepStrictEqual(
+    FactoryForge.ciStandingOf([run("lint", "completed", "success"), run("docs", null, "skipped")]),
+    { state: "passed", names: [] },
+  );
+  // A repository with no CI is not green: level 3 needs CI to have passed (D48).
+  assert.deepStrictEqual(FactoryForge.ciStandingOf([]), { state: "none", names: [] });
+});
+
+it("reads GitHub's merge state as what the repository's own rules allow", () => {
+  assert.strictEqual(FactoryForge.protectionOf("CLEAN", "MERGEABLE", false), "allowed");
+  assert.strictEqual(FactoryForge.protectionOf("UNSTABLE", "MERGEABLE", false), "allowed");
+  assert.strictEqual(FactoryForge.protectionOf("BLOCKED", "MERGEABLE", false), "blocked");
+  assert.strictEqual(FactoryForge.protectionOf("BEHIND", "MERGEABLE", false), "behind");
+  assert.strictEqual(FactoryForge.protectionOf("DIRTY", "CONFLICTING", false), "conflict");
+  assert.strictEqual(FactoryForge.protectionOf("CLEAN", "MERGEABLE", true), "draft");
+  assert.strictEqual(FactoryForge.protectionOf(null, null, false), "unknown");
+});

@@ -1,4 +1,8 @@
-import { type ProjectId, pullRequestConversationThreads } from "@t3tools/contracts";
+import {
+  type ProjectId,
+  type PullRequestMergeMethod,
+  pullRequestConversationThreads,
+} from "@t3tools/contracts";
 import * as Context from "effect/Context";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
@@ -6,15 +10,19 @@ import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Path from "effect/Path";
 import * as Ref from "effect/Ref";
+import * as Schema from "effect/Schema";
 
 import * as GitManager from "../../git/GitManager.ts";
 import * as GitWorkflow from "../../git/GitWorkflowService.ts";
 import * as PullRequests from "../../pullRequest/PullRequestService.ts";
 import { ProcessRunner } from "../../processRunner.ts";
 import {
+  type CiStanding,
   FactoryStepError,
+  type MergeOutcome,
   type PullRequestLook,
   type PullRequestOpened,
+  type PullRequestStanding,
   type ReviewComment,
 } from "./FactoryStepPort.ts";
 
@@ -33,7 +41,8 @@ export interface OpenInput {
 
 /**
  * Where a run's pull request lives. The factory commits, pushes and opens or updates its pull
- * request here and reads its state and comments; it never merges and never comments (D22, D26).
+ * request here and reads its state and comments. It never comments (D26). It merges only as the
+ * engine's own step under the project's merge level (D48), never through an agent's tool.
  */
 export class FactoryForge extends Context.Service<
   FactoryForge,
@@ -54,8 +63,103 @@ export class FactoryForge extends Context.Service<
       body: string,
       images: ReadonlyArray<{ readonly path: string; readonly name: string }>,
     ) => Effect.Effect<void, FactoryStepError>;
+    /** Its head, CI on that head, and whether the repository's own rules let it merge (D48). */
+    readonly standing: (
+      projectId: ProjectId,
+      pullRequest: PullRequestOpened,
+    ) => Effect.Effect<PullRequestStanding, FactoryStepError>;
+    /**
+     * Merges by `method` when the repository allows it, else its first allowed method, refused
+     * unless the head is still `commit`. A refusal is an outcome, not a failure.
+     */
+    readonly merge: (
+      projectId: ProjectId,
+      pullRequest: PullRequestOpened,
+      commit: string | null,
+      method: PullRequestMergeMethod | null,
+    ) => Effect.Effect<MergeOutcome, FactoryStepError>;
+    /** CI on any commit of the pull request's repository. */
+    readonly ci: (
+      projectId: ProjectId,
+      pullRequest: PullRequestOpened,
+      commit: string,
+    ) => Effect.Effect<CiStanding, FactoryStepError>;
+    /** Opens the pull request that reverts a merged one. */
+    readonly revert: (
+      projectId: ProjectId,
+      pullRequest: PullRequestOpened,
+    ) => Effect.Effect<PullRequestOpened, FactoryStepError>;
   }
 >()("t3/factory/run/FactoryForge") {}
+
+/** GitHub's conclusions and states that fail a check, and those not finished yet. */
+const FAILED_CI = new Set([
+  "FAILURE",
+  "ERROR",
+  "CANCELLED",
+  "TIMED_OUT",
+  "ACTION_REQUIRED",
+  "STARTUP_FAILURE",
+  "STALE",
+]);
+const RUNNING_CI = new Set([
+  "PENDING",
+  "EXPECTED",
+  "QUEUED",
+  "IN_PROGRESS",
+  "WAITING",
+  "REQUESTED",
+]);
+
+/** One CI result as GitHub reports it: a check run's status and conclusion, or a status's state. */
+interface CiEntry {
+  readonly name: string;
+  readonly status: string | null;
+  readonly conclusion: string | null;
+}
+
+/** All of a commit's CI in one state: failed wins, then running; nothing reported is `none`. */
+export const ciStandingOf = (entries: ReadonlyArray<CiEntry>): CiStanding => {
+  const upper = (value: string | null) => (value ?? "").toUpperCase();
+  const failed = entries.filter((entry) => FAILED_CI.has(upper(entry.conclusion)));
+  if (failed.length > 0) return { state: "failed", names: failed.map((entry) => entry.name) };
+  const running = entries.filter(
+    (entry) =>
+      RUNNING_CI.has(upper(entry.conclusion)) ||
+      (entry.status !== null && upper(entry.status) !== "COMPLETED" && entry.conclusion === null),
+  );
+  if (running.length > 0) return { state: "running", names: running.map((entry) => entry.name) };
+  return { state: entries.length === 0 ? "none" : "passed", names: [] };
+};
+
+/** GitHub's `mergeStateStatus` and draft flag, as whether the repository lets it merge now. */
+export const protectionOf = (
+  mergeStateStatus: string | null,
+  mergeable: string | null,
+  draft: boolean,
+): PullRequestStanding["protection"] => {
+  if (draft) return "draft";
+  if (mergeable === "CONFLICTING") return "conflict";
+  switch (mergeStateStatus) {
+    case "CLEAN":
+    case "HAS_HOOKS":
+    // Mergeable with checks not passing; the CI condition judges those.
+    case "UNSTABLE":
+      return "allowed";
+    case "BLOCKED":
+      return "blocked";
+    case "BEHIND":
+      return "behind";
+    case "DIRTY":
+      return "conflict";
+    case "DRAFT":
+      return "draft";
+    default:
+      return "unknown";
+  }
+};
+
+const isGitHub = (pullRequest: PullRequestOpened) => pullRequest.url.includes("/pull/");
 
 const failed = (operation: string) => (cause: unknown) =>
   new FactoryStepError({
@@ -64,6 +168,14 @@ const failed = (operation: string) => (cause: unknown) =>
   });
 
 const PULL_URL = /^https?:\/\/([^/]+)\/(.+)\/(?:pull|merge_requests|pull-requests)\/(\d+)/;
+
+const decodeJson = Schema.decodeUnknownEffect(Schema.fromJsonString(Schema.Unknown));
+
+const record = (value: unknown): Record<string, unknown> =>
+  value !== null && typeof value === "object" && !Array.isArray(value)
+    ? (value as Record<string, unknown>)
+    : {};
+const text = (value: unknown) => (typeof value === "string" ? value : "");
 
 /** GitHub's repository permissions that include write access (`collaborators/{user}/permission`). */
 const WRITE_PERMISSIONS = new Set(["admin", "maintain", "write"]);
@@ -138,6 +250,23 @@ export const layer = Layer.effect(
     const fileSystem = yield* FileSystem.FileSystem;
     const path = yield* Path.Path;
     const canWrite = gitHubWriteAccess(runner);
+    /** `gh` with JSON out; a non-zero exit fails `operation` with what gh said. */
+    const ghJson = (operation: string, args: ReadonlyArray<string>) =>
+      runner.run({ command: "gh", args, timeout: "1 minute" }).pipe(
+        Effect.mapError(failed(operation)),
+        Effect.flatMap((out) =>
+          Number(out.code ?? 1) === 0
+            ? decodeJson(out.stdout).pipe(Effect.mapError(failed(operation)))
+            : Effect.fail(
+                new FactoryStepError({
+                  operation,
+                  detail: out.stderr.trim() || `gh exited ${String(out.code)}`,
+                }),
+              ),
+        ),
+      );
+    const hostArgs = (host: string | undefined) =>
+      host === undefined || host === "github.com" ? [] : ["--hostname", host];
     const refOf = (projectId: ProjectId, pullRequest: PullRequestOpened) => {
       const match = PULL_URL.exec(pullRequest.url);
       return {
@@ -293,6 +422,163 @@ export const layer = Layer.effect(
           )),
         };
       }),
+      standing: Effect.fn("FactoryForge.standing")(function* (projectId, pullRequest) {
+        const at = DateTime.formatIso(yield* DateTime.now);
+        if (!isGitHub(pullRequest)) {
+          // Another forge: T3's own read of the pull request, and no answer on its branch rules.
+          const detail = yield* pullRequests
+            .detail(refOf(projectId, pullRequest))
+            .pipe(Effect.mapError(failed("read the pull request")));
+          return {
+            state: detail.state,
+            head: detail.headSha ?? null,
+            ci: ciStandingOf(
+              detail.checks
+                .filter((check) => check.placeholder !== true)
+                .map((check) => ({
+                  name: check.name,
+                  status: check.status === "pending" ? "IN_PROGRESS" : "COMPLETED",
+                  conclusion: check.status === "pending" ? null : check.status.replace("-", "_"),
+                })),
+            ),
+            protection: "unknown" as const,
+            mergeCommit: detail.mergeCommitSha ?? null,
+            at,
+          };
+        }
+        const data = record(
+          yield* ghJson("read the pull request", [
+            "pr",
+            "view",
+            pullRequest.url,
+            "--json",
+            "state,headRefOid,isDraft,mergeable,mergeStateStatus,statusCheckRollup,mergeCommit",
+          ]),
+        );
+        const rollup = Array.isArray(data.statusCheckRollup) ? data.statusCheckRollup : [];
+        const entries = rollup.map((value): CiEntry => {
+          const entry = record(value);
+          return entry.__typename === "StatusContext"
+            ? { name: text(entry.context), status: null, conclusion: text(entry.state) || null }
+            : {
+                name: text(entry.name),
+                status: text(entry.status) || null,
+                conclusion: text(entry.conclusion) || null,
+              };
+        });
+        const state = text(data.state).toLowerCase();
+        return {
+          state: state === "merged" ? "merged" : state === "closed" ? "closed" : "open",
+          head: text(data.headRefOid) || null,
+          ci: ciStandingOf(entries),
+          protection: protectionOf(
+            text(data.mergeStateStatus) || null,
+            text(data.mergeable) || null,
+            data.isDraft === true,
+          ),
+          mergeCommit: text(record(data.mergeCommit).oid) || null,
+          at,
+        };
+      }),
+      merge: Effect.fn("FactoryForge.merge")(function* (projectId, pullRequest, commit, method) {
+        const ref = refOf(projectId, pullRequest);
+        const detail = yield* pullRequests
+          .detail(ref)
+          .pipe(Effect.mapError(failed("read the pull request")));
+        const allowed = detail.capabilities.mergeMethods.filter(
+          (candidate) => detail.mergeCapabilities[candidate] === true,
+        );
+        const chosen = method !== null && allowed.includes(method) ? method : allowed[0];
+        if (chosen === undefined) {
+          return { merged: false, detail: "the repository allows no merge method" } as const;
+        }
+        // T3's own merge, as its pull request page runs it: the host and the viewer's rights are
+        // checked there, and the head pin refuses a commit nobody checked.
+        const refused = yield* pullRequests
+          .runAction({
+            ...ref,
+            action: "merge",
+            mergeMethod: chosen,
+            ...(commit === null ? {} : { expectedHeadSha: commit }),
+          })
+          .pipe(
+            Effect.as(null),
+            Effect.catch((error) => Effect.succeed(error.message)),
+          );
+        if (refused !== null) return { merged: false, detail: refused } as const;
+        const after = yield* pullRequests
+          .detail(ref)
+          .pipe(Effect.mapError(failed("read the merged pull request")));
+        if (after.state !== "merged") {
+          return { merged: false, detail: "the forge did not merge it" } as const;
+        }
+        return { merged: true, commit: after.mergeCommitSha ?? null } as const;
+      }),
+      ci: Effect.fn("FactoryForge.ci")(function* (projectId, pullRequest, commit) {
+        if (!isGitHub(pullRequest)) return { state: "none", names: [] } as const;
+        const ref = refOf(projectId, pullRequest);
+        const runs = yield* ghJson("read the base branch's CI", [
+          "api",
+          ...hostArgs(ref.host),
+          `repos/${ref.repository}/commits/${commit}/check-runs`,
+          "--jq",
+          "[.check_runs[] | {name, status, conclusion}]",
+        ]);
+        const statuses = yield* ghJson("read the base branch's CI", [
+          "api",
+          ...hostArgs(ref.host),
+          `repos/${ref.repository}/commits/${commit}/status`,
+          "--jq",
+          "[.statuses[] | {name: .context, status: null, conclusion: .state}]",
+        ]);
+        const entries = [runs, statuses].flatMap((list) =>
+          Array.isArray(list)
+            ? list.map((value): CiEntry => {
+                const entry = record(value);
+                return {
+                  name: text(entry.name),
+                  status: text(entry.status) || null,
+                  conclusion: text(entry.conclusion) || null,
+                };
+              })
+            : [],
+        );
+        return ciStandingOf(entries);
+      }),
+      revert: Effect.fn("FactoryForge.revert")(function* (_projectId, pullRequest) {
+        if (!isGitHub(pullRequest)) {
+          return yield* new FactoryStepError({
+            operation: "open the revert",
+            detail: "only GitHub pull requests are reverted by the factory",
+          });
+        }
+        const host = PULL_URL.exec(pullRequest.url)?.[1];
+        const id = text(
+          record(
+            yield* ghJson("read the pull request", ["pr", "view", pullRequest.url, "--json", "id"]),
+          ).id,
+        );
+        const opened = record(
+          yield* ghJson("open the revert", [
+            "api",
+            "graphql",
+            ...hostArgs(host),
+            "-f",
+            "query=mutation($id: ID!) { revertPullRequest(input: { pullRequestId: $id }) { revertPullRequest { number url } } }",
+            "-f",
+            `id=${id}`,
+            "--jq",
+            ".data.revertPullRequest.revertPullRequest",
+          ]),
+        );
+        if (typeof opened.number !== "number" || text(opened.url).length === 0) {
+          return yield* new FactoryStepError({
+            operation: "open the revert",
+            detail: "GitHub opened no revert pull request",
+          });
+        }
+        return { number: opened.number, url: text(opened.url), commit: null, pushed: true };
+      }),
     });
   }),
 );
@@ -315,13 +601,21 @@ export interface FakePullRequest {
   createdAt?: string;
   mergedAt?: string | null;
   closedAt?: string | null;
-  /** Actions anyone asked of it; the factory must never ask to merge or comment. */
+  /** Actions anyone asked of it: the factory never comments, and merges only as the engine. */
   readonly actions: Array<string>;
+  /** CI on its head as a script sets it; no CI when absent. */
+  ci?: "passed" | "failed" | "running";
+  /** What the repository's rules say of merging it; allowed when absent. */
+  protection?: PullRequestStanding["protection"];
+  /** The commit its merge made on the base branch. */
+  mergeCommit?: string | null;
 }
 
 interface FakeState {
   next: number;
   readonly pullRequests: Array<FakePullRequest>;
+  /** CI on commits of the base branch, as a script sets it; no CI for a commit not listed. */
+  readonly baseCi?: Record<string, "passed" | "failed" | "running">;
   /** Logins without write access to the repository; everyone else has it. */
   readonly readers?: ReadonlyArray<string>;
   /** A GitHub repository (`owner/name`) whose real permissions decide who has write access. */
@@ -433,6 +727,81 @@ export const layerFake = (file: string | null) =>
             yield* save(state);
           },
         ),
+        standing: Effect.fn("FactoryForge.fakeStanding")(function* (_projectId, pullRequest) {
+          const found = (yield* load).pullRequests.find((pr) => pr.url === pullRequest.url);
+          if (found === undefined) {
+            return yield* new FactoryStepError({
+              operation: "read the pull request",
+              detail: `${pullRequest.url} is not known`,
+            });
+          }
+          return {
+            state: found.state,
+            head: found.commits.at(-1) ?? null,
+            ci:
+              found.ci === undefined
+                ? { state: "none", names: [] }
+                : { state: found.ci, names: found.ci === "passed" ? [] : ["ci"] },
+            protection: found.protection ?? "allowed",
+            mergeCommit: found.mergeCommit ?? null,
+            at: DateTime.formatIso(yield* DateTime.now),
+          };
+        }),
+        merge: Effect.fn("FactoryForge.fakeMerge")(function* (_projectId, pullRequest, commit) {
+          const state = yield* load;
+          const found = state.pullRequests.find((pr) => pr.url === pullRequest.url);
+          if (found === undefined || found.state !== "open") {
+            return { merged: false, detail: "the pull request is not open" } as const;
+          }
+          found.actions.push(`merge${commit === null ? "" : `:${commit}`}`);
+          if (commit !== null && found.commits.at(-1) !== commit) {
+            yield* save(state);
+            return { merged: false, detail: "the head is no longer the commit checked" } as const;
+          }
+          found.state = "merged";
+          found.mergedAt = DateTime.formatIso(yield* DateTime.now);
+          found.mergeCommit = `merge-${found.number}`;
+          yield* save(state);
+          return { merged: true, commit: found.mergeCommit } as const;
+        }),
+        ci: Effect.fn("FactoryForge.fakeCi")(function* (_projectId, _pullRequest, commit) {
+          const ci = (yield* load).baseCi?.[commit];
+          return ci === undefined
+            ? ({ state: "none", names: [] } as const)
+            : { state: ci, names: ci === "passed" ? [] : ["ci"] };
+        }),
+        revert: Effect.fn("FactoryForge.fakeRevert")(function* (projectId, pullRequest) {
+          const state = yield* load;
+          const found = state.pullRequests.find((pr) => pr.url === pullRequest.url);
+          if (found === undefined || found.state !== "merged") {
+            return yield* new FactoryStepError({
+              operation: "open the revert",
+              detail: "only a merged pull request is reverted",
+            });
+          }
+          const number = state.next;
+          const commit = `revert-${found.number}`;
+          const created: FakePullRequest = {
+            number,
+            url: `https://forge.invalid/${projectId}/pull/${number}`,
+            projectId,
+            branch: `revert-${found.number}`,
+            baseBranch: found.baseBranch,
+            title: `Revert "${found.title}"`,
+            body: `Reverts #${found.number}`,
+            state: "open",
+            commits: [commit],
+            comments: [],
+            createdAt: DateTime.formatIso(yield* DateTime.now),
+            actions: [],
+          };
+          yield* save({
+            ...state,
+            next: number + 1,
+            pullRequests: [...state.pullRequests, created],
+          });
+          return { number, url: created.url, commit, pushed: true };
+        }),
         look: Effect.fn("FactoryForge.fakeLook")(function* (_projectId, pullRequest, seen) {
           const state = yield* load;
           const found = state.pullRequests.find((pr) => pr.url === pullRequest.url);

@@ -266,6 +266,125 @@ export const FactoryReview = Schema.Struct({
 });
 export type FactoryReview = typeof FactoryReview.Type;
 
+/**
+ * Who merges a project's pull requests (D48): 1 the owner, 2 the owner after the factory's
+ * readiness report, 3 the factory itself when every condition holds. Every project starts at 1.
+ */
+export const FactoryMergeLevel = Schema.Literals([1, 2, 3]);
+export type FactoryMergeLevel = typeof FactoryMergeLevel.Type;
+
+/** The conditions a factory merge needs, in the order the readiness report lists them. */
+const FACTORY_MERGE_CONDITIONS = [
+  "ci",
+  "proof",
+  "evidence",
+  "findings",
+  "risk",
+  "protection",
+] as const;
+export const FactoryMergeCondition = Schema.Literals(FACTORY_MERGE_CONDITIONS);
+export type FactoryMergeCondition = typeof FactoryMergeCondition.Type;
+
+/** Why a condition is not met, as a code clients put in words. */
+const FACTORY_MERGE_CAUSES = [
+  "ci-failed",
+  "ci-running",
+  "ci-none",
+  "proof-stale",
+  "review-missing",
+  "review-not-passed",
+  "evidence-missing",
+  "high-finding",
+  "risk-unrated",
+  "risk-not-allowed",
+  "protection-blocked",
+  "protection-conflict",
+  "protection-behind",
+  "protection-draft",
+  "protection-unknown",
+  "head-moved",
+] as const;
+export const FactoryMergeCause = Schema.Literals(FACTORY_MERGE_CAUSES);
+export type FactoryMergeCause = typeof FactoryMergeCause.Type;
+
+/** One condition as it stood: met, not met, or not settled yet (CI still running). */
+export const FactoryMergeCheck = Schema.Struct({
+  condition: FactoryMergeCondition,
+  state: Schema.Literals(["met", "unmet", "waiting"]),
+  cause: Schema.NullOr(FactoryMergeCause),
+  /** Names behind the cause: failing CI checks, stages without proof, missing evidence. */
+  names: Schema.Array(Schema.String),
+});
+export type FactoryMergeCheck = typeof FactoryMergeCheck.Type;
+
+/** The factory's readiness report on its pull request's head commit (D48). */
+export const FactoryMergeReadiness = Schema.Struct({
+  level: FactoryMergeLevel,
+  /** The risk classes the project lets the factory merge on its own. */
+  allowed: Schema.Array(FactoryRisk),
+  /** The reviewer's rating the risk condition was judged on; null before a review. */
+  risk: Schema.NullOr(FactoryRisk),
+  /** The head commit the conditions were checked on; a merge is pinned to it. */
+  commit: Schema.NullOr(Schema.String),
+  checks: Schema.Array(FactoryMergeCheck),
+  /** Every condition met. */
+  ready: Schema.Boolean,
+  at: Schema.String,
+});
+export type FactoryMergeReadiness = typeof FactoryMergeReadiness.Type;
+
+/** The task's merge as it stands: who merged, how the base branch took it, any revert. */
+export const FactoryMergeState = Schema.Struct({
+  readiness: Schema.NullOr(FactoryMergeReadiness),
+  merged: Schema.NullOr(
+    Schema.Struct({
+      by: Schema.Literals(["factory", "owner"]),
+      commit: Schema.NullOr(Schema.String),
+      at: Schema.String,
+    }),
+  ),
+  /** How the base branch did after the merge; null while not merged or not watched. */
+  after: Schema.NullOr(Schema.Literals(["watching", "healthy", "broken", "unknown"])),
+  /** Why the base branch broke: its CI failed, or the project's checks failed on it. */
+  broke: Schema.NullOr(
+    Schema.Struct({ cause: Schema.Literals(["ci", "checks"]), names: Schema.Array(Schema.String) }),
+  ),
+  revert: Schema.NullOr(
+    Schema.Struct({
+      number: PositiveInt,
+      url: Schema.String,
+      /** Merged by the factory after its own merge broke the base; proposed after the owner's. */
+      merged: Schema.Boolean,
+    }),
+  ),
+});
+export type FactoryMergeState = typeof FactoryMergeState.Type;
+
+/** A project's merge record over a window (D48), so the owner can judge raising its level. */
+export const FactoryMergeRecord = Schema.Struct({
+  /** Pull requests the owner merged or closed while the factory reported on them. */
+  decided: NonNegativeInt,
+  /** Of those, how many the owner decided as the report said: merged when ready, closed when not. */
+  matched: NonNegativeInt,
+  /** Merges the factory made itself. */
+  factoryMerges: NonNegativeInt,
+  ownerMerges: NonNegativeInt,
+  /** Merges after which the base branch's CI or the project's checks failed. */
+  brokeAfter: NonNegativeInt,
+  /** Reverts the factory merged or proposed. */
+  reverts: NonNegativeInt,
+  /** The reviewer's rating of each merged or closed pull request against how it ended. */
+  risks: Schema.Array(
+    Schema.Struct({
+      risk: FactoryRisk,
+      merged: NonNegativeInt,
+      brokeAfter: NonNegativeInt,
+      closed: NonNegativeInt,
+    }),
+  ),
+});
+export type FactoryMergeRecord = typeof FactoryMergeRecord.Type;
+
 /** A judgement call an agent made on its own and recorded instead of asking (D39). */
 export const FactoryDecision = Schema.Struct({
   stage: Schema.String,
@@ -370,6 +489,8 @@ export const FactoryReports = Schema.Struct({
   firstPass: NonNegativeInt,
   /** The volume that holds the instance's data; null where it cannot be read. */
   disk: Schema.NullOr(Schema.Struct({ freeBytes: Schema.Finite, totalBytes: Schema.Finite })),
+  /** The project's merge record in the window (D48). Absent from older servers. */
+  merges: Schema.optionalKey(FactoryMergeRecord),
 });
 export type FactoryReports = typeof FactoryReports.Type;
 
@@ -696,6 +817,8 @@ export const FactoryTaskDetail = Schema.Struct({
   evidence: Schema.optionalKey(Schema.Array(FactoryEvidence)),
   /** The latest review of the whole run (D42); null before one. Absent from older servers. */
   review: Schema.optionalKey(Schema.NullOr(FactoryReview)),
+  /** The pull request's readiness and merge (D48); null at level 1. Absent from older servers. */
+  merge: Schema.optionalKey(Schema.NullOr(FactoryMergeState)),
 });
 export type FactoryTaskDetail = typeof FactoryTaskDetail.Type;
 

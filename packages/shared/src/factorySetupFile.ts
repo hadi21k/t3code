@@ -259,6 +259,23 @@ export function withFactoryReviewModel(
   ]);
 }
 
+/** Who merges the project's pull requests (D48), and the risks the factory may merge itself. */
+export interface FactoryMergeSettings {
+  readonly level: 1 | 2 | 3;
+  readonly allowRisks: ReadonlyArray<FactoryReviewRisk>;
+}
+
+const MERGE_RISKS: ReadonlyArray<FactoryReviewRisk> = ["low", "medium", "high"];
+
+/** The project's merge settings; level 1 and no risk allowed when the setup says nothing. */
+export function readFactoryMerge(content: string | null): FactoryMergeSettings {
+  const merge = content === null ? undefined : fieldsOf(content).merge;
+  const fields = isObj(merge) ? merge : {};
+  const level = fields.level === 2 || fields.level === 3 ? fields.level : 1;
+  const listed = names(fields.allowRisks);
+  return { level, allowRisks: MERGE_RISKS.filter((risk) => listed.includes(risk)) };
+}
+
 export const FACTORY_EVIDENCE_PATH = "evidence.yaml";
 
 /** One rule of a project's evidence policy (D41): what proof a kind of change needs. */
