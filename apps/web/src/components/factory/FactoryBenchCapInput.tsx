@@ -8,11 +8,14 @@ export function CapInput({
   value,
   disabled,
   ariaLabel,
+  mixed = false,
   onCommit,
 }: {
   readonly value: number | null;
   readonly disabled: boolean;
   readonly ariaLabel: string;
+  /** The selected environments differ: the field starts empty and says so. */
+  readonly mixed?: boolean;
   readonly onCommit: (value: number | null) => void;
 }) {
   const gt = useGT();
@@ -38,7 +41,7 @@ export function CapInput({
           aria-invalid={invalid ? true : undefined}
           disabled={disabled}
           value={text}
-          placeholder={gt("No cap")}
+          placeholder={mixed ? gt("Mixed") : gt("No cap")}
           onChange={(event) => setText(event.target.value)}
           onBlur={commit}
           onKeyDown={(event) => {

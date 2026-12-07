@@ -1,3 +1,4 @@
+import { AuthOrchestrationOperateScope } from "@t3tools/contracts";
 import { useGT } from "gt-react";
 
 import {
@@ -11,7 +12,9 @@ import {
   useScopedSettingsMixed,
   useUpdateScopedSettings,
 } from "~/components/settings/useScopedSettings";
+import { useSearchableSetting } from "~/components/settings/settingsSearch";
 import { Switch } from "~/components/ui/switch";
+import { useEnvironmentsWithScope } from "~/state/session";
 
 import { CapInput } from "./FactoryBenchCapInput";
 
@@ -21,7 +24,13 @@ import { CapInput } from "./FactoryBenchCapInput";
  */
 export function FactoryBenchSettingsSection() {
   const gt = useGT();
-  const { scope } = useSettingsScope();
+  const { scope, connectedEnvironments } = useSettingsScope();
+  const searchableSetting = useSearchableSetting();
+  // The nightly sample starts agents by itself: the server asks for operate access to change it.
+  const operators = useEnvironmentsWithScope(connectedEnvironments, AuthOrchestrationOperateScope);
+  const managed = connectedEnvironments.every((target) => operators.has(target.environmentId))
+    ? undefined
+    : gt("Changing this needs permission to run agents on every selected environment.");
   const isProjectScope = scope.kind === "project" || scope.kind === "checkout";
   const settings = useScopedSettings((current) => ({
     nightly: current.factoryBenchNightly,
@@ -37,8 +46,9 @@ export function FactoryBenchSettingsSection() {
       <SettingsRow
         serverScoped
         settingKeys={["factoryBenchNightly"]}
+        {...searchableSetting("factory-bench-nightly")}
+        managed={managed}
         mixed={mixedNightly}
-        title={gt("Run a nightly sample")}
         description={
           isProjectScope
             ? gt(
@@ -69,8 +79,9 @@ export function FactoryBenchSettingsSection() {
       <SettingsRow
         serverScoped
         settingKeys={["factoryBenchNightCapUsd"]}
+        {...searchableSetting("factory-bench-night-cap")}
+        managed={managed}
         mixed={mixedNightCap}
-        title={gt("Cap per night")}
         description={
           isProjectScope
             ? gt(
@@ -92,6 +103,7 @@ export function FactoryBenchSettingsSection() {
         control={
           <CapInput
             key={mixedNightCap ? "mixed" : String(settings.nightCapUsd)}
+            mixed={mixedNightCap}
             value={mixedNightCap ? null : settings.nightCapUsd}
             disabled={false}
             ariaLabel={gt("Cap per night")}
@@ -102,8 +114,9 @@ export function FactoryBenchSettingsSection() {
       <SettingsRow
         serverScoped
         settingKeys={["factoryBenchCapUsd"]}
+        {...searchableSetting("factory-bench-cap")}
+        managed={managed}
         mixed={mixedCap}
-        title={gt("Cap per benchmark")}
         description={
           isProjectScope
             ? gt(
@@ -125,6 +138,7 @@ export function FactoryBenchSettingsSection() {
         control={
           <CapInput
             key={mixedCap ? "mixed" : String(settings.capUsd)}
+            mixed={mixedCap}
             value={mixedCap ? null : settings.capUsd}
             disabled={false}
             ariaLabel={gt("Cap per benchmark")}
