@@ -6459,6 +6459,7 @@
   "d9609c0c79afb8ec": "Fabryka może scalić to ryzyko",
   "174925d1b94ad6d8": "Reguły gałęzi repozytorium pozwalają na scalenie",
   "2f1ccf9c753c9815": "CI nie przeszło",
+  "fdd4390e3017fe81": "Zmiana przepisuje CI, które miało ją potwierdzić",
   "b44eb4f593b05ff2": "CI wciąż trwa",
   "82513cc2c8ba122b": "Na tym commicie nie uruchomiono CI",
   "13643af60417d1b4": "Jeszcze nie przeszło na tym commicie",

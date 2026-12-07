@@ -29,6 +29,7 @@ const EVIDENCE: MergeEvidence = {
     { id: "AC1", verdict: "pass" },
     { id: "AC2", verdict: "pass" },
   ],
+  criteria: ["AC1", "AC2"],
 };
 
 /** The one condition not met, with its cause; every other condition must be met. */
@@ -159,6 +160,11 @@ describe("mergeReadinessOf", () => {
       }),
     );
     assert.deepStrictEqual([unproven.condition, unproven.names], ["evidence", ["AC2"]]);
+    // No verifier ran after the change: no criterion has a verdict, so none is proven.
+    const noVerifier = onlyUnmet(
+      mergeReadinessOf(LEVEL_3_LOW, STANDING, { ...EVIDENCE, verdicts: [] }),
+    );
+    assert.deepStrictEqual([noVerifier.condition, noVerifier.names], ["evidence", ["AC1", "AC2"]]);
   });
 
   it("blocks on a high-severity finding, and not on a lower one", () => {

@@ -162,6 +162,22 @@ it.effect(
         // The button waits on the endpoint, merged, but its milestone waits for the review.
         assert.strictEqual((yield* objectives.tasks(created.objectiveId))[2]!.state, "backlog");
         yield* mergeTask(formatter!.taskId, 12, "");
+        // The factory reverted the formatter's merge (D48): it is off the base, so not merged.
+        yield* sql`
+          INSERT INTO factory_task_events (project_id, task_id, dedupe_key, kind, actor, data_json, at)
+          VALUES (${PROJECT}, ${formatter!.taskId}, 'reverted-1', 'merge.reverted', 'factory',
+            ${JSON.stringify({ number: 12, revert: 13, merged: true })}, ${AT})
+        `;
+        yield* advanceObjectives(yield* deps);
+        assert.notStrictEqual(
+          (yield* objectiveViewsOf(yield* deps, PROJECT))[0]!.state,
+          "milestone-review",
+        );
+        // Its rework merged again.
+        yield* sql`
+          INSERT INTO factory_task_events (project_id, task_id, dedupe_key, kind, actor, data_json, at)
+          VALUES (${PROJECT}, ${formatter!.taskId}, 'merged-again-1', 'pr.merged', 'engine', '{}', ${AT})
+        `;
         yield* advanceObjectives(yield* deps);
 
         const [view] = yield* objectiveViewsOf(yield* deps, PROJECT);

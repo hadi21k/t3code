@@ -273,6 +273,63 @@ export const layer = Layer.effect(
       );
     const hostArgs = (host: string | undefined) =>
       host === undefined || host === "github.com" ? [] : ["--hostname", host];
+    /** Every page of a `gh api` list, one item per output line as its `--jq` writes it. */
+    const ghLines = (operation: string, args: ReadonlyArray<string>) =>
+      runner.run({ command: "gh", args, timeout: "2 minutes" }).pipe(
+        Effect.mapError(failed(operation)),
+        Effect.flatMap((out) =>
+          Number(out.code ?? 1) === 0
+            ? Effect.succeed(out.stdout.split("\n").filter((line) => line.trim().length > 0))
+            : Effect.fail(
+                new FactoryStepError({
+                  operation,
+                  detail: out.stderr.trim() || `gh exited ${String(out.code)}`,
+                }),
+              ),
+        ),
+      );
+    /**
+     * All of a commit's check runs and statuses, every page: a failing run past the first page
+     * must still fail it.
+     */
+    const ciOf = Effect.fn("FactoryForge.ciOf")(function* (
+      ref: { readonly host?: string; readonly repository: string },
+      commit: string,
+    ) {
+      const operation = "read the CI of a commit";
+      const runs = yield* ghLines(operation, [
+        "api",
+        ...hostArgs(ref.host),
+        "--paginate",
+        `repos/${ref.repository}/commits/${commit}/check-runs?per_page=100`,
+        "--jq",
+        ".check_runs[] | {name, status, conclusion}",
+      ]);
+      const statuses = yield* ghLines(operation, [
+        "api",
+        ...hostArgs(ref.host),
+        "--paginate",
+        `repos/${ref.repository}/commits/${commit}/status?per_page=100`,
+        "--jq",
+        ".statuses[] | {name: .context, status: null, conclusion: .state}",
+      ]);
+      return ciStandingOf(yield* ciEntriesOf(operation, [...runs, ...statuses]));
+    });
+    /** Each line a JSON object: a CI entry as the `--jq` filter shaped it. */
+    const ciEntriesOf = (operation: string, lines: ReadonlyArray<string>) =>
+      Effect.forEach(lines, (line) =>
+        decodeJson(line).pipe(
+          Effect.mapError(failed(operation)),
+          Effect.map((value): CiEntry => {
+            const entry = record(value);
+            return {
+              name: text(entry.name),
+              status: text(entry.status) || null,
+              conclusion: text(entry.conclusion) || null,
+            };
+          }),
+        ),
+      );
     /**
      * GitHub's merge state of the pull request, read again; it says UNKNOWN while it works out a
      * new pull request's mergeability, so that is asked a few times before it stands.
@@ -486,28 +543,25 @@ export const layer = Layer.effect(
             "view",
             pullRequest.url,
             "--json",
-            "state,headRefOid,isDraft,mergeable,mergeStateStatus,statusCheckRollup,mergeCommit,files",
+            "state,headRefOid,isDraft,mergeable,mergeStateStatus,mergeCommit",
           ]),
         );
-        const files = Array.isArray(data.files)
-          ? data.files.map((file) => text(record(file).path))
-          : [];
-        const rollup = Array.isArray(data.statusCheckRollup) ? data.statusCheckRollup : [];
-        const entries = rollup.map((value): CiEntry => {
-          const entry = record(value);
-          return entry.__typename === "StatusContext"
-            ? { name: text(entry.context), status: null, conclusion: text(entry.state) || null }
-            : {
-                name: text(entry.name),
-                status: text(entry.status) || null,
-                conclusion: text(entry.conclusion) || null,
-              };
-        });
+        const ref = refOf(projectId, pullRequest);
+        const head = text(data.headRefOid) || null;
+        // Every changed file, past the first page, so no CI change hides among many.
+        const files = yield* ghLines("read the pull request's files", [
+          "api",
+          ...hostArgs(ref.host),
+          "--paginate",
+          `repos/${ref.repository}/pulls/${pullRequest.number}/files?per_page=100`,
+          "--jq",
+          ".[].filename",
+        ]);
         const state = text(data.state).toLowerCase();
         return {
           state: state === "merged" ? "merged" : state === "closed" ? "closed" : "open",
-          head: text(data.headRefOid) || null,
-          ci: ciStandingOf(entries),
+          head,
+          ci: head === null ? { state: "none", names: [] } : yield* ciOf(ref, head),
           protection: protectionOf(
             text(data.mergeStateStatus) || null,
             text(data.mergeable) || null,
@@ -519,6 +573,14 @@ export const layer = Layer.effect(
         };
       }),
       merge: Effect.fn("FactoryForge.merge")(function* (projectId, pullRequest, commit, method) {
+        const ref = refOf(projectId, pullRequest);
+        const detail = yield* pullRequests
+          .detail(ref)
+          .pipe(Effect.mapError(failed("read the pull request")));
+        // A step run again after its reply was lost finds its own merge done.
+        if (detail.state === "merged") {
+          return { merged: true, commit: detail.mergeCommitSha ?? null } as const;
+        }
         // The rules as GitHub reports them now, not as a report read them: an owner with admin
         // rights would otherwise merge past a blocked branch without anyone seeing it.
         const protection = yield* freshProtection(pullRequest);
@@ -528,10 +590,6 @@ export const layer = Layer.effect(
             detail: `the repository's branch rules do not allow the merge now (${protection})`,
           } as const;
         }
-        const ref = refOf(projectId, pullRequest);
-        const detail = yield* pullRequests
-          .detail(ref)
-          .pipe(Effect.mapError(failed("read the pull request")));
         const allowed = detail.capabilities.mergeMethods.filter(
           (candidate) => detail.mergeCapabilities[candidate] === true,
         );
@@ -557,40 +615,14 @@ export const layer = Layer.effect(
           .detail(ref)
           .pipe(Effect.mapError(failed("read the merged pull request")));
         if (after.state !== "merged") {
-          return { merged: false, detail: "the forge did not merge it" } as const;
+          // Accepted but not merged: a merge queue or auto-merge took it, and it lands later.
+          return { merged: false, detail: "the forge queued the merge", queued: true } as const;
         }
         return { merged: true, commit: after.mergeCommitSha ?? null } as const;
       }),
       ci: Effect.fn("FactoryForge.ci")(function* (projectId, pullRequest, commit) {
         if (!isGitHub(pullRequest)) return { state: "none", names: [] } as const;
-        const ref = refOf(projectId, pullRequest);
-        const runs = yield* ghJson("read the base branch's CI", [
-          "api",
-          ...hostArgs(ref.host),
-          `repos/${ref.repository}/commits/${commit}/check-runs`,
-          "--jq",
-          "[.check_runs[] | {name, status, conclusion}]",
-        ]);
-        const statuses = yield* ghJson("read the base branch's CI", [
-          "api",
-          ...hostArgs(ref.host),
-          `repos/${ref.repository}/commits/${commit}/status`,
-          "--jq",
-          "[.statuses[] | {name: .context, status: null, conclusion: .state}]",
-        ]);
-        const entries = [runs, statuses].flatMap((list) =>
-          Array.isArray(list)
-            ? list.map((value): CiEntry => {
-                const entry = record(value);
-                return {
-                  name: text(entry.name),
-                  status: text(entry.status) || null,
-                  conclusion: text(entry.conclusion) || null,
-                };
-              })
-            : [],
-        );
-        return ciStandingOf(entries);
+        return yield* ciOf(refOf(projectId, pullRequest), commit);
       }),
       revert: Effect.fn("FactoryForge.revert")(function* (_projectId, pullRequest, why) {
         if (!isGitHub(pullRequest)) {

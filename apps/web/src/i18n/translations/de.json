@@ -6458,6 +6458,7 @@
   "d9609c0c79afb8ec": "Die Factory darf dieses Risiko mergen",
   "174925d1b94ad6d8": "Die Branch-Regeln des Repositorys erlauben den Merge",
   "2f1ccf9c753c9815": "CI ist fehlgeschlagen",
+  "fdd4390e3017fe81": "Die Änderung schreibt die CI um, die für sie bürgen soll",
   "b44eb4f593b05ff2": "CI läuft noch",
   "82513cc2c8ba122b": "Für diesen Commit lief keine CI",
   "13643af60417d1b4": "Auf diesem Commit noch nicht bestanden",

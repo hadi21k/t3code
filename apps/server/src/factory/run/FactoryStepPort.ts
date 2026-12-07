@@ -246,7 +246,12 @@ export interface PullRequestStanding {
 /** A merge the forge made, or why it refused one. */
 export type MergeOutcome =
   | { readonly merged: true; readonly commit: string | null }
-  | { readonly merged: false; readonly detail: string };
+  | {
+      readonly merged: false;
+      readonly detail: string;
+      /** The forge accepted the merge into a queue or as auto-merge; it lands later. */
+      readonly queued?: boolean;
+    };
 
 export interface ApprovalRecord {
   readonly decision: "approve" | "request-changes" | "reject" | "retry" | "answer" | "withdrawn";

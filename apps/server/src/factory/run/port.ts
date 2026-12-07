@@ -555,7 +555,13 @@ export const layer = Layer.effect(
           reverted: yield* runs
             .lastRunEvent(FactoryTaskId.make(p.taskId), ["merge.reverted"], true)
             .pipe(
-              Effect.map(Option.map((found) => revertedOf(found.data))),
+              Effect.map(
+                Option.flatMap((found) =>
+                  fieldsOf(found.data).merged === true
+                    ? Option.some(revertedOf(found.data))
+                    : Option.none(),
+                ),
+              ),
               Effect.map(Option.getOrNull),
               Effect.mapError(failed("read the task's last revert")),
             ),
@@ -1017,7 +1023,8 @@ export const layer = Layer.effect(
                 .lastRunEvent(taskId, ["merge.reverted"])
                 .pipe(Effect.mapError(failed("read the run's revert")))
             : Option.none();
-        if (Option.isSome(reverted)) {
+        // Only a merged revert took the change off the base; an open one leaves it for the owner.
+        if (Option.isSome(reverted) && fieldsOf(reverted.value.data).merged === true) {
           yield* runs
             .returnToBacklog(
               taskId,

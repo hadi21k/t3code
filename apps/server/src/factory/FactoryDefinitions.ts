@@ -13,6 +13,11 @@ import {
   type FactorySetupHistoryEntry,
   type ProjectId,
 } from "@t3tools/contracts";
+import {
+  editFactoryYaml,
+  FACTORY_PROJECT_PATH,
+  readFactoryMerge,
+} from "@t3tools/shared/factorySetupFile";
 import * as Context from "effect/Context";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
@@ -65,6 +70,23 @@ export const starterKeyOf = (workspaceRoot: string) =>
       .replace(/^-+|-+$/g, "")
       .slice(0, 32) || "project"
   }-${NodeCrypto.createHash("sha256").update(workspaceRoot).digest("hex").slice(0, 6)}`;
+
+/**
+ * The setup with its merge settings taken out, the same array when it has none above level 1:
+ * what a repository's own folder may hand the factory (D48).
+ */
+export function withoutMergeLevel(files: ReadonlyArray<FactoryFile>): ReadonlyArray<FactoryFile> {
+  const project = files.find((file) => file.path === FACTORY_PROJECT_PATH);
+  if (project === undefined) return files;
+  const text = new TextDecoder().decode(project.bytes);
+  const merge = readFactoryMerge(text);
+  if (merge.level === 1 && merge.allowRisks.length === 0) return files;
+  const edited = editFactoryYaml(text, [{ path: ["merge"], value: undefined }]);
+  if (edited === null) return files;
+  return files.map((file) =>
+    file === project ? { path: file.path, bytes: new TextEncoder().encode(edited) } : file,
+  );
+}
 
 /** Bounds what one setup holds, so a stray large folder or file cannot stall the server. */
 const MAX_FILES = 400;
@@ -363,7 +385,16 @@ const make = Effect.gen(function* () {
 
     const folder = yield* inspectFolder(location);
     const check = folder?.check ?? invalid([noSetup]);
-    if (folder !== null && check.valid) return yield* storeFirst(folder.files, check, "import");
+    if (folder !== null && check.valid) {
+      // Only the owner raises a merge level (D48): a level committed to the repository is not
+      // taken in, so whoever can push there cannot let the factory merge on its own.
+      const files = withoutMergeLevel(folder.files);
+      return yield* storeFirst(
+        files,
+        files === folder.files ? check : checkFactoryDefinition(files),
+        "import",
+      );
+    }
     const lastWorking = Option.flatMapNullishOr(project, (row) => row.currentDefinitionHash);
     if (Option.isSome(lastWorking) && !check.problems.some((p) => MOMENTARY.has(p.code))) {
       const kept = yield* store.pinnedFiles(location.projectId, lastWorking.value);

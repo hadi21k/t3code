@@ -5,6 +5,7 @@ import {
   type PullRequestCheckStatus,
   type PullRequestRef,
 } from "@t3tools/contracts";
+import { useAtomValue } from "@effect/atom-react";
 import { sourceControlClients } from "@t3tools/client-runtime/source-control-clients";
 import { msg, T, useGT, useMessages } from "gt-react";
 
@@ -12,6 +13,7 @@ import { useOpenLink } from "~/browser/useOpenLink";
 import { Button } from "~/components/ui/button";
 import { requestConfirmDialog } from "~/confirmDialog";
 import { m } from "~/i18n/messages";
+import { pullRequestEnvironment } from "~/state/pullRequests";
 import { useUiStateStore } from "~/uiStateStore";
 
 import { PullRequestCheckStatusIcon } from "../pullRequest/pullRequestPresentation";
@@ -39,6 +41,7 @@ const CONDITION = {
 
 const CAUSE = {
   "ci-failed": msg("CI failed"),
+  "ci-changed": msg("The change rewrites the CI that would vouch for it"),
   "ci-running": msg("CI is still running"),
   "ci-none": msg("No CI ran on this commit"),
   "proof-stale": msg("Not yet passed on this commit"),
@@ -76,6 +79,10 @@ export function FactoryTaskMerge(props: {
   const resolve = useMessages();
   const openLink = useOpenLink(null);
   const merge = props.merge;
+  // A viewer without the right to act on pull requests sees the report, not the button.
+  const canWrite = useAtomValue(
+    pullRequestEnvironment.runAction.permissionAtom(props.environmentId),
+  );
   const reference =
     props.pullRequest === null
       ? null
@@ -133,6 +140,7 @@ export function FactoryTaskMerge(props: {
   };
 
   const canMerge =
+    canWrite &&
     readiness !== null &&
     readiness.level === 2 &&
     merge.merged === null &&

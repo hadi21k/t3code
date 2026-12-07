@@ -708,3 +708,21 @@ it.live("a setup exported from one project and imported into another is the same
     }).pipe(Effect.provide(services));
   }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
 );
+
+it("a merge level committed to the repository is left out of the setup the factory takes in", () => {
+  const encoder = new TextEncoder();
+  const plain = [{ path: "factory.yaml", bytes: encoder.encode(VALID["factory.yaml"]!) }];
+  // Nothing to take out: the same files, untouched.
+  assert.strictEqual(FactoryDefinitions.withoutMergeLevel(plain), plain);
+  const raised = [
+    {
+      path: "factory.yaml",
+      bytes: encoder.encode(
+        `${VALID["factory.yaml"]}merge:\n  level: 3\n  allowRisks: [low, medium, high]\n`,
+      ),
+    },
+  ];
+  const taken = new TextDecoder().decode(FactoryDefinitions.withoutMergeLevel(raised)[0]!.bytes);
+  assert.notInclude(taken, "merge");
+  assert.include(taken, "coordinator:\n  agent: coordinator");
+});

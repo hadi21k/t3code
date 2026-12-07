@@ -485,6 +485,31 @@ it.effect("an earlier attempt's open pull request does not stop a cancel of this
   ),
 );
 
+it.effect(
+  "a task whose pull request merged is not cancelled back to Backlog while it watches",
+  () =>
+    run(
+      Effect.gen(function* () {
+        const harness = yield* setup();
+        yield* Effect.gen(function* () {
+          harness.engineRuns.set("run-1", { status: "waiting", detail: "sleep merge:wait:1" });
+          yield* harness.seed("project-1", [
+            { id: "task-1", priority: "normal", state: "started", runId: "run-1", attempt: 1 },
+          ]);
+          yield* harness.event("task-1", null, "run.requested", { attempt: 1 });
+          yield* harness.event("task-1", "run-1", "pr.merged", { number: 7, level: 3 });
+          const factoryRuns = yield* FactoryRuns.FactoryRuns;
+          const refused = yield* factoryRuns
+            .cancel(FactoryTaskId.make("task-1"), { sessionId: "s1" }, "req-1")
+            .pipe(Effect.flip);
+          assert.include(refused.message, "The pull request is merged");
+          assert.equal(yield* harness.stateOf("task-1"), "started");
+          assert.deepStrictEqual(harness.cancelled, []);
+        }).pipe(Effect.provide(harness.services));
+      }),
+    ),
+);
+
 it.effect("the pipeline shows only this attempt's stage results", () =>
   run(
     Effect.gen(function* () {

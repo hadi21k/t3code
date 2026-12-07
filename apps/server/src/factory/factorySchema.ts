@@ -668,6 +668,27 @@ const step010FactoryObjectives = Effect.gen(function* () {
   `;
 });
 
+/** A merge the factory reverted no longer counts as merged for an objective (D48). */
+const step011FactoryMergeLevels = Effect.gen(function* () {
+  const sql = yield* SqlClient.SqlClient;
+  yield* sql`DROP VIEW factory_view_objectives`;
+  yield* sql`
+    CREATE VIEW factory_view_objectives AS
+    SELECT o.objective_id, o.project_id, o.number, o.title, o.state, o.reviewed_through,
+      o.created_at, o.finished_at,
+      (SELECT count(*) FROM factory_tasks t
+        WHERE t.objective_id = o.objective_id AND t.state <> 'archived') AS tasks,
+      (SELECT count(*) FROM factory_tasks t
+        WHERE t.objective_id = o.objective_id AND t.state <> 'archived' AND EXISTS (
+          SELECT 1 FROM factory_task_events e WHERE e.task_id = t.task_id AND e.kind = 'pr.merged'
+            AND NOT EXISTS (SELECT 1 FROM factory_task_events r
+              WHERE r.task_id = t.task_id AND r.kind = 'merge.reverted' AND r.seq > e.seq
+                AND json_extract(r.data_json, '$.merged') = 1)
+        )) AS merged
+    FROM factory_objectives o
+  `;
+});
+
 /** Applied in order, each in its own transaction; a name is never reused or renamed. */
 const factorySchemaSteps = [
   ["001_Factory", step001Factory],
@@ -680,6 +701,7 @@ const factorySchemaSteps = [
   ["008_FactoryEvidence", step008FactoryEvidence],
   ["009_FactoryReviews", step009FactoryReviews],
   ["010_FactoryObjectives", step010FactoryObjectives],
+  ["011_FactoryMergeLevels", step011FactoryMergeLevels],
 ] as const;
 
 /** Creates and fills the factory's ledger, applying the steps a database has not recorded. */

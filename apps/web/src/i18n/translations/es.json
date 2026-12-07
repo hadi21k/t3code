@@ -6457,6 +6457,7 @@
   "d9609c0c79afb8ec": "La factoría puede fusionar este riesgo",
   "174925d1b94ad6d8": "Las reglas de rama del repositorio permiten la fusión",
   "2f1ccf9c753c9815": "CI falló",
+  "fdd4390e3017fe81": "El cambio reescribe la CI que debería avalarlo",
   "b44eb4f593b05ff2": "CI sigue en ejecución",
   "82513cc2c8ba122b": "No se ejecutó CI en este commit",
   "13643af60417d1b4": "Aún no ha pasado en este commit",

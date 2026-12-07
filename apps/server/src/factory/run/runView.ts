@@ -165,6 +165,9 @@ export function mergeStateOf(events: ReadonlyArray<TaskEvent>): FactoryMergeStat
         readiness = report as unknown as FactoryMergeReadiness;
         break;
       }
+      case "merge.readiness.cleared":
+        readiness = null;
+        break;
       case "pr.merged":
         if (typeof data.level === "number" && data.level > 1) {
           merged = {

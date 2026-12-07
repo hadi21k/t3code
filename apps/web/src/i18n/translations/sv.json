@@ -6458,6 +6458,7 @@
   "d9609c0c79afb8ec": "Fabriken får merga den här risken",
   "174925d1b94ad6d8": "Repots grenregler tillåter mergen",
   "2f1ccf9c753c9815": "CI misslyckades",
+  "fdd4390e3017fe81": "Ändringen skriver om den CI som ska gå i god för den",
   "b44eb4f593b05ff2": "CI körs fortfarande",
   "82513cc2c8ba122b": "Ingen CI kördes på det här committet",
   "13643af60417d1b4": "Har inte passerat på det här committet än",

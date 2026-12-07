@@ -4,6 +4,7 @@ import * as SqlClient from "effect/sql/SqlClient";
 
 import * as Workflows from "../../workflows/Workflows.ts";
 import { REVIEWED_SETUP, run, setup, type Script } from "./FactoryRun.testkit.ts";
+import { mergeStateOf } from "./runView.ts";
 
 /** Every event of the task with its data, oldest first. */
 const events = Effect.gen(function* () {
@@ -183,6 +184,13 @@ it.effect("a level lowered while the pull request is open holds at the next look
           const reports = yield* ofKind("merge.readiness");
           assert.deepInclude(reports[0], { level: 3, ready: false });
           assert.deepInclude(reports.at(-1), { level: 2, ready: true });
+          assert.include(pr.body, "## Readiness to merge");
+          // Down to 1: the report is withdrawn from the task and the pull request at once.
+          harness.mergePolicy.level = 1;
+          yield* harness.waiting(runId, "sleep pr:wait:1:6");
+          assert.lengthOf(yield* ofKind("merge.readiness.cleared"), 1);
+          assert.isNull(mergeStateOf(yield* events));
+          assert.notInclude(pr.body, "## Readiness to merge");
         }),
       );
     }),
@@ -286,4 +294,29 @@ it.effect(
         );
       }),
     ),
+);
+
+it.effect("a check that cannot run on the merge commit does not count as a break", () =>
+  run(
+    Effect.gen(function* () {
+      const harness = yield* setup(
+        REVIEWED_SETUP,
+        script({ level: 3, allowRisks: ["low"] }, "low", {
+          // A command missing on the bare checkout says nothing about the merge.
+          afterMerge: [{ name: "tests", exitCode: 127 }],
+        }),
+      );
+      harness.approvedCommands.hash = harness.definition.commandsHash;
+      yield* harness.boot(
+        Effect.gen(function* () {
+          const runId = yield* harness.startTask;
+          yield* harness.waiting(runId, "sleep pr:wait:1:1");
+          harness.forge.pullRequests[0]!.ci = "passed";
+          yield* completed(runId);
+          assert.deepInclude((yield* ofKind("merge.watched"))[0], { after: "healthy" });
+          assert.lengthOf(harness.forge.pullRequests, 1);
+        }),
+      );
+    }),
+  ),
 );

@@ -431,7 +431,12 @@ function FactoryMergesReport({
 }) {
   const gt = useGT();
   const m = useMessages();
-  const empty = merges.decided === 0 && merges.factoryMerges === 0 && merges.ownerMerges === 0;
+  const empty =
+    merges.decided === 0 &&
+    merges.factoryMerges === 0 &&
+    merges.ownerMerges === 0 &&
+    merges.brokeAfter === 0 &&
+    merges.reverts === 0;
   return (
     <section className="flex flex-col gap-2">
       <h2 className="text-sm font-medium text-foreground">

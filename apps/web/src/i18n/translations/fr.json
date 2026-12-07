@@ -6458,6 +6458,7 @@
   "d9609c0c79afb8ec": "La Factory peut fusionner ce risque",
   "174925d1b94ad6d8": "Les règles de branche du dépôt autorisent la fusion",
   "2f1ccf9c753c9815": "La CI a échoué",
+  "fdd4390e3017fe81": "Le changement réécrit la CI censée le valider",
   "b44eb4f593b05ff2": "La CI est encore en cours",
   "82513cc2c8ba122b": "Aucune CI n'a tourné sur ce commit",
   "13643af60417d1b4": "Pas encore réussi sur ce commit",

@@ -383,6 +383,15 @@ export function factoryRunEntryOf(
         tone: "warn",
         text: `The repository did not accept the merge of #${num(data.number) ?? "?"}. The factory tries again at its next look`,
       };
+    case "merge.readiness.cleared":
+      // A push clears it quietly: the next look reports on the new commit.
+      return data.level === 1
+        ? {
+            ...base,
+            tone: "muted",
+            text: "Readiness report withdrawn: you merge this project's pull requests again",
+          }
+        : null;
     case "merge.watching":
       return {
         ...base,
@@ -418,8 +427,14 @@ export function factoryRunEntryOf(
         text:
           data.merged === true
             ? `Merged the revert #${num(data.revert) ?? "?"} of #${num(data.number) ?? "?"}. Back to rework`
-            : `Opened the revert #${num(data.revert) ?? "?"}, but the repository did not accept its merge. Merge it yourself. Back to rework`,
+            : `Opened the revert #${num(data.revert) ?? "?"}, but the repository did not accept its merge. The base branch stays broken until you merge it`,
         link: linkUrl,
+      };
+    case "merge.revert.failed":
+      return {
+        ...base,
+        tone: "err",
+        text: `Could not open the revert of #${num(data.number) ?? "?"}. The base branch stays broken until you revert it`,
       };
     case "merge.revert.proposed":
       return {

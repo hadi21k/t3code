@@ -6461,6 +6461,7 @@
   "d9609c0c79afb8ec": "The factory may merge this risk",
   "174925d1b94ad6d8": "The repository's branch rules allow the merge",
   "2f1ccf9c753c9815": "CI failed",
+  "fdd4390e3017fe81": "The change rewrites the CI that would vouch for it",
   "b44eb4f593b05ff2": "CI is still running",
   "82513cc2c8ba122b": "No CI ran on this commit",
   "13643af60417d1b4": "Not yet passed on this commit",

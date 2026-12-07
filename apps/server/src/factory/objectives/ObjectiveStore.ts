@@ -463,7 +463,11 @@ const make = Effect.gen(function* () {
           SELECT t.task_id, t.number, t.title, t.description, t.acceptance_criteria_json, t.state,
             t.started_at, t.objective_milestone, t.blocked_by_json, t.objective_summary,
             EXISTS (SELECT 1 FROM factory_task_events e
-              WHERE e.task_id = t.task_id AND e.kind = 'pr.merged') AS merged,
+              WHERE e.task_id = t.task_id AND e.kind = 'pr.merged'
+                -- A merge the factory reverted is off the base branch again (D48).
+                AND NOT EXISTS (SELECT 1 FROM factory_task_events r
+                  WHERE r.task_id = t.task_id AND r.kind = 'merge.reverted' AND r.seq > e.seq
+                    AND json_extract(r.data_json, '$.merged') = 1)) AS merged,
             (SELECT e.data_json FROM factory_task_events e
               WHERE e.task_id = t.task_id AND e.kind = 'pr.opened'
               ORDER BY e.seq DESC LIMIT 1) AS pr_json

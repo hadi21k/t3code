@@ -154,6 +154,8 @@ interface Position {
   readinessKey: string | null;
   /** The last reason the forge refused the factory's merge, so it is reported once. */
   refusal: string | null;
+  /** The forge took the factory's merge into its queue, so a later merge is the factory's. */
+  queued: boolean;
 }
 
 /** Looks at the base branch's CI after a merge before the factory stops waiting on it (D48). */
@@ -1836,7 +1838,32 @@ export const factoryTask = (
       port_.mergePolicy(p),
     );
     if (policy.level === 1) {
-      forgetReadiness(pos);
+      // Lowered to 1: the report that stood is withdrawn from the task and the pull request.
+      if (pos.readinessKey !== null) {
+        forgetReadiness(pos);
+        yield* event(p, runId, `ev:merge:cleared:${n}:${k}`, {
+          kind: "merge.readiness.cleared",
+          actor: "engine",
+          data: { number: opened.number, level: 1 },
+        });
+        yield* step(
+          `pr:readiness-body:${n}:${k}`,
+          { returns: Schema.Boolean },
+          port_
+            .describePullRequest(
+              p,
+              opened,
+              bodyOf(definition, setup, pos),
+              proofRows(definition, setup, pos).flatMap((row) =>
+                row.image === null ? [] : [row.image],
+              ),
+            )
+            .pipe(
+              Effect.as(true),
+              Effect.orElseSucceed(() => false),
+            ),
+        );
+      }
       return undefined;
     }
     const standing = yield* step(
@@ -1864,6 +1891,7 @@ export const factoryTask = (
         id: row.id,
         verdict: row.verdict,
       })),
+      criteria: setup.criteria.map((criterion) => criterion.id),
     });
     pos.readiness = readiness;
     const key = readinessKey(readiness);
@@ -1901,9 +1929,17 @@ export const factoryTask = (
     const outcome = yield* step(
       `pr:merge:${n}:${k}`,
       { returns: json<MergeOutcome>() },
-      port_.merge(p, opened, readiness.commit),
+      port_
+        .merge(p, opened, readiness.commit)
+        .pipe(
+          Effect.catch((error) =>
+            Effect.succeed<MergeOutcome>({ merged: false, detail: error.message }),
+          ),
+        ),
     );
     if (outcome.merged) return outcome.commit;
+    // A merge queue took it: when it lands, the merge is still the factory's.
+    if (outcome.queued === true) pos.queued = true;
     if (outcome.detail !== pos.refusal) {
       pos.refusal = outcome.detail;
       yield* event(p, runId, `ev:merge:declined:${n}:${k}`, {
@@ -1936,16 +1972,27 @@ export const factoryTask = (
       actor: "engine",
       data: { number: opened.number, commit, by },
     });
+    // A read the forge or the machine fails is an unknown, never a pause the owner must clear: the
+    // merge is done, and a watch that cannot see says so.
+    let unknown = false;
     let ci: CiStanding | null = null;
     for (let w = 1; w <= WATCH_LOOKS; w++) {
       yield* sleep(`merge:wait:${w}`, duration(setup.lookEvery));
-      ci = yield* step(
+      const read = yield* step(
         `merge:ci:${w}`,
-        { returns: json<CiStanding>() },
-        port_.baseCi(p, opened, commit),
+        { returns: json<CiStanding | { readonly unknown: string }>() },
+        port_
+          .baseCi(p, opened, commit)
+          .pipe(Effect.catch((error) => Effect.succeed({ unknown: error.message }))),
       );
+      if ("unknown" in read) {
+        unknown = true;
+        continue;
+      }
+      ci = read;
       if (ci.state !== "running") break;
     }
+    if (ci?.state === "running") unknown = true;
     let broke: { readonly cause: "ci" | "checks"; readonly names: ReadonlyArray<string> } | null =
       ci?.state === "failed" ? { cause: "ci", names: ci.names } : null;
     // A check that already failed on the base before this task is not this merge's doing (D39).
@@ -1958,14 +2005,35 @@ export const factoryTask = (
       ),
     ];
     if (broke === null && pos.worktree !== null) {
+      const worktree = pos.worktree;
       for (const check of checks) {
-        const ran = yield* step(
-          `merge:checks:${check}`,
-          { returns: json<BaselineRun>() },
-          port_.checksAt(p, runId, pos.worktree, check, definition, setup.baseBranch, commit),
+        const ran = yield* within(
+          FACTORY_POOL,
+          { limit: setup.poolSize },
+          step(
+            `merge:checks:${check}`,
+            { returns: json<BaselineRun | { readonly unknown: string }>() },
+            port_
+              .checksAt(p, runId, worktree, check, definition, setup.baseBranch, commit)
+              .pipe(Effect.catch((error) => Effect.succeed({ unknown: error.message }))),
+          ),
         );
+        if ("unknown" in ran) {
+          unknown = true;
+          continue;
+        }
+        // As on the base before the task (D39): an optional command, or one that could not run on
+        // the bare checkout (126, 127) or ran out of time there, says nothing about the merge.
         const failing = ran.commands
-          .filter((command) => command.exitCode !== 0 && !known.has(command.name))
+          .filter(
+            (command) =>
+              command.required &&
+              command.exitCode !== 0 &&
+              command.exitCode !== null &&
+              command.exitCode !== 126 &&
+              command.exitCode !== 127 &&
+              !known.has(command.name),
+          )
           .map((command) => command.name);
         if (failing.length > 0) {
           broke = { cause: "checks", names: failing };
@@ -1980,7 +2048,7 @@ export const factoryTask = (
         number: opened.number,
         commit,
         by,
-        after: broke !== null ? "broken" : ci?.state === "running" ? "unknown" : "healthy",
+        after: broke !== null ? "broken" : unknown ? "unknown" : "healthy",
         cause: broke?.cause ?? null,
         names: broke?.names ?? [],
       },
@@ -1988,9 +2056,20 @@ export const factoryTask = (
     if (broke === null) return;
     const revert = yield* step(
       "merge:revert",
-      { returns: json<PullRequestOpened>() },
-      port_.revert(p, opened, { ...broke, by }),
+      { returns: json<PullRequestOpened | { readonly failed: string }>() },
+      port_
+        .revert(p, opened, { ...broke, by })
+        .pipe(Effect.catch((error) => Effect.succeed({ failed: error.message }))),
     );
+    if ("failed" in revert) {
+      // The base stays broken until someone reverts it: the owner hears it, with the reason.
+      yield* event(p, runId, "ev:merge:revert-failed", {
+        kind: "merge.revert.failed",
+        actor: "factory",
+        data: { number: opened.number, detail: revert.failed, ...broke },
+      });
+      return;
+    }
     if (by === "owner") {
       yield* event(p, runId, "ev:merge:revert-proposed", {
         kind: "merge.revert.proposed",
@@ -2002,9 +2081,15 @@ export const factoryTask = (
     const outcome = yield* step(
       "merge:revert:merge",
       { returns: json<MergeOutcome>() },
-      port_.merge(p, revert, null),
+      port_
+        .merge(p, revert, null)
+        .pipe(
+          Effect.catch((error) =>
+            Effect.succeed<MergeOutcome>({ merged: false, detail: error.message }),
+          ),
+        ),
     );
-    // The run's end reads this event to put the task back to rework.
+    // The run's end reads this event to put the task back to rework once the revert is merged.
     yield* event(p, runId, "ev:merge:reverted", {
       kind: "merge.reverted",
       actor: "factory",
@@ -2114,6 +2199,7 @@ export const factoryTask = (
       readiness: null,
       readinessKey: null,
       refusal: null,
+      queued: false,
     };
     if (verifies) {
       pos.taskClass = yield* step(
@@ -2290,7 +2376,16 @@ export const factoryTask = (
             });
           }
           pos.pullRequest = opened;
+          // A report of an older commit no longer stands: the new head gets its own (D48).
+          const stood = merges && pos.readinessKey !== null;
           forgetReadiness(pos);
+          if (stood) {
+            yield* event(p, run.id, `ev:merge:cleared:push:${n}`, {
+              kind: "merge.readiness.cleared",
+              actor: "engine",
+              data: { number: opened.number, commit: opened.commit },
+            });
+          }
           if (!stage.watch) return { outcome: "opened" as const };
           // Waiting on reviewers is not running: the container stops until a round of fixes.
           yield* port_.pause(p);
@@ -2327,7 +2422,7 @@ export const factoryTask = (
             if (look.state !== "open" || look.comments.length > 0) break;
           }
           if (mergedByFactory !== undefined || look.state === "merged") {
-            const by = mergedByFactory === undefined ? "owner" : "factory";
+            const by = mergedByFactory === undefined && !pos.queued ? "owner" : "factory";
             // The level when it merged decides whether the base branch is watched: never at 1.
             const level = !merges
               ? 1

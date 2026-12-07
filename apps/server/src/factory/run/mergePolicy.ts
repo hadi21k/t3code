@@ -25,6 +25,8 @@ export interface MergeEvidence {
   } | null;
   /** Each criterion's latest verdict after the change, as the pull request shows it. */
   readonly verdicts: ReadonlyArray<{ readonly id: string; readonly verdict: string }>;
+  /** The task's criteria by id: one with no passing verdict, or none at all, is unproven. */
+  readonly criteria: ReadonlyArray<string>;
 }
 
 /** Files that define how CI runs on the common hosts; a change to one cannot vouch for itself. */
@@ -99,9 +101,10 @@ export function mergeReadinessOf(
               ? unmet("proof", "review-not-passed")
               : met("proof");
 
-  const unprovenCriteria = evidence.verdicts
-    .filter((entry) => entry.verdict !== "pass")
-    .map((entry) => entry.id);
+  // A workflow with no verifier after the change leaves every criterion without a verdict.
+  const unprovenCriteria = evidence.criteria.filter(
+    (id) => evidence.verdicts.find((entry) => entry.id === id)?.verdict !== "pass",
+  );
   const evidenceCheck: FactoryMergeCheck =
     review === null
       ? unmet("evidence", "review-missing")

@@ -6457,6 +6457,7 @@
   "d9609c0c79afb8ec": "A fábrica pode mesclar este risco",
   "174925d1b94ad6d8": "As regras de branch do repositório permitem a mesclagem",
   "2f1ccf9c753c9815": "CI falhou",
+  "fdd4390e3017fe81": "A mudança reescreve a CI que deveria validá-la",
   "b44eb4f593b05ff2": "CI ainda está em execução",
   "82513cc2c8ba122b": "Nenhum CI rodou neste commit",
   "13643af60417d1b4": "Ainda não passou neste commit",
