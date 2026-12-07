@@ -270,6 +270,14 @@ export class FactoryRunStore extends Context.Service<
       taskId: FactoryTaskId,
       runId: string,
     ) => Effect.Effect<RunRecordSnapshot, FactoryStoreError>;
+    readonly benchAttached: (
+      taskId: FactoryTaskId,
+      attempt: number,
+      attemptId: string,
+      runId: string,
+    ) => Effect.Effect<void, FactoryStoreError>;
+    /** A benchmark case's saved checks, the answer key only the reference reviewer reads (D44). */
+    readonly benchKey: (caseId: string) => Effect.Effect<ReadonlyArray<string>, FactoryStoreError>;
     /** The task's last event of these kinds since its latest start. */
     readonly lastRunEvent: (
       taskId: FactoryTaskId,
@@ -501,6 +509,7 @@ const make = Effect.gen(function* () {
         SELECT t.task_id, t.project_id, t.number, t.priority, t.ready_at FROM factory_tasks t
         JOIN factory_projects p ON p.project_id = t.project_id
         WHERE t.state = 'ready' AND p.enabled = 1 AND p.current_definition_hash IS NOT NULL
+          AND t.bench_attempt_id IS NULL
         ORDER BY ${sql.literal(PRIORITY_ORDER)}, t.ready_at, t.project_id, t.number
       `.pipe(
         Effect.map((rows) =>
@@ -524,7 +533,7 @@ const make = Effect.gen(function* () {
         readonly definition_hash: string | null;
       }>`
         SELECT task_id, project_id, run_id, attempt, definition_hash FROM factory_tasks
-        WHERE state = 'started' AND finished_at IS NULL
+        WHERE state = 'started' AND finished_at IS NULL AND bench_attempt_id IS NULL
       `.pipe(Effect.map((rows) => rows.map(startedOf))),
     ),
     cancelledOpenRuns: read(
@@ -981,6 +990,36 @@ const make = Effect.gen(function* () {
               at: row.created_at,
             })),
           ),
+        ),
+      );
+    }),
+    benchAttached: Effect.fn("FactoryRunStore.benchAttached")(
+      function* (taskId, attempt, attemptId, runId) {
+        yield* read(
+          "start the benchmark run",
+          sql`
+            UPDATE factory_tasks SET run_id = ${runId}
+            WHERE task_id = ${taskId} AND attempt = ${attempt} AND run_id IS NULL
+          `.pipe(
+            Effect.andThen(
+              sql`UPDATE factory_bench_attempts SET run_id = ${runId} WHERE attempt_id = ${attemptId}`,
+            ),
+          ),
+        );
+      },
+    ),
+    benchKey: Effect.fn("FactoryRunStore.benchKey")(function* (caseId) {
+      return yield* read(
+        "read the benchmark case",
+        sql<{ readonly checks_json: string }>`
+          SELECT checks_json FROM factory_bench_cases WHERE case_id = ${caseId}
+        `.pipe(
+          Effect.map((rows) => {
+            const parsed: unknown = JSON.parse(rows[0]?.checks_json ?? "[]");
+            return Array.isArray(parsed)
+              ? parsed.filter((check): check is string => typeof check === "string")
+              : [];
+          }),
         ),
       );
     }),

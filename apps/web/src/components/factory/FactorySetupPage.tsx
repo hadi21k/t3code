@@ -27,6 +27,7 @@ import { factory } from "~/state/factory";
 import { useAtomCommand } from "~/state/use-atom-command";
 
 import { FactoryAgentsPanel } from "./FactoryAgentsPanel";
+import { FactoryBenchSettingsSection } from "./FactoryBenchSettingsSection";
 import { FactoryKnowledgeSection } from "./FactoryKnowledgeSection";
 import { newFactoryRequestId } from "./factoryBoard.logic";
 import { useFactoryQuery } from "./factoryFailure";
@@ -86,6 +87,8 @@ export function FactorySettings() {
         <SettingsScopeNotice inline target="project" eligibleEnvironmentIds={factoryEnvironmentIds}>
           {gt("Choose a project to set up its factory.")}
         </SettingsScopeNotice>
+        {/* The settings every project shares, with the overrides a project chose (D57). */}
+        <FactoryBenchSettingsSection />
       </SettingsPageContainer>
     );
   const members = scope.members.filter((member) =>
@@ -491,6 +494,7 @@ function FactorySetup({
               readOnly={offline || !canOverride}
               onSaved={definition.refresh}
             />
+            <FactoryBenchSettingsSection />
             <FactorySetupHistory
               environmentId={environmentId}
               projectId={projectId}

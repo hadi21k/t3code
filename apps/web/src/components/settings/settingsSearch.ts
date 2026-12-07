@@ -628,6 +628,27 @@ export const SETTINGS_SEARCH_ITEMS = [
     searchTerms: [msg("factory automation tasks board agents unattended pull requests")],
   },
   {
+    id: "factory-bench-nightly",
+    title: msg("Run a nightly sample"),
+    to: "/settings/factory",
+    scope: "project-defaults",
+    searchTerms: [msg("factory benchmark nightly sample production compare every night")],
+  },
+  {
+    id: "factory-bench-night-cap",
+    title: msg("Cap per night"),
+    to: "/settings/factory",
+    scope: "project-defaults",
+    searchTerms: [msg("factory benchmark nightly usage cap spend limit dollars")],
+  },
+  {
+    id: "factory-bench-cap",
+    title: msg("Cap per benchmark"),
+    to: "/settings/factory",
+    scope: "project-defaults",
+    searchTerms: [msg("factory benchmark usage cap spend limit dollars candidate")],
+  },
+  {
     id: "factory-sealed-instance",
     title: msg("This instance is sealed"),
     to: "/settings/labs",

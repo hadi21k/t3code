@@ -345,6 +345,20 @@ const scriptedAgents = (script: Script, heads: Heads) => {
             output: {} as never,
           });
         }
+        if (stage === "bench-reference") {
+          return Effect.succeed<AgentResult>({
+            ending: "completed",
+            detail: "",
+            reply: "",
+            output: {
+              verdict: outcome === "pass" ? "pass" : "fail",
+              summary: scripted.summary ?? `reference ${outcome}`,
+              criteria: [
+                { id: "AC1", verdict: outcome === "pass" ? "pass" : "fail", evidence: "ran it" },
+              ],
+            } as never,
+          });
+        }
         const reviewFolder = /that bears on your verdict as files in (\S+) and/.exec(prompt)?.[1];
         if (reviewFolder !== undefined) {
           const verdicts = scripted.verdicts ?? { AC1: outcome === "pass" ? "pass" : "fail" };
@@ -616,6 +630,7 @@ export const setup = Effect.fn("setup")(function* (files: Record<string, string>
                 pluginDir: null,
                 role,
                 risk: options?.risk ?? null,
+                local: p.bench !== undefined,
                 instance: {
                   cap: script.sealed === true ? "full-access" : "auto",
                   mcpServers: ["docs"],
@@ -874,6 +889,13 @@ export const setup = Effect.fn("setup")(function* (files: Record<string, string>
               Effect.tap(() => Effect.sync(() => void reviews.push({ ...review, step }))),
               Effect.orDie,
             ),
+        benchKey: (caseId) => runs.benchKey(caseId).pipe(Effect.orDie),
+        benchAttached: (p, runId) =>
+          p.bench === undefined
+            ? Effect.void
+            : runs
+                .benchAttached(FactoryTaskId.make(p.taskId), p.attempt, p.bench.attemptId, runId)
+                .pipe(Effect.orDie),
         describePullRequest: (_p, pullRequest, body, images) =>
           Effect.sync(() => {
             const found = forge.pullRequests.find((pr) => pr.url === pullRequest.url);
@@ -914,6 +936,10 @@ export const setup = Effect.fn("setup")(function* (files: Record<string, string>
 
   /** The instance's overrides a start reads, as `FactoryRuns` takes them at that moment. */
   const startOverrides: { value: RunOverrides | undefined } = { value: undefined };
+  /** Starts the task as a benchmark's run of a case whose saved check is `checks` (D44). */
+  const startBench: { value: { readonly checks: ReadonlyArray<string> } | undefined } = {
+    value: undefined,
+  };
   /** A Ready task on a project with a factory, started under the setup's version. */
   const startTask = Effect.gen(function* () {
     const sql = yield* SqlClient.SqlClient;
@@ -924,6 +950,13 @@ export const setup = Effect.fn("setup")(function* (files: Record<string, string>
     yield* sql`INSERT OR IGNORE INTO factory_projects (project_id, task_prefix, created_at, updated_at) VALUES ('project-1', 'SF', ${at}, ${at})`;
     yield* sql`INSERT OR IGNORE INTO factory_definition_versions (project_id, hash, ordinal, format, dirty, content_json, commands_hash, created_at) VALUES ('project-1', ${definition.hash}, 1, 1, 0, '{}', ${definition.commandsHash}, ${at})`;
     yield* sql`INSERT INTO factory_tasks (task_id, project_id, number, title, description, priority, repository, base_branch, state, ready_at, created_at, updated_at) VALUES ('task-1', 'project-1', 1, 'Export as CSV', '', 'normal', 'shop', 'main', 'ready', ${at}, ${at}, ${at})`;
+    if (startBench.value !== undefined) {
+      yield* sql`UPDATE factory_tasks SET bench_attempt_id = 'attempt-1' WHERE task_id = 'task-1'`;
+      // @effect-diagnostics-next-line globalJsonInEffect:off
+      yield* sql`INSERT INTO factory_bench_cases (case_id, project_id, kind, title, description, criteria_json, base_branch, checks_json, created_at) VALUES ('case-1', 'project-1', 'task', 'Export as CSV', '', '[]', 'main', ${JSON.stringify(startBench.value.checks)}, ${at})`;
+      yield* sql`INSERT INTO factory_bench_runs (bench_id, project_id, kind, candidate_json, production_hash, candidate_hash, cases_json, repeats, status, actor, created_at) VALUES ('bench-1', 'project-1', 'candidate', '{}', ${definition.hash}, ${definition.hash}, '["case-1"]', 3, 'running', 'owner', ${at})`;
+      yield* sql`INSERT INTO factory_bench_attempts (attempt_id, bench_id, case_id, side, repeat, task_id, status) VALUES ('attempt-1', 'bench-1', 'case-1', 'candidate', 1, 'task-1', 'running')`;
+    }
     if (script.ownerType !== undefined) {
       yield* sql`UPDATE factory_tasks SET task_type = ${script.ownerType}, task_type_by = 'owner', task_type_reason = '' WHERE task_id = 'task-1'`;
     }
@@ -943,6 +976,16 @@ export const setup = Effect.fn("setup")(function* (files: Record<string, string>
         attempt: started.attempt,
         definitionHash: definition.hash,
         ...(startOverrides.value === undefined ? {} : { overrides: startOverrides.value }),
+        ...(startBench.value === undefined
+          ? {}
+          : {
+              bench: {
+                attemptId: "attempt-1",
+                caseId: "case-1",
+                gradeHash: definition.hash,
+                kind: "task" as const,
+              },
+            }),
       },
       { idempotencyKey: `factory-task:task-1:${started.attempt}` },
     );
@@ -1022,6 +1065,7 @@ export const setup = Effect.fn("setup")(function* (files: Record<string, string>
     approvedCommands,
     clock,
     startOverrides,
+    startBench,
     baselineRuns,
     followUps,
     containerCalls,

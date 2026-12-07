@@ -11,6 +11,12 @@ import * as Ref from "effect/Ref";
 import * as Semaphore from "effect/Semaphore";
 
 import * as ServerConfig from "../../config.ts";
+import {
+  LOCAL_GIT_CONFIG_FILES,
+  localClaudeJson,
+  localGitConfig,
+  localTaskEnv,
+} from "./localHome.ts";
 import { ProcessRunner, type ProcessRunOutput } from "../../processRunner.ts";
 import * as ServerSettings from "../../serverSettings.ts";
 import { FactoryStepError } from "../run/FactoryStepPort.ts";
@@ -27,6 +33,7 @@ import {
   clearAgentsArgs,
   containerNameOf,
   egressArgs,
+  endAgentsArgs,
   execArgs,
   killArgs,
   randomToken,
@@ -87,6 +94,8 @@ export interface EnterInput {
   readonly worktree: string;
   /** Files and folders the task's stages are handed by path: its files, skills. */
   readonly readOnly: ReadonlyArray<string>;
+  /** Its work stays on the instance (a benchmark's run): no forge or SSH sign-in reaches it. */
+  readonly local?: boolean;
 }
 
 /**
@@ -336,6 +345,7 @@ export const layer = Layer.effect(
     const ownHome = Effect.fn("TaskContainers.ownHome")(function* (
       taskId: string,
       worktree: string,
+      local: boolean,
     ) {
       const own = path.join(scratchOf(taskId), "home");
       const ownClaude = path.join(scratchOf(taskId), "claude");
@@ -343,11 +353,37 @@ export const layer = Layer.effect(
         yield* fileSystem.remove(folder, { recursive: true }).pipe(Effect.ignore);
         yield* fileSystem.makeDirectory(folder, { recursive: true });
       }
-      for (const entry of HOME_COPIES) {
-        const from = path.join(home, entry);
-        if (!(yield* exists(from))) continue;
-        yield* fileSystem.makeDirectory(path.dirname(path.join(own, entry)), { recursive: true });
-        yield* fileSystem.copy(from, path.join(own, entry)).pipe(Effect.ignore);
+      if (local) {
+        // A benchmark's run (D44): git that commits and behaves as the server's, and no sign-in.
+        const gitconfig = yield* fileSystem
+          .readFileString(path.join(home, ".gitconfig"))
+          .pipe(Effect.orElseSucceed(() => ""));
+        yield* fileSystem
+          .writeFileString(path.join(own, ".gitconfig"), localGitConfig(gitconfig))
+          .pipe(Effect.ignore);
+        for (const file of LOCAL_GIT_CONFIG_FILES) {
+          const from = path.join(home, ".config", "git", file);
+          if (!(yield* exists(from))) continue;
+          yield* fileSystem.makeDirectory(path.join(own, ".config", "git"), { recursive: true });
+          yield* fileSystem.copy(from, path.join(own, ".config", "git", file)).pipe(Effect.ignore);
+        }
+        const claudeJson = yield* fileSystem
+          .readFileString(path.join(home, ".claude.json"))
+          .pipe(Effect.option);
+        if (Option.isSome(claudeJson)) {
+          yield* fileSystem
+            .writeFileString(path.join(own, ".claude.json"), localClaudeJson(claudeJson.value))
+            .pipe(Effect.ignore);
+        }
+      } else {
+        for (const entry of HOME_COPIES) {
+          const from = path.join(home, entry);
+          if (!(yield* exists(from))) continue;
+          yield* fileSystem.makeDirectory(path.dirname(path.join(own, entry)), {
+            recursive: true,
+          });
+          yield* fileSystem.copy(from, path.join(own, entry)).pipe(Effect.ignore);
+        }
       }
       const claude = path.join(home, ".claude");
       yield* fileSystem.makeDirectory(claude, { recursive: true });
@@ -416,7 +452,7 @@ export const layer = Layer.effect(
       yield* fileSystem
         .makeDirectory(scratchOf(input.taskId), { recursive: true })
         .pipe(Effect.mapError(failed("make the task's folder")));
-      const homes = yield* ownHome(input.taskId, input.worktree).pipe(
+      const homes = yield* ownHome(input.taskId, input.worktree, input.local === true).pipe(
         Effect.mapError(failed("make the task's home")),
       );
       yield* dockerOk(
@@ -550,6 +586,7 @@ export const layer = Layer.effect(
       const entry = {
         container: containerNameOf(input.taskId),
         env: proxyEnvironment(port, token),
+        local: input.local === true,
         ensure: ensure(input.taskId),
       };
       yield* registry.register(input.worktree, entry);
@@ -589,7 +626,7 @@ export const layer = Layer.effect(
             container: entry.container,
             cwd: input.cwd,
             env: input.env,
-            extra: entry.env,
+            extra: entry.local ? { ...localTaskEnv(input.env), ...entry.env } : entry.env,
             token,
             command: "sh",
             args: ["-c", input.command],
@@ -625,7 +662,19 @@ export const layer = Layer.effect(
       ruled.delete(taskId);
     });
 
+    /**
+     * A benchmark's cost is a measure: before its container stops, its agents get to write what
+     * their sessions cost. Outside the lock, which every task's launches share.
+     */
+    const endBenchAgents = (taskId: string) =>
+      Effect.suspend(() =>
+        running.has(taskId) && wanted.get(taskId)?.local === true
+          ? docker(endAgentsArgs(containerNameOf(taskId), 10)).pipe(Effect.ignore)
+          : Effect.void,
+      );
+
     const pause = Effect.fn("TaskContainers.pause")(function* (taskId: string) {
+      yield* endBenchAgents(taskId);
       // A replayed run pauses at every wait it passed; only a container this server runs stops.
       yield* lock.withPermits(1)(
         Effect.suspend(() => (running.has(taskId) ? stopAll(taskId) : Effect.void)),
@@ -637,6 +686,7 @@ export const layer = Layer.effect(
       projectRoot: string,
       worktree: string,
     ) {
+      yield* endBenchAgents(taskId);
       yield* lock.withPermits(1)(stopAll(taskId));
       const git = yield* gitOf(projectRoot, worktree).pipe(Effect.orElseSucceed(() => null));
       if (git !== null) yield* withFiles(restorePointer(git, worktree)).pipe(Effect.ignore);
@@ -645,6 +695,7 @@ export const layer = Layer.effect(
 
     const remove = Effect.fn("TaskContainers.remove")(function* (taskId: string, runId: string) {
       ended.add(runId);
+      yield* endBenchAgents(taskId);
       yield* lock.withPermits(1)(
         Effect.gen(function* () {
           const name = containerNameOf(taskId);

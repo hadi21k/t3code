@@ -325,7 +325,8 @@ export function runOverridesOf(effective: FactoryEffectiveSetup): RunOverrides {
 
 /**
  * The frozen definition with the instance's overrides of the run's start applied: models
- * replaced, gates switched on, the permission cap lowered. Overrides only ever tighten (D20).
+ * replaced, gates switched on, the permission cap lowered. Overrides only ever tighten (D20);
+ * a benchmark's candidate may also replace an agent's instructions (D44).
  */
 export function applyRunOverrides(
   definition: FrozenDefinition,
@@ -336,7 +337,15 @@ export function applyRunOverrides(
     Object.entries(definition.agents).map(([name, agent]) => {
       const model = overrides.models[name];
       const replaced = model === undefined ? null : modelOf(model);
-      return [name, replaced === null ? agent : { ...agent, model: replaced }];
+      const instructions = overrides.instructions?.[name];
+      return [
+        name,
+        {
+          ...agent,
+          ...(replaced === null ? {} : { model: replaced }),
+          ...(instructions === undefined ? {} : { instructions }),
+        },
+      ];
     }),
   );
   // The owner's own model for a reviewer wins over the project's choice by risk.

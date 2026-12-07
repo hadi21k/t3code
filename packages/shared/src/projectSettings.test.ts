@@ -7,6 +7,7 @@ import {
 import { describe, expect, it } from "vite-plus/test";
 import { createModelSelection } from "./model.ts";
 import {
+  changesProjectBenchSettings,
   clearProjectSettingsOverrides,
   hasProjectSettingsOverrides,
   resolveNewThreadEnvMode,
@@ -458,4 +459,40 @@ it("keeps project speech vocabulary on its originating project and clears it to 
     projectSettingsOverrides: { [projectId]: cleared },
   });
   expect(resolveProjectSettings(restored, projectId).settings.speechProjectCustomWords).toEqual([]);
+});
+
+describe("changesProjectBenchSettings", () => {
+  const stored = applyServerSettingsPatch(DEFAULT_SERVER_SETTINGS, {
+    factoryBenchNightly: true,
+    projectSettingsOverrides: {
+      [projectId]: { factoryBenchNightly: false, defaultAutoPull: true },
+    },
+  });
+
+  it("sees a project's nightly or cap change, an override removed included", () => {
+    expect(
+      changesProjectBenchSettings(stored, { projectSettingsOverrides: { [projectId]: null } }),
+    ).toBe(true);
+    expect(
+      changesProjectBenchSettings(stored, {
+        projectSettingsOverrides: { [projectId]: { defaultAutoPull: true } },
+      }),
+    ).toBe(true);
+    expect(
+      changesProjectBenchSettings(stored, {
+        projectSettingsOverrides: { [otherProjectId]: { factoryBenchCapUsd: 5 } },
+      }),
+    ).toBe(true);
+  });
+
+  it("ignores a change to a project's other settings that leaves its benchmarks as they were", () => {
+    expect(
+      changesProjectBenchSettings(stored, {
+        projectSettingsOverrides: {
+          [projectId]: { factoryBenchNightly: false, defaultAutoPull: false },
+        },
+      }),
+    ).toBe(false);
+    expect(changesProjectBenchSettings(stored, { defaultAutoPull: true })).toBe(false);
+  });
 });

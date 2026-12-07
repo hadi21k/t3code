@@ -34,6 +34,7 @@ it.effect(
           "008_FactoryEvidence",
           "009_FactoryReviews",
           "010_FactoryObjectives",
+          "011_FactoryBenchmarks",
         ]);
         assert.deepStrictEqual(yield* ensureFactorySchema(), []);
         const columns = yield* sql<{ readonly name: string }>`
@@ -48,6 +49,9 @@ it.effect(
           tables.map((table) => table.name),
           [
             "factory_approvals",
+            "factory_bench_attempts",
+            "factory_bench_cases",
+            "factory_bench_runs",
             "factory_check_runs",
             "factory_command_receipts",
             "factory_definition_files",

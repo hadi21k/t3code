@@ -358,115 +358,120 @@ const gitCommit = Effect.fn("FactoryForge.fakeCommit")(function* (worktree: stri
  * A forge with no host behind it, for tests and local walks: commits in the worktree and keeps
  * pull requests in a file (or in memory with no file), where a script adds comments or merges.
  */
-export const layerFake = (file: string | null) =>
-  Layer.effect(
-    FactoryForge,
-    Effect.gen(function* () {
-      const fileSystem = yield* FileSystem.FileSystem;
-      const path = yield* Path.Path;
-      const runner = yield* ProcessRunner;
-      const memory = yield* Ref.make<FakeState>({ next: 1, pullRequests: [] });
-      const load =
-        file === null
-          ? Ref.get(memory)
-          : fileSystem.readFileString(file).pipe(
-              Effect.map((text) => JSON.parse(text) as FakeState),
-              Effect.orElseSucceed((): FakeState => ({ next: 1, pullRequests: [] })),
-            );
-      const save = (state: FakeState) =>
-        file === null
-          ? Ref.set(memory, state)
-          : Effect.gen(function* () {
-              yield* fileSystem.makeDirectory(path.dirname(file), { recursive: true });
-              yield* fileSystem.writeFileString(file, stateText(state));
-            }).pipe(Effect.orDie);
-      return FactoryForge.of({
-        open: Effect.fn("FactoryForge.fakeOpen")(function* (input) {
-          const commit = yield* gitCommit(input.worktree, input.title).pipe(
-            Effect.provideService(ProcessRunner, runner),
-          );
-          const state = yield* load;
-          const existing = state.pullRequests.find(
-            (pr) =>
-              pr.projectId === input.projectId && pr.branch === input.branch && pr.state === "open",
-          );
-          if (existing !== undefined) {
-            if (commit.committed) existing.commits.push(commit.commit);
-            yield* save(state);
-            return {
-              number: existing.number,
-              url: existing.url,
-              commit: commit.commit,
-              pushed: commit.committed,
-            };
-          }
-          const number = state.next;
-          const created: FakePullRequest = {
-            number,
-            url: `https://forge.invalid/${input.projectId}/pull/${number}`,
-            projectId: input.projectId,
-            branch: input.branch,
-            baseBranch: input.baseBranch,
-            title: input.title,
-            body: input.body,
-            state: "open",
-            commits: [commit.commit],
-            comments: [],
-            createdAt: DateTime.formatIso(yield* DateTime.now),
-            actions: [],
-          };
-          // The file's other fields (who may write, which repository) stay as the test set them.
-          yield* save({
-            ...state,
-            next: number + 1,
-            pullRequests: [...state.pullRequests, created],
-          });
-          return { number, url: created.url, commit: commit.commit, pushed: true };
-        }),
-        describe: Effect.fn("FactoryForge.fakeDescribe")(
-          function* (_projectId, pullRequest, body, images) {
-            const state = yield* load;
-            const found = state.pullRequests.find((pr) => pr.url === pullRequest.url);
-            if (found === undefined) return;
-            found.body = body;
-            found.images = images.map((image) => image.name);
-            yield* save(state);
-          },
-        ),
-        look: Effect.fn("FactoryForge.fakeLook")(function* (_projectId, pullRequest, seen) {
-          const state = yield* load;
-          const found = state.pullRequests.find((pr) => pr.url === pullRequest.url);
-          if (found === undefined) {
-            return yield* new FactoryStepError({
-              operation: "read the pull request",
-              detail: `${pullRequest.url} is not known`,
-            });
-          }
-          const known = new Set(seen);
-          const readers = new Set(state.readers ?? []);
-          const reviewTimes = found.comments
-            .flatMap((comment) => (comment.createdAt === undefined ? [] : [comment.createdAt]))
-            .toSorted();
-          return {
-            state: found.state,
-            ...(yield* splitByWriteAccess(
-              found.comments.filter((comment) => !known.has(comment.id)),
-              state.repository === undefined
-                ? (login) => Effect.succeed(!readers.has(login))
-                : gitHubWriteAccess(runner)(undefined, state.repository, true),
-            )),
-            ...(found.createdAt === undefined
-              ? {}
-              : {
-                  times: {
-                    createdAt: found.createdAt,
-                    firstReviewAt: reviewTimes[0] ?? null,
-                    mergedAt: found.mergedAt ?? null,
-                    closedAt: found.closedAt ?? null,
-                  },
-                }),
-          };
-        }),
+export const makeFake = Effect.fn("FactoryForge.makeFake")(function* (file: string | null) {
+  const fileSystem = yield* FileSystem.FileSystem;
+  const path = yield* Path.Path;
+  const runner = yield* ProcessRunner;
+  const memory = yield* Ref.make<FakeState>({ next: 1, pullRequests: [] });
+  const load =
+    file === null
+      ? Ref.get(memory)
+      : fileSystem.readFileString(file).pipe(
+          Effect.map((text) => JSON.parse(text) as FakeState),
+          Effect.orElseSucceed((): FakeState => ({ next: 1, pullRequests: [] })),
+        );
+  const save = (state: FakeState) =>
+    file === null
+      ? Ref.set(memory, state)
+      : Effect.gen(function* () {
+          yield* fileSystem.makeDirectory(path.dirname(file), { recursive: true });
+          yield* fileSystem.writeFileString(file, stateText(state));
+        }).pipe(Effect.orDie);
+  return FactoryForge.of({
+    open: Effect.fn("FactoryForge.fakeOpen")(function* (input) {
+      const commit = yield* gitCommit(input.worktree, input.title).pipe(
+        Effect.provideService(ProcessRunner, runner),
+      );
+      const state = yield* load;
+      const existing = state.pullRequests.find(
+        (pr) =>
+          pr.projectId === input.projectId && pr.branch === input.branch && pr.state === "open",
+      );
+      if (existing !== undefined) {
+        if (commit.committed) existing.commits.push(commit.commit);
+        yield* save(state);
+        return {
+          number: existing.number,
+          url: existing.url,
+          commit: commit.commit,
+          pushed: commit.committed,
+        };
+      }
+      const number = state.next;
+      const created: FakePullRequest = {
+        number,
+        url: `https://forge.invalid/${input.projectId}/pull/${number}`,
+        projectId: input.projectId,
+        branch: input.branch,
+        baseBranch: input.baseBranch,
+        title: input.title,
+        body: input.body,
+        state: "open",
+        commits: [commit.commit],
+        comments: [],
+        createdAt: DateTime.formatIso(yield* DateTime.now),
+        actions: [],
+      };
+      // The file's other fields (who may write, which repository) stay as the test set them.
+      yield* save({
+        ...state,
+        next: number + 1,
+        pullRequests: [...state.pullRequests, created],
       });
+      return { number, url: created.url, commit: commit.commit, pushed: true };
     }),
-  );
+    describe: Effect.fn("FactoryForge.fakeDescribe")(
+      function* (_projectId, pullRequest, body, images) {
+        const state = yield* load;
+        const found = state.pullRequests.find((pr) => pr.url === pullRequest.url);
+        if (found === undefined) return;
+        found.body = body;
+        found.images = images.map((image) => image.name);
+        yield* save(state);
+      },
+    ),
+    look: Effect.fn("FactoryForge.fakeLook")(function* (_projectId, pullRequest, seen) {
+      const state = yield* load;
+      const found = state.pullRequests.find((pr) => pr.url === pullRequest.url);
+      if (found === undefined) {
+        return yield* new FactoryStepError({
+          operation: "read the pull request",
+          detail: `${pullRequest.url} is not known`,
+        });
+      }
+      const known = new Set(seen);
+      const readers = new Set(state.readers ?? []);
+      const reviewTimes = found.comments
+        .flatMap((comment) => (comment.createdAt === undefined ? [] : [comment.createdAt]))
+        .toSorted();
+      return {
+        state: found.state,
+        ...(yield* splitByWriteAccess(
+          found.comments.filter((comment) => !known.has(comment.id)),
+          state.repository === undefined
+            ? (login) => Effect.succeed(!readers.has(login))
+            : gitHubWriteAccess(runner)(undefined, state.repository, true),
+        )),
+        ...(found.createdAt === undefined
+          ? {}
+          : {
+              times: {
+                createdAt: found.createdAt,
+                firstReviewAt: reviewTimes[0] ?? null,
+                mergedAt: found.mergedAt ?? null,
+                closedAt: found.closedAt ?? null,
+              },
+            }),
+      };
+    }),
+  });
+});
+
+export const layerFake = (file: string | null) => Layer.effect(FactoryForge, makeFake(file));
+
+/**
+ * The forge a run's pull request goes to: a benchmark's run (D44) always gets the local one, so it
+ * pushes nothing and opens no pull request anywhere, whatever the instance's forge is.
+ */
+export const forgeOf = <F>(bench: unknown, forges: { readonly real: F; readonly local: F }): F =>
+  bench === undefined ? forges.real : forges.local;

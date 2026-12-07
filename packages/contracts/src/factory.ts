@@ -38,6 +38,11 @@ export const FACTORY_WS_METHODS = {
   taskChanges: "factory.task.changes",
   approvalAnswer: "factory.approval.answer",
   reports: "factory.reports",
+  benchOptions: "factory.bench.options",
+  benchList: "factory.bench.list",
+  benchDetail: "factory.bench.detail",
+  benchStart: "factory.bench.start",
+  benchCancel: "factory.bench.cancel",
   objectiveCommand: "factory.objective.command",
 } as const;
 
@@ -643,7 +648,7 @@ export class FactoryRequestError extends Schema.TaggedError<FactoryRequestError>
   },
 ) {}
 
-const FactoryError = Schema.Union([FactoryRequestError, EnvironmentAuthorizationError]);
+export const FactoryError = Schema.Union([FactoryRequestError, EnvironmentAuthorizationError]);
 
 export const FactoryBoardCounts = Schema.Struct({
   backlog: NonNegativeInt,
@@ -863,8 +868,9 @@ export const FactoryTaskStreamItem = Schema.Union([
 ]);
 export type FactoryTaskStreamItem = typeof FactoryTaskStreamItem.Type;
 
-const Command = <F extends Schema.Struct.Fields>(fields: F) =>
+export const FactoryCommand = <F extends Schema.Struct.Fields>(fields: F) =>
   Schema.Struct({ requestId: FactoryRequestId, ...fields });
+const Command = FactoryCommand;
 
 export const FactoryCommandAck = Schema.Struct({
   /** The event this command wrote; the stream delivers it with this sequence. */

@@ -602,4 +602,11 @@ describe("ServerSettings factory settings", () => {
       requiredScopesForServerSettingsPatch({ factoryEnabled: true, factoryMaxConcurrentRuns: 2 }),
     ).toEqual(["settings:write"]);
   });
+
+  it("needs the operate scope to change the nightly sample and its caps for every project", () => {
+    expect(PROJECT_SCOPED_SERVER_SETTING_KEYS).toContain("factoryBenchNightly");
+    expect(requiredScopesForServerSettingsPatch({ factoryBenchNightly: true })).toContain(
+      "orchestration:operate",
+    );
+  });
 });

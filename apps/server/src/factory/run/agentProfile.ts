@@ -180,6 +180,8 @@ export function stageLaunchOf(input: {
   readonly role?: "stage" | "coordinator" | "fixer";
   /** The task's risk when the stage starts, which picks a review stage's model (D42). */
   readonly risk?: FactoryRisk | null;
+  /** A benchmark's run: nothing it does may leave the instance (D44). */
+  readonly local?: boolean;
 }): StageLaunch {
   const { definition, stage, instance } = input;
   const coordinator = input.role === "coordinator";
@@ -244,6 +246,7 @@ export function stageLaunchOf(input: {
     ]),
     // No stage merges, in any mode (D22, D37).
     refuseMerges: true,
+    ...(input.local === true ? { refusePublish: true } : {}),
     // The review may run anything and change nothing (D42).
     ...(reviews ? { refuseWrites: true } : {}),
     ...(input.pluginDir === null ? {} : { pluginDirs: [input.pluginDir] }),

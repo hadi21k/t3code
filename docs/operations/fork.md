@@ -58,6 +58,8 @@ To prove a stage killed mid-turn on a dev server, kill the provider process the 
 
 Every way a task has stopped for its owner is a scenario in [`FactoryReplay.test.ts`](../../apps/server/src/factory/run/FactoryReplay.test.ts), run from Ready to an open pull request; the suite fails when a scenario reaches the owner without an owner-only reason. A new kind of stop found on a live task gets a scenario there before its fix.
 
+With this agent registered on a server that is not sealed, the Benchmarks page offers its five stop cases, which run every agent of the setup on it.
+
 `T3CODE_FACTORY_FAKE_FORGE=<file>` makes the factory keep its pull requests in that JSON file instead of opening real ones (leave the file absent or start it as `{"next":1,"pullRequests":[]}`); add a comment or set `state` to `merged` in the file to drive the review loop. `T3CODE_FACTORY_PR_LOOK_EVERY` (for example `20 seconds`) shortens the 30 minutes between looks at a pull request.
 
 ## Private defaults

@@ -15,13 +15,17 @@ import {
   resolveTextGenerationSelectionEnabled,
   type ResolvedServerSettings,
   type ServerSettings,
+  type ServerSettingsPatch,
   type T3ProjectFile,
   type ThreadEnvMode,
   type WorktreeCleanupRules,
 } from "@t3tools/contracts";
 import { readCustomModelEntries } from "./model.ts";
 import { normalizeProjectPathForComparison } from "./path.ts";
-import { fallbackTextGenerationModelSelection } from "./serverSettings.ts";
+import {
+  applyServerSettingsPatch,
+  fallbackTextGenerationModelSelection,
+} from "./serverSettings.ts";
 
 export type ProjectSettingSource = "environment" | "project" | "t3.json";
 
@@ -320,4 +324,28 @@ export function resolveWorktreeCleanup(
     worktreeOnDelete,
     worktreeUnchanged,
   };
+}
+
+const BENCH_SETTING_KEYS = [
+  "factoryBenchNightly",
+  "factoryBenchNightCapUsd",
+  "factoryBenchCapUsd",
+] as const satisfies ReadonlyArray<ProjectScopedServerSettingKey>;
+
+/**
+ * Whether a patch changes what a project's benchmarks get: its nightly sample or caps, an override
+ * removed included. A project's overrides are written whole, so only the stored settings show it.
+ */
+export function changesProjectBenchSettings(
+  current: ServerSettings,
+  patch: ServerSettingsPatch,
+): boolean {
+  const projects = Object.keys(patch.projectSettingsOverrides ?? {}) as ProjectId[];
+  if (projects.length === 0) return false;
+  const next = applyServerSettingsPatch(current, patch);
+  return projects.some((projectId) => {
+    const before = resolveProjectSettings(current, projectId).settings;
+    const after = resolveProjectSettings(next, projectId).settings;
+    return BENCH_SETTING_KEYS.some((key) => before[key] !== after[key]);
+  });
 }
