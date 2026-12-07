@@ -132,3 +132,8 @@ apps/server/src/mcpServerSecrets.ts
 apps/server/src/mcp/resolveAgentTools.ts
 packages/shared/src/agentTools.ts
 packages/provider-core/src/server/mcpSession.ts
+
+# Factory benchmarks (D44, D57): the nightly sample and caps are project-scoped settings; a change
+# to a project's benchmark values, an override removed included, needs permission to run agents
+packages/shared/src/projectSettings.ts
+packages/shared/src/projectSettings.test.ts
