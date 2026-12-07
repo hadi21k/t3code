@@ -227,10 +227,6 @@ export function createFactoryAtoms<R, E>(
       label: "environment-data:factory:bench-cancel",
       tag: FACTORY_WS_METHODS.benchCancel,
     }),
-    benchSettings: createEnvironmentRpcCommand(runtime, {
-      label: "environment-data:factory:bench-settings",
-      tag: FACTORY_WS_METHODS.benchSettings,
-    }),
     // Read when the History section opens, never polled.
     definitionHistory: createEnvironmentRpcQueryAtomFamily(runtime, {
       label: "environment-data:factory:definition-history",

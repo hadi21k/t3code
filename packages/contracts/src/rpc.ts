@@ -532,7 +532,6 @@ import {
   FactoryBenchDetailRpc,
   FactoryBenchStartRpc,
   FactoryBenchCancelRpc,
-  FactoryBenchSettingsRpc,
 } from "./factoryBench.ts";
 
 export const WS_METHODS = {
@@ -2903,6 +2902,5 @@ export const WsRpcGroup = RpcGroup.make(
   FactoryBenchDetailRpc,
   FactoryBenchStartRpc,
   FactoryBenchCancelRpc,
-  FactoryBenchSettingsRpc,
   FactoryObjectiveCommandRpc,
 ).middleware(RpcScopeAuthorization);

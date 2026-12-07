@@ -121,8 +121,6 @@ export const CLIENT_GUARDED_RPC_SCOPES = {
   // A benchmark runs agents and the project's checks, as a task does; it pushes nothing.
   [FACTORY_WS_METHODS.benchStart]: AuthOrchestrationOperateScope,
   [FACTORY_WS_METHODS.benchCancel]: AuthOrchestrationOperateScope,
-  // Turning the nightly sample on starts agents by themselves each night.
-  [FACTORY_WS_METHODS.benchSettings]: AuthOrchestrationOperateScope,
   [FACTORY_WS_METHODS.objectiveCommand]: AuthOrchestrationOperateScope,
   [FACTORY_WS_METHODS.projectEnable]: AuthSettingsWriteScope,
   [FACTORY_WS_METHODS.projectUpdate]: AuthSettingsWriteScope,

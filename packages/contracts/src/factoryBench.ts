@@ -66,8 +66,6 @@ const FactoryBenchCap = Schema.Finite.check(Schema.isGreaterThan(0));
 
 export const FactoryBenchSettings = Schema.Struct({
   nightly: Schema.Boolean,
-  /** The fixed sample the nightly run takes; empty takes the three newest task cases. */
-  nightlyCases: Schema.Array(Schema.String),
   /** Usage caps in US dollars at API prices, as the run record counts cost (D40). */
   nightCapUsd: Schema.NullOr(FactoryBenchCap),
   candidateCapUsd: Schema.NullOr(FactoryBenchCap),
@@ -241,11 +239,6 @@ export const FactoryBenchCancelInput = FactoryCommand({
   benchId: Schema.String,
 });
 
-export const FactoryBenchSettingsInput = FactoryCommand({
-  projectId: ProjectId,
-  settings: FactoryBenchSettings,
-});
-
 export const FactoryBenchOptionsRpc = Rpc.make(FACTORY_WS_METHODS.benchOptions, {
   payload: FactoryBenchOptionsInput,
   success: FactoryBenchOptions,
@@ -272,12 +265,6 @@ export const FactoryBenchStartRpc = Rpc.make(FACTORY_WS_METHODS.benchStart, {
 
 export const FactoryBenchCancelRpc = Rpc.make(FACTORY_WS_METHODS.benchCancel, {
   payload: FactoryBenchCancelInput,
-  success: FactoryCommandAck,
-  error: FactoryError,
-});
-
-export const FactoryBenchSettingsRpc = Rpc.make(FACTORY_WS_METHODS.benchSettings, {
-  payload: FactoryBenchSettingsInput,
   success: FactoryCommandAck,
   error: FactoryError,
 });

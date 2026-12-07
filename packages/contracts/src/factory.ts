@@ -43,7 +43,6 @@ export const FACTORY_WS_METHODS = {
   benchDetail: "factory.bench.detail",
   benchStart: "factory.bench.start",
   benchCancel: "factory.bench.cancel",
-  benchSettings: "factory.bench.settings",
   objectiveCommand: "factory.objective.command",
 } as const;
 

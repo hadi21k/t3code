@@ -21,6 +21,7 @@ import {
   FactoryTaskId,
   ProjectId,
 } from "@t3tools/contracts";
+import { resolveProjectSettings } from "@t3tools/shared/projectSettings";
 import * as Context from "effect/Context";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
@@ -89,7 +90,6 @@ export class FactoryBenchStore extends Context.Service<
       readonly capUsd: number | null;
       readonly actor: string;
     }) => Op<string>;
-    readonly saveSettings: (projectId: ProjectId, settings: FactoryBenchSettings) => Op<void>;
     /** A benchmark's project, workflow run (null until it plans) and state; null when none. */
     readonly ownerOf: (benchId: string) => Op<{
       readonly projectId: string;
@@ -386,18 +386,13 @@ const make = Effect.gen(function* () {
     return new Map(rows.map((row) => [row.task_id, `${prefix}-${row.number}`]));
   });
 
+  /** The instance's benchmark settings as this project sees them, with its overrides (D57). */
   const settingsOf = Effect.fn("FactoryBenchStore.settings")(function* (projectId: ProjectId) {
-    const [row] = yield* sql<{
-      readonly nightly: number;
-      readonly nightly_cases_json: string;
-      readonly night_cap_usd: number | null;
-      readonly candidate_cap_usd: number | null;
-    }>`SELECT * FROM factory_bench_settings WHERE project_id = ${projectId}`;
+    const resolved = resolveProjectSettings(yield* settings.getSettings, projectId).settings;
     return {
-      nightly: row?.nightly === 1,
-      nightlyCases: parse<ReadonlyArray<string>>(row?.nightly_cases_json, []),
-      nightCapUsd: row?.night_cap_usd ?? null,
-      candidateCapUsd: row?.candidate_cap_usd ?? null,
+      nightly: resolved.factoryBenchNightly,
+      nightCapUsd: resolved.factoryBenchNightCapUsd,
+      candidateCapUsd: resolved.factoryBenchCapUsd,
     } satisfies FactoryBenchSettings;
   });
 
@@ -853,25 +848,6 @@ const make = Effect.gen(function* () {
       return yield* db("start the benchmark", createBench(input));
     }),
 
-    saveSettings: Effect.fn("FactoryBenchStore.saveSettings")(function* (projectId, input) {
-      return yield* db(
-        "save the benchmark settings",
-        Effect.gen(function* () {
-          const at = yield* nowIso;
-          yield* sql`
-            INSERT INTO factory_bench_settings (project_id, nightly, nightly_cases_json,
-              night_cap_usd, candidate_cap_usd, updated_at)
-            VALUES (${projectId}, ${input.nightly ? 1 : 0}, ${jsonText(input.nightlyCases)},
-              ${input.nightCapUsd}, ${input.candidateCapUsd}, ${at})
-            ON CONFLICT (project_id) DO UPDATE SET nightly = excluded.nightly,
-              nightly_cases_json = excluded.nightly_cases_json,
-              night_cap_usd = excluded.night_cap_usd,
-              candidate_cap_usd = excluded.candidate_cap_usd, updated_at = excluded.updated_at
-          `;
-        }),
-      );
-    }),
-
     ownerOf: Effect.fn("FactoryBenchStore.ownerOf")(function* (benchId) {
       return yield* db(
         "read the benchmark",
@@ -1265,11 +1241,14 @@ const make = Effect.gen(function* () {
         Effect.gen(function* () {
           const current = yield* settings.getSettings;
           if (current.factoryEnabled !== true) return [];
-          const due = yield* sql<{ readonly project_id: string }>`
-            SELECT s.project_id FROM factory_bench_settings s
-            JOIN factory_projects p ON p.project_id = s.project_id
-            WHERE s.nightly = 1 AND p.enabled = 1
+          const enabled = yield* sql<{ readonly project_id: string }>`
+            SELECT project_id FROM factory_projects WHERE enabled = 1
           `;
+          const due = enabled.filter(
+            (row) =>
+              resolveProjectSettings(current, ProjectId.make(row.project_id)).settings
+                .factoryBenchNightly,
+          );
           const started: Array<string> = [];
           const dayAgo = DateTime.formatIso(DateTime.subtract(yield* DateTime.now, { days: 1 }));
           for (const { project_id } of due) {
@@ -1290,10 +1269,7 @@ const make = Effect.gen(function* () {
                 .filter((row) => row.kind === "task" && row.base_commit !== null)
                 .map((row) => row.case_id),
             );
-            const sample =
-              benchSettings.nightlyCases.length > 0
-                ? benchSettings.nightlyCases.filter((caseId) => usable.has(caseId))
-                : [...usable].slice(0, NIGHTLY_SAMPLE);
+            const sample = [...usable].slice(0, NIGHTLY_SAMPLE);
             if (sample.length === 0) continue;
             started.push(
               yield* createBench({

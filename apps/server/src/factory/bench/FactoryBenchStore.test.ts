@@ -39,6 +39,7 @@ const withStore = <A, E>(
     E,
     FactoryBenchStore | FactoryRunStore.FactoryRunStore | SqlClient.SqlClient
   >,
+  settings: Parameters<typeof ServerSettings.layerTest>[0] = {},
 ) =>
   Effect.gen(function* () {
     const fileSystem = yield* FileSystem.FileSystem;
@@ -53,7 +54,7 @@ const withStore = <A, E>(
     );
     const services = benchLayer.pipe(
       Layer.provide(ProcessRunner.layer),
-      Layer.provide(ServerSettings.layerTest({ factoryEnabled: true })),
+      Layer.provide(ServerSettings.layerTest({ factoryEnabled: true, ...settings })),
       Layer.provide(
         Layer.succeed(ProjectStore.ProjectStoreV2, {
           get: () => Effect.succeedNone,
@@ -298,3 +299,56 @@ it("a candidate changes only what it names, over the instance's own overrides", 
   assert.equal(overrides.maxRuntimeMode, "auto-accept-edits");
   assert.equal(planOf(["a"], ["production"], 3).length, 3);
 });
+
+it.effect("the nightly sample and the caps are the instance's, and a project's override wins", () =>
+  withStore(
+    Effect.gen(function* () {
+      const bench = yield* FactoryBenchStore;
+      const listed = yield* bench.list(PROJECT);
+      assert.deepStrictEqual(listed.settings, {
+        nightly: true,
+        nightCapUsd: 0.5,
+        candidateCapUsd: 1,
+      });
+      // A benchmark asking for more than the cap per benchmark gets the cap.
+      const benchId = yield* bench.create({
+        projectId: PROJECT,
+        kind: "candidate",
+        candidate: { version: null, agents: {} },
+        cases: ["task:task-1"],
+        capUsd: 3,
+        actor: "owner",
+      });
+      assert.equal(
+        (yield* bench.list(PROJECT)).benches.find((row) => row.benchId === benchId)?.capUsd,
+        1,
+      );
+      const [nightly] = yield* bench.startNightly(AT, true);
+      assert.isDefined(nightly);
+      const started = (yield* bench.list(PROJECT)).benches.find((row) => row.kind === "nightly");
+      assert.equal(started?.capUsd, 0.5);
+    }),
+    {
+      factoryBenchNightly: true,
+      factoryBenchNightCapUsd: 2,
+      factoryBenchCapUsd: 1,
+      projectSettingsOverrides: { [PROJECT]: { factoryBenchNightCapUsd: 0.5 } },
+    },
+  ),
+);
+
+it.effect(
+  "a project that turns the nightly sample off gets none, though the instance has it on",
+  () =>
+    withStore(
+      Effect.gen(function* () {
+        const bench = yield* FactoryBenchStore;
+        assert.isFalse((yield* bench.list(PROJECT)).settings.nightly);
+        assert.deepStrictEqual(yield* bench.startNightly(AT, true), []);
+      }),
+      {
+        factoryBenchNightly: true,
+        projectSettingsOverrides: { [PROJECT]: { factoryBenchNightly: false } },
+      },
+    ),
+);

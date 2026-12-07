@@ -57,7 +57,6 @@ import {
   SelectValue,
 } from "~/components/ui/select";
 import { Skeleton } from "~/components/ui/skeleton";
-import { Switch } from "~/components/ui/switch";
 import { Textarea } from "~/components/ui/textarea";
 import { toastManager } from "~/components/ui/toast";
 import { Tooltip, TooltipPopup, TooltipTrigger } from "~/components/ui/tooltip";
@@ -83,6 +82,7 @@ import {
 import { FactoryPage, type FactoryPageTarget, useFactoryPageTarget } from "./FactoryPage";
 import { factoryFailureToast } from "./factoryToast";
 import { FactoryWarningLine } from "./FactoryWarningLine";
+import { useFactorySetupSearch } from "./FactorySetupPage";
 
 /** A running benchmark's page reads it again this often; nothing else polls. */
 const RUNNING_REFRESH_MS = 15_000;
@@ -216,7 +216,6 @@ function BenchList({ target, crumb }: { readonly target: Ready; readonly crumb: 
             list={list.data}
             lock={lock}
             onStart={() => setStarting(true)}
-            onSaved={list.refresh}
           />
         </>
       )}
@@ -238,13 +237,11 @@ function BenchListView({
   list,
   lock,
   onStart,
-  onSaved,
 }: {
   readonly target: Ready;
   readonly list: FactoryBenchList;
   readonly lock: string | null;
   readonly onStart: () => void;
-  readonly onSaved: () => void;
 }) {
   const gt = useGT();
   return (
@@ -303,12 +300,7 @@ function BenchListView({
           ))}
         </SettingsSection>
       )}
-      <BenchSettingsSection
-        target={target}
-        settings={list.settings}
-        usage={list.usage}
-        onSaved={onSaved}
-      />
+      <BenchSettingsSection target={target} settings={list.settings} usage={list.usage} />
     </div>
   );
 }
@@ -415,151 +407,62 @@ function BenchLine({ bench }: { readonly bench: FactoryBenchSummary }) {
   );
 }
 
-/** The nightly sample and the usage caps, applied as they change, as Settings rows are. */
+/** The nightly sample and the usage caps as this project gets them; they are changed in Settings. */
 function BenchSettingsSection({
   target,
   settings,
   usage,
-  onSaved,
 }: {
   readonly target: Ready;
   readonly settings: FactoryBenchSettings;
   readonly usage: FactoryBenchList["usage"];
-  readonly onSaved: () => void;
 }) {
   const gt = useGT();
   const locale = useLocale();
-  const canSave = useAtomValue(factory.benchSettings.permissionAtom(target.environmentId));
-  const lock = useLockReason(target, canSave);
-  const save = useAtomCommand(factory.benchSettings, {
-    label: "factory bench settings",
-    reportFailure: false,
+  const search = useFactorySetupSearch({
+    environmentId: target.environmentId,
+    projectId: target.projectId,
   });
-  const apply = async (next: FactoryBenchSettings) => {
-    const result = await save({
-      environmentId: target.environmentId,
-      input: { requestId: newFactoryRequestId(), projectId: target.projectId, settings: next },
-    });
-    if (result._tag === "Failure") {
-      factoryFailureToast(gt("Could not save the benchmark settings"), result);
-      return;
-    }
-    onSaved();
-  };
-  const capRow = (
-    key: "nightCapUsd" | "candidateCapUsd",
-    title: string,
-    description: string,
-    spent: number,
-  ) => (
-    <SettingsRow
-      title={title}
-      description={description}
-      status={
-        settings[key] === null
-          ? null
-          : gt("{spent} of {cap} spent", {
-              spent: formatUsd(spent, locale),
-              cap: formatUsd(settings[key], locale),
-            })
-      }
-      control={
-        <Inert reason={lock}>
-          <CapInput
-            value={settings[key]}
-            disabled={lock !== null}
-            ariaLabel={title}
-            onCommit={(value) => void apply({ ...settings, [key]: value })}
-          />
-        </Inert>
-      }
-    />
-  );
+  const capText = (cap: number | null, spent: number) =>
+    cap === null
+      ? gt("No cap")
+      : gt("{spent} of {cap} spent", {
+          spent: formatUsd(spent, locale),
+          cap: formatUsd(cap, locale),
+        });
   return (
-    <SettingsSection title={gt("Nightly sample and caps")}>
+    <SettingsSection
+      title={gt("Nightly sample and caps")}
+      headerAction={
+        <Button
+          size="xs"
+          variant="outline"
+          render={<Link to="/settings/factory" search={search ?? {}} hash="benchmarks" />}
+        >
+          <T>Change in Settings</T>
+        </Button>
+      }
+    >
       <SettingsRow
         title={gt("Run a nightly sample")}
         description={gt(
           "Each night, the three newest finished tasks run again under production, so a change in how well it does shows up.",
         )}
-        control={
-          <Inert reason={lock}>
-            <Switch
-              checked={settings.nightly}
-              disabled={lock !== null}
-              aria-label={gt("Run a nightly sample")}
-              onCheckedChange={(on) => void apply({ ...settings, nightly: on })}
-            />
-          </Inert>
-        }
+        status={settings.nightly ? gt("On") : gt("Off")}
       />
-      {capRow(
-        "nightCapUsd",
-        gt("Cap per night"),
-        gt("The nightly sample stops once it has spent this much. Empty means no cap."),
-        usage.night.spentUsd,
-      )}
-      {capRow(
-        "candidateCapUsd",
-        gt("Cap per benchmark"),
-        gt(
+      <SettingsRow
+        title={gt("Cap per night")}
+        description={gt("The nightly sample stops once it has spent this much.")}
+        status={capText(settings.nightCapUsd, usage.night.spentUsd)}
+      />
+      <SettingsRow
+        title={gt("Cap per benchmark")}
+        description={gt(
           "The most any one benchmark may spend. A benchmark started with a lower cap stops at its own.",
-        ),
-        usage.candidates.spentUsd,
-      )}
+        )}
+        status={capText(settings.candidateCapUsd, usage.candidates.spentUsd)}
+      />
     </SettingsSection>
-  );
-}
-
-/** A dollar amount typed and kept when the field is left; empty clears it. */
-function CapInput({
-  value,
-  disabled,
-  ariaLabel,
-  onCommit,
-}: {
-  readonly value: number | null;
-  readonly disabled: boolean;
-  readonly ariaLabel: string;
-  readonly onCommit: (value: number | null) => void;
-}) {
-  const gt = useGT();
-  const [text, setText] = useState(value === null ? "" : String(value));
-  const [invalid, setInvalid] = useState(false);
-  const commit = () => {
-    const trimmed = text.trim();
-    const parsed = trimmed === "" ? null : Number(trimmed);
-    if (parsed !== null && (!Number.isFinite(parsed) || parsed <= 0)) {
-      setInvalid(true);
-      return;
-    }
-    setInvalid(false);
-    if (parsed !== value) onCommit(parsed);
-  };
-  return (
-    <div className="flex flex-col items-end gap-1">
-      <InputGroup className="w-32">
-        <InputGroupAddon>$</InputGroupAddon>
-        <InputGroupInput
-          inputMode="decimal"
-          aria-label={ariaLabel}
-          aria-invalid={invalid ? true : undefined}
-          disabled={disabled}
-          value={text}
-          placeholder={gt("No cap")}
-          onChange={(event) => setText(event.target.value)}
-          onBlur={commit}
-          onKeyDown={(event) => {
-            if (event.key === "Enter") commit();
-          }}
-        />
-      </InputGroup>
-      {invalid ? (
-        <p role="alert" className="text-xs text-destructive">
-          <T>An amount above zero, or empty.</T>
-        </p>
-      ) : null}
-    </div>
   );
 }
 

@@ -42,7 +42,6 @@ import {
   type FactoryBenchDetail,
   type FactoryBenchList,
   type FactoryBenchOptions,
-  type FactoryBenchSettings,
   type FactoryBenchStartInput,
 } from "@t3tools/contracts";
 import * as Context from "effect/Context";
@@ -185,10 +184,6 @@ export class FactoryRpc extends Context.Service<
     readonly benchCancel: (input: {
       readonly projectId: ProjectId;
       readonly benchId: string;
-    }) => Effect.Effect<FactoryCommandAck, FactoryRequestError>;
-    readonly benchSettings: (input: {
-      readonly projectId: ProjectId;
-      readonly settings: FactoryBenchSettings;
     }) => Effect.Effect<FactoryCommandAck, FactoryRequestError>;
     /** The owner's change to an objective (D47): create it, edit or approve its breakdown, review a milestone, stop it. */
     readonly objectiveCommand: (
@@ -779,11 +774,6 @@ const make = Effect.gen(function* () {
         yield* workflows.cancel(known.runId, "cancelled by the owner").pipe(Effect.ignore);
       }
       return { sequence: 0, replayed: known.status !== "running" };
-    }),
-    benchSettings: Effect.fn("FactoryRpc.benchSettings")(function* (input) {
-      yield* readableSetup(input.projectId);
-      yield* benchOp(benches.saveSettings(input.projectId, input.settings));
-      return { sequence: 0, replayed: false };
     }),
     objectiveCommand: Effect.fn("FactoryRpc.objectiveCommand")(function* (input, session) {
       yield* open();

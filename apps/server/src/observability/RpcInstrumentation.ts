@@ -298,7 +298,6 @@ const RPC_AGGREGATES = {
   [FACTORY_WS_METHODS.benchDetail]: "factory",
   [FACTORY_WS_METHODS.benchStart]: "factory",
   [FACTORY_WS_METHODS.benchCancel]: "factory",
-  [FACTORY_WS_METHODS.benchSettings]: "factory",
   [FACTORY_WS_METHODS.definitionSave]: "factory",
   [FACTORY_WS_METHODS.definitionStarter]: "factory",
   [FACTORY_WS_METHODS.definitionHistory]: "factory",

@@ -602,4 +602,18 @@ describe("ServerSettings factory settings", () => {
       requiredScopesForServerSettingsPatch({ factoryEnabled: true, factoryMaxConcurrentRuns: 2 }),
     ).toEqual(["settings:write"]);
   });
+
+  it("needs the operate scope for the nightly sample and its caps, for every project or one", () => {
+    expect(PROJECT_SCOPED_SERVER_SETTING_KEYS).toContain("factoryBenchNightly");
+    expect(requiredScopesForServerSettingsPatch({ factoryBenchNightly: true })).toContain(
+      "orchestration:operate",
+    );
+    expect(
+      requiredScopesForServerSettingsPatch({
+        projectSettingsOverrides: {
+          [ProjectId.make("project-1")]: { factoryBenchCapUsd: 5 },
+        },
+      }),
+    ).toContain("orchestration:operate");
+  });
 });

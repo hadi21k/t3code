@@ -680,16 +680,6 @@ const step011FactoryBenchmarks = Effect.gen(function* () {
       UNIQUE (bench_id, case_id, side, repeat)
     ) WITHOUT ROWID
   `;
-  yield* sql`
-    CREATE TABLE factory_bench_settings (
-      project_id TEXT PRIMARY KEY REFERENCES factory_projects(project_id) ON DELETE CASCADE,
-      nightly INTEGER NOT NULL DEFAULT 0,
-      nightly_cases_json TEXT NOT NULL DEFAULT '[]' CHECK (json_valid(nightly_cases_json)),
-      night_cap_usd REAL CHECK (night_cap_usd IS NULL OR night_cap_usd > 0),
-      candidate_cap_usd REAL CHECK (candidate_cap_usd IS NULL OR candidate_cap_usd > 0),
-      updated_at TEXT NOT NULL
-    ) WITHOUT ROWID
-  `;
   // A benchmark's runs are tasks of their own, kept off the board and out of its reports.
   yield* sql`ALTER TABLE factory_tasks ADD COLUMN bench_attempt_id TEXT`;
   yield* sql`

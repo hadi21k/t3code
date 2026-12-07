@@ -52,7 +52,6 @@ it.effect(
             "factory_bench_attempts",
             "factory_bench_cases",
             "factory_bench_runs",
-            "factory_bench_settings",
             "factory_check_runs",
             "factory_command_receipts",
             "factory_definition_files",
