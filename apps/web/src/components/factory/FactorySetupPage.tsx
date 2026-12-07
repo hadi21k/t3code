@@ -38,6 +38,7 @@ import {
   FactoryChecksSection,
   FactoryProjectSection,
   FactoryObjectivesSection,
+  FactoryMergeSection,
   FactoryReviewSection,
   FactorySkillsSection,
   FactoryWorkflowSection,
@@ -462,6 +463,7 @@ function FactorySetup({
               readOnly={readOnly}
               save={save}
             />
+            <FactoryMergeSection files={data.files} readOnly={readOnly} save={save} />
             <FactoryAgentsPanel
               environmentId={environmentId}
               projectId={projectId}

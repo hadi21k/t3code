@@ -4,6 +4,7 @@ import {
   FACTORY_REPORT_DAYS,
   type FactoryReportDays,
   type FactoryFailureReason,
+  type FactoryMergeRecord,
   type FactoryReports,
   type FactoryWaitKind,
   type ProjectId,
@@ -403,7 +404,116 @@ function FactoryReportsView({
           </dl>
         )}
       </section>
+
+      {reports.merges === undefined ? null : (
+        <FactoryMergesReport merges={reports.merges} refreshing={refreshing} />
+      )}
     </div>
+  );
+}
+
+const RISK_WORDS: Record<FactoryMergeRecord["risks"][number]["risk"], string> = {
+  low: msg("Low risk"),
+  medium: msg("Medium risk"),
+  high: msg("High risk"),
+};
+
+/**
+ * The project's merge record (D48): whether the factory's "ready" matched the owner's decision,
+ * who merged, what broke after, and the reviewer's ratings against how each ended.
+ */
+function FactoryMergesReport({
+  merges,
+  refreshing,
+}: {
+  readonly merges: FactoryMergeRecord;
+  readonly refreshing: boolean;
+}) {
+  const gt = useGT();
+  const m = useMessages();
+  const empty = merges.decided === 0 && merges.factoryMerges === 0 && merges.ownerMerges === 0;
+  return (
+    <section className="flex flex-col gap-2">
+      <h2 className="text-sm font-medium text-foreground">
+        <T>Merges</T>
+      </h2>
+      {empty ? (
+        <p className="text-sm text-muted-foreground">
+          <T>
+            No pull request was merged or closed in this window while the factory reported on it.
+          </T>
+        </p>
+      ) : (
+        <>
+          <dl className="grid grid-cols-2 gap-x-6 gap-y-4 py-1 md:grid-cols-5">
+            <Metric
+              loading={refreshing}
+              label={gt("Ready matched your decision")}
+              value={
+                merges.decided === 0
+                  ? "-"
+                  : gt("{share} ({count} of {total})", {
+                      share: formatPercent(merges.matched / merges.decided),
+                      count: merges.matched,
+                      total: merges.decided,
+                    })
+              }
+            />
+            <Metric
+              loading={refreshing}
+              label={gt("Merged by the factory")}
+              value={String(merges.factoryMerges)}
+            />
+            <Metric
+              loading={refreshing}
+              label={gt("Merged by you")}
+              value={String(merges.ownerMerges)}
+            />
+            <Metric
+              loading={refreshing}
+              label={gt("Broke the base branch")}
+              value={String(merges.brokeAfter)}
+            />
+            <Metric loading={refreshing} label={gt("Reverts")} value={String(merges.reverts)} />
+          </dl>
+          {merges.risks.length === 0 ? null : (
+            <table className="w-full text-sm">
+              <thead>
+                <tr className="border-b border-border text-right text-xs text-muted-foreground">
+                  <th className="w-full py-2 pl-2 text-left font-normal">
+                    <T>Review's rating</T>
+                  </th>
+                  <th className="py-2 pl-6 font-normal">
+                    <T>Merged</T>
+                  </th>
+                  <th className="py-2 pl-6 font-normal">
+                    <T>Broke the base</T>
+                  </th>
+                  <th className="py-2 pr-2 pl-6 font-normal">
+                    <T>Closed</T>
+                  </th>
+                </tr>
+              </thead>
+              <tbody>
+                {merges.risks.map((row) => (
+                  <tr
+                    key={row.risk}
+                    className="border-b border-border/50 text-right whitespace-nowrap text-muted-foreground tabular-nums"
+                  >
+                    <td className="py-2.5 pl-2 text-left text-foreground">
+                      {m(RISK_WORDS[row.risk])}
+                    </td>
+                    <td className="py-2.5 pl-6">{row.merged}</td>
+                    <td className="py-2.5 pl-6">{row.brokeAfter}</td>
+                    <td className="py-2.5 pr-2 pl-6">{row.closed}</td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          )}
+        </>
+      )}
+    </section>
   );
 }
 

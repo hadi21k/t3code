@@ -90,6 +90,7 @@ import {
   FactoryTaskTypeSelect,
   factoryRiskLabel,
 } from "./FactoryTaskEvidence";
+import { FactoryTaskMerge } from "./FactoryTaskMerge";
 import { FactoryTaskReview } from "./FactoryTaskReview";
 import { FactoryTaskAttachments } from "./FactoryTaskFiles";
 import { FactoryTaskOutbound } from "./FactoryTaskOutbound";
@@ -744,6 +745,20 @@ function FactoryTask({
                           pullRequestTarget,
                         )
                 }
+              />
+              <FactoryTaskMerge
+                environmentId={environmentId}
+                merge={task.merge}
+                pullRequest={
+                  pullRequestTarget === null || taskPullRequest === null
+                    ? null
+                    : {
+                        ...pullRequestTarget,
+                        url: taskPullRequest.url,
+                        state: taskPullRequest.state,
+                      }
+                }
+                offline={offline}
               />
               <section className="flex flex-col gap-2">
                 <h2 className="text-sm font-medium">

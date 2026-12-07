@@ -14,7 +14,9 @@ import {
   factoryChecksNameOf,
   factoryWorkflowPath,
   readFactoryChecks,
+  type FactoryMergeSettings,
   type FactoryReviewRisk,
+  readFactoryMerge,
   readFactoryProject,
   readFactoryReviewModels,
   readFactoryWorkflow,
@@ -1155,6 +1157,124 @@ export function FactorySkillsSection({
           />
         );
       })}
+    </SettingsSection>
+  );
+}
+
+const MERGE_LEVELS = [1, 2, 3] as const;
+
+/**
+ * Who merges the project's pull requests (D48), and the risks the factory may merge on its own.
+ * Per project only (D57). Level 1 and no risk is the setup with no merge settings at all.
+ */
+export function FactoryMergeSection(props: SectionProps) {
+  const gt = useGT();
+  const apply = useApplyEdits(props);
+  const content = contentOf(props.files, FACTORY_PROJECT_PATH);
+  if (content === null) return null;
+  const merge = readFactoryMerge(content);
+  const levelLabel: Record<FactoryMergeSettings["level"], string> = {
+    1: gt("You merge"),
+    2: gt("The factory recommends, you merge"),
+    3: gt("The factory merges"),
+  };
+  const levelDescription: Record<FactoryMergeSettings["level"], string> = {
+    1: gt("The factory opens the pull request and follows its review. You merge it."),
+    2: gt(
+      "The task page and the pull request show whether every condition holds. You merge with one click.",
+    ),
+    3: gt(
+      "The factory merges on its own once CI, verification, evidence, the review and the branch rules all pass, for the risks you allow below.",
+    ),
+  };
+  const write = (level: FactoryMergeSettings["level"], allowRisks: ReadonlyArray<string>) =>
+    apply(
+      FACTORY_PROJECT_PATH,
+      level === 1 && allowRisks.length === 0
+        ? [{ path: ["merge"], value: undefined }]
+        : [
+            { path: ["merge", "level"], value: level },
+            {
+              path: ["merge", "allowRisks"],
+              value: allowRisks.length === 0 ? undefined : [...allowRisks],
+            },
+          ],
+    );
+  const chooseLevel = async (level: FactoryMergeSettings["level"]) => {
+    if (level === merge.level) return;
+    if (level === 3) {
+      const message =
+        merge.allowRisks.length === 0
+          ? gt(
+              "Let the factory merge on its own? It merges nothing until you allow a risk, then only pull requests where every condition holds.",
+            )
+          : gt(
+              "Let the factory merge on its own? It merges only pull requests of an allowed risk where every condition holds.",
+            );
+      if (!((await requestConfirmDialog(message)) ?? window.confirm(message))) return;
+    }
+    await write(level, merge.allowRisks);
+  };
+  const risks: ReadonlyArray<{ readonly risk: FactoryReviewRisk; readonly title: string }> = [
+    { risk: "low", title: gt("Low risk") },
+    { risk: "medium", title: gt("Medium risk") },
+    { risk: "high", title: gt("High risk") },
+  ];
+  const riskDescription =
+    merge.level === 3
+      ? gt("The reviewer's rating of the change. Off: the factory leaves it for you to merge.")
+      : gt("Used when the factory merges.");
+  return (
+    <SettingsSection title={gt("Merging")}>
+      <SettingsRow
+        title={gt("Who merges pull requests")}
+        description={levelDescription[merge.level]}
+        control={
+          <Select
+            value={String(merge.level)}
+            disabled={props.readOnly}
+            onValueChange={(value) => {
+              const level = MERGE_LEVELS.find((entry) => String(entry) === value);
+              if (level !== undefined) void chooseLevel(level);
+            }}
+          >
+            <SelectTrigger size="sm" aria-label={gt("Who merges pull requests")}>
+              <SelectValue>{levelLabel[merge.level]}</SelectValue>
+            </SelectTrigger>
+            <SelectPopup align="end" alignItemWithTrigger={false}>
+              {MERGE_LEVELS.map((level) => (
+                <SelectItem key={level} value={String(level)}>
+                  {levelLabel[level]}
+                </SelectItem>
+              ))}
+            </SelectPopup>
+          </Select>
+        }
+      />
+      {risks.map((row) => (
+        <SettingsRow
+          key={row.risk}
+          title={gt("Merge {risk} changes", { risk: row.title.toLowerCase() })}
+          description={riskDescription}
+          control={
+            <Switch
+              checked={merge.allowRisks.includes(row.risk)}
+              disabled={props.readOnly || merge.level !== 3}
+              aria-label={gt("Let the factory merge {risk} changes", {
+                risk: row.title.toLowerCase(),
+              })}
+              onCheckedChange={(on) =>
+                void write(
+                  merge.level,
+                  on
+                    ? [...merge.allowRisks, row.risk]
+                    : merge.allowRisks.filter((risk) => risk !== row.risk),
+                )
+              }
+            />
+          }
+        />
+      ))}
     </SettingsSection>
   );
 }
