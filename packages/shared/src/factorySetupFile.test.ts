@@ -5,6 +5,7 @@ import {
   factoryDockerRun,
   factoryDockerRunOf,
   readFactoryChecks,
+  readFactoryMerge,
   readFactoryProject,
   readFactoryReviewModels,
   readFactoryWorkflow,
@@ -279,6 +280,22 @@ describe("an objective's checkpoints", () => {
     expect(readFactoryProject("format: 1\nobjectives:\n  milestoneReview: false\n")).toMatchObject({
       approveBreakdown: true,
       milestoneReview: false,
+    });
+  });
+});
+
+describe("the merge level", () => {
+  it("is level 1 with no risk allowed unless the setup raises it", () => {
+    expect(readFactoryMerge(null)).toEqual({ level: 1, allowRisks: [] });
+    expect(readFactoryMerge(PROJECT)).toEqual({ level: 1, allowRisks: [] });
+    // A value the validator would refuse never reads as a higher level.
+    expect(readFactoryMerge("merge:\n  level: 7\n")).toEqual({ level: 1, allowRisks: [] });
+  });
+
+  it("reads the level and the allowed risks in their order, ignoring unknown ones", () => {
+    expect(readFactoryMerge("merge:\n  level: 3\n  allowRisks: [medium, low, extreme]\n")).toEqual({
+      level: 3,
+      allowRisks: ["low", "medium"],
     });
   });
 });

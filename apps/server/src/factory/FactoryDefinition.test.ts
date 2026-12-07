@@ -141,6 +141,18 @@ describe("checkFactoryDefinition", () => {
       'factory.yaml has a field "runs.maxConcurrent" the factory does not know.',
     ],
     [
+      "a merge level past 3",
+      { "factory.yaml": `${VALID["factory.yaml"]}merge:\n  level: 4\n` },
+      "invalid-value",
+      "In factory.yaml, merge.level is 4; it should be a whole number from 1 to 3.",
+    ],
+    [
+      "a risk the factory may merge that is not a risk",
+      { "factory.yaml": `${VALID["factory.yaml"]}merge:\n  level: 3\n  allowRisks: [tiny]\n` },
+      "invalid-value",
+      'In factory.yaml, merge.allowRisks has "tiny", which should be one of low, medium, high.',
+    ],
+    [
       "a field named like an Object member",
       { "factory.yaml": `${VALID["factory.yaml"]}constructor: x\n` },
       "unknown-field",
