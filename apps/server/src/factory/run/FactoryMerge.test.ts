@@ -244,7 +244,7 @@ it.effect(
               revert.body,
               "The base branch's CI failed on the merge commit of #7 (build).",
             );
-            assert.include(revert.body, "merges this revert at once");
+            assert.include(revert.body, "merges this revert under the same branch rules");
             assert.deepInclude((yield* ofKind("merge.reverted"))[0], {
               number: 7,
               revert: 8,
@@ -296,27 +296,64 @@ it.effect(
     ),
 );
 
-it.effect("a check that cannot run on the merge commit does not count as a break", () =>
+it.effect("a merge a queue took is asked once, and is the factory's when it lands", () =>
   run(
     Effect.gen(function* () {
-      const harness = yield* setup(
-        REVIEWED_SETUP,
-        script({ level: 3, allowRisks: ["low"] }, "low", {
-          // A command missing on the bare checkout says nothing about the merge.
-          afterMerge: [{ name: "tests", exitCode: 127 }],
-        }),
-      );
+      const harness = yield* setup(REVIEWED_SETUP, script({ level: 3, allowRisks: ["low"] }));
       harness.approvedCommands.hash = harness.definition.commandsHash;
+      harness.forge.queue.on = true;
       yield* harness.boot(
         Effect.gen(function* () {
           const runId = yield* harness.startTask;
           yield* harness.waiting(runId, "sleep pr:wait:1:1");
-          harness.forge.pullRequests[0]!.ci = "passed";
+          const pr = harness.forge.pullRequests[0]!;
+          pr.ci = "passed";
+          yield* harness.waiting(runId, "sleep pr:wait:1:4");
+          // Asked once; the queue holds it, and the next looks do not ask again.
+          assert.deepStrictEqual(pr.actions, ["open:SF-1 Export as CSV", `merge:${pr.head}`]);
+          assert.lengthOf(yield* ofKind("merge.queued"), 1);
+          // The queue lands it on the head the factory asked for.
+          pr.state = "merged";
+          pr.mergeCommit = "m-queue";
           yield* completed(runId);
-          assert.deepInclude((yield* ofKind("merge.watched"))[0], { after: "healthy" });
-          assert.lengthOf(harness.forge.pullRequests, 1);
+          assert.deepInclude((yield* ofKind("pr.merged"))[0], {
+            by: "factory",
+            level: 3,
+            commit: "m-queue",
+          });
         }),
       );
     }),
   ),
+);
+
+it.effect(
+  "a check that cannot run on the merge commit neither breaks the merge nor clears it",
+  () =>
+    run(
+      Effect.gen(function* () {
+        const harness = yield* setup(
+          REVIEWED_SETUP,
+          script({ level: 3, allowRisks: ["low"] }, "low", {
+            // A command missing on the bare checkout says nothing about the merge.
+            afterMerge: [{ name: "tests", exitCode: 127 }],
+          }),
+        );
+        harness.approvedCommands.hash = harness.definition.commandsHash;
+        yield* harness.boot(
+          Effect.gen(function* () {
+            const runId = yield* harness.startTask;
+            yield* harness.waiting(runId, "sleep pr:wait:1:1");
+            harness.forge.pullRequests[0]!.ci = "passed";
+            yield* completed(runId);
+            assert.deepInclude((yield* ofKind("merge.watched"))[0], {
+              after: "unknown",
+              unsure: "checks-unrun",
+            });
+            // Nothing is reverted on a check that proves nothing.
+            assert.lengthOf(harness.forge.pullRequests, 1);
+          }),
+        );
+      }),
+    ),
 );

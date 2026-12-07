@@ -352,12 +352,11 @@ const make = Effect.gen(function* () {
     if (Option.isSome(opened) && opened.value.kind === "pr.opened") {
       return yield* refused("The pull request is open; close it on the forge to stop this task.");
     }
-    // After a merge at level 2 or 3 the run watches the base branch (D48); its change is merged,
-    // so it never goes back to Backlog: the watch ends on its own.
+    // After a merge at level 2 or 3 the run watches the base branch (D48). Its change is merged,
+    // so a cancel only ends the watch: the task finishes as merged, never back in Backlog.
     if (Option.isSome(opened) && opened.value.kind === "pr.merged") {
-      return yield* refused(
-        "The pull request is merged; the factory is checking the base branch and finishes on its own.",
-      );
+      yield* workflows.cancel(runId, "the owner stopped the watch").pipe(Effect.ignore);
+      return;
     }
     for (const question of yield* openQuestions(runId)) {
       yield* runs

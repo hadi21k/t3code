@@ -1005,7 +1005,18 @@ export const layer = Layer.effect(
           data: { runId: end.id, outcome: end.outcome, reason: end.reason ?? null },
           dedupeKey: `run:${end.id}:end`,
         };
-        if (end.outcome === "cancelled") {
+        // A run cancelled after its merge (D48) only stops watching the base: the task is merged.
+        const merged =
+          end.outcome === "cancelled" &&
+          Option.isSome(
+            yield* runs
+              .lastRunEvent(taskId, ["pr.opened", "pr.merged", "pr.closed"])
+              .pipe(
+                Effect.map(Option.filter((found) => found.kind === "pr.merged")),
+                Effect.mapError(failed("read the run's pull request")),
+              ),
+          );
+        if (end.outcome === "cancelled" && !merged) {
           // A cancel from the Workflows page or the CLI returns the task as the factory's would.
           yield* runs
             .returnToBacklog(taskId, end.id, {

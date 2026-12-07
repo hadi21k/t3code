@@ -669,7 +669,7 @@ const step010FactoryObjectives = Effect.gen(function* () {
 });
 
 /** A merge the factory reverted no longer counts as merged for an objective (D48). */
-const step011FactoryMergeLevels = Effect.gen(function* () {
+const step012FactoryMergeLevels = Effect.gen(function* () {
   const sql = yield* SqlClient.SqlClient;
   yield* sql`DROP VIEW factory_view_objectives`;
   yield* sql`
@@ -701,7 +701,7 @@ const factorySchemaSteps = [
   ["008_FactoryEvidence", step008FactoryEvidence],
   ["009_FactoryReviews", step009FactoryReviews],
   ["010_FactoryObjectives", step010FactoryObjectives],
-  ["011_FactoryMergeLevels", step011FactoryMergeLevels],
+  ["012_FactoryMergeLevels", step012FactoryMergeLevels],
 ] as const;
 
 /** Creates and fills the factory's ledger, applying the steps a database has not recorded. */

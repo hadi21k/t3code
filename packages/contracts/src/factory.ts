@@ -346,6 +346,10 @@ export const FactoryMergeState = Schema.Struct({
   ),
   /** How the base branch did after the merge; null while not merged or not watched. */
   after: Schema.NullOr(Schema.Literals(["watching", "healthy", "broken", "unknown"])),
+  /** Why the watch could not tell, when `after` is unknown. Absent from older servers. */
+  unsure: Schema.optionalKey(
+    Schema.NullOr(Schema.Literals(["ci-unread", "ci-running", "checks-unrun"])),
+  ),
   /** Why the base branch broke: its CI failed, or the project's checks failed on it. */
   broke: Schema.NullOr(
     Schema.Struct({ cause: Schema.Literals(["ci", "checks"]), names: Schema.Array(Schema.String) }),

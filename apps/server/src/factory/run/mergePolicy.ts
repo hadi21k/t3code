@@ -42,6 +42,11 @@ const CI_DEFINITIONS = [
   /^\.drone\.ya?ml$/,
   /^\.woodpecker(\.ya?ml|\/)/,
   /^Jenkinsfile$/,
+  /^\.travis\.ya?ml$/,
+  /^\.?appveyor\.ya?ml$/,
+  /^\.cirrus\.ya?ml$/,
+  // A repository's own action, which its workflows run with `uses: ./`.
+  /^action\.ya?ml$/,
 ];
 
 export const isCiDefinition = (path: string) => CI_DEFINITIONS.some((rule) => rule.test(path));
@@ -190,6 +195,10 @@ const CAUSE_TEXT: Record<NonNullable<FactoryMergeCheck["cause"]>, string> = {
   "head-moved": "the head is not the commit the factory pushed",
 };
 
+/** A cause in plain words, as Activity and the pull request say it; a cause not known reads plainly. */
+export const mergeCauseText = (cause: string): string =>
+  (CAUSE_TEXT as Record<string, string>)[cause] ?? "a condition is not met";
+
 /** The readiness report as the pull request body shows it (D48). */
 export function readinessSectionOf(readiness: FactoryMergeReadiness): ReadonlyArray<string> {
   const state = (check: FactoryMergeCheck) =>
@@ -233,7 +242,7 @@ export function revertBodyOf(number: number, why: RevertReason): string {
       ? `The base branch's CI failed on the merge commit of #${number}${names}.`
       : `The project's checks failed on the base branch at the merge commit of #${number}${names}.`,
     why.by === "factory"
-      ? `The Software Factory merged #${number} under the project's merge level, so it merges this revert at once and puts the task back to rework.`
+      ? `The Software Factory merged #${number} under the project's merge level, so it merges this revert under the same branch rules and then puts the task back to rework. If the rules block it, the revert waits for the owner.`
       : `#${number} was merged by the owner, so the Software Factory proposes this revert and leaves the merge to the owner.`,
   ].join("\n");
 }

@@ -8,21 +8,23 @@ import {
 import { useAtomValue } from "@effect/atom-react";
 import { sourceControlClients } from "@t3tools/client-runtime/source-control-clients";
 import { msg, T, useGT, useMessages } from "gt-react";
+import { ExternalLinkIcon } from "lucide-react";
+import { useId } from "react";
 
-import { useOpenLink } from "~/browser/useOpenLink";
-import { Button } from "~/components/ui/button";
-import { requestConfirmDialog } from "~/confirmDialog";
+import { Button, InlineButton } from "~/components/ui/button";
+import { Spinner } from "~/components/ui/spinner";
 import { m } from "~/i18n/messages";
 import { pullRequestEnvironment } from "~/state/pullRequests";
 import { useUiStateStore } from "~/uiStateStore";
 
+import { PullRequestGlyph } from "../pullRequest/pullRequestIcons";
 import { PullRequestCheckStatusIcon } from "../pullRequest/pullRequestPresentation";
 import { resolvePullRequestMergeMethod } from "../pullRequest/pullRequestDetail.logic";
+import { useInlineActionConfirm } from "../pullRequest/useInlineActionConfirm";
 import {
   usePullRequestActionRunner,
   usePullRequestDefaultMergeMethodResolver,
 } from "../pullRequest/usePullRequestActions";
-import { factoryFailureToast } from "./factoryToast";
 
 const STATUS: Record<FactoryMergeCheck["state"], PullRequestCheckStatus> = {
   met: "success",
@@ -35,7 +37,7 @@ const CONDITION = {
   proof: msg("Checks, verification and review passed on this commit"),
   evidence: msg("Evidence is complete for the project's evidence policy"),
   findings: msg("The review found nothing of high severity"),
-  risk: msg("The factory may merge this risk"),
+  risk: msg("Allowed to merge on its own"),
   protection: msg("The repository's branch rules allow the merge"),
 } as const satisfies Record<FactoryMergeCheck["condition"], string>;
 
@@ -77,7 +79,7 @@ export function FactoryTaskMerge(props: {
 }) {
   const gt = useGT();
   const resolve = useMessages();
-  const openLink = useOpenLink(null);
+  const headingId = useId();
   const merge = props.merge;
   // A viewer without the right to act on pull requests sees the report, not the button.
   const canWrite = useAtomValue(
@@ -101,6 +103,8 @@ export function FactoryTaskMerge(props: {
     reference?.projectId ?? null,
   );
   const readiness = merge?.readiness ?? null;
+  // As T3's own Merge now: a second click within a moment confirms, Escape or a click away disarms.
+  const inlineConfirm = useInlineActionConfirm(props.pullRequest?.url ?? "");
   const { actionPending, perform } = usePullRequestActionRunner({
     environmentId: props.environmentId,
     reference,
@@ -122,38 +126,43 @@ export function FactoryTaskMerge(props: {
   });
   if (merge === null || merge === undefined) return null;
 
-  const conditionLabel = (check: FactoryMergeCheck) =>
-    check.condition === "risk" && readiness?.level === 2
-      ? gt("The reviewer's risk rating")
-      : resolve(CONDITION[check.condition]);
+  // At level 2 the owner merges whatever the rating, which the details already show.
+  const checks = (readiness?.checks ?? []).filter(
+    (check) => readiness?.level === 3 || check.condition !== "risk",
+  );
+  const riskOff = checks.find((check) => check.cause === "risk-not-allowed") !== undefined;
+  const conditionLabel = (check: FactoryMergeCheck) => resolve(CONDITION[check.condition]);
   const stateLabel = (check: FactoryMergeCheck) => {
     if (check.state === "met") {
       return check.condition === "risk" && readiness?.risk !== null && readiness?.risk !== undefined
         ? resolve(RISK[readiness.risk])
         : gt("Met", { $context: "a merge condition that holds" });
     }
+    if (check.cause === "risk-not-allowed" && readiness?.risk != null) {
+      return gt("{risk} risk is off in Settings", { risk: resolve(RISK[readiness.risk]) });
+    }
     const cause =
       check.cause === null
         ? gt("Not met", { $context: "a merge condition that does not hold" })
         : resolve(CAUSE[check.cause]);
-    return check.names.length === 0 ? cause : `${cause}: ${check.names.join(", ")}`;
+    // A CI change is named by file paths, which stay in the pull request, not on this page.
+    return check.names.length === 0 || check.cause === "ci-changed"
+      ? cause
+      : `${cause}: ${check.names.join(", ")}`;
   };
 
+  // The owner may merge at level 2, and at level 3 whatever the factory waits for.
   const canMerge =
     canWrite &&
     readiness !== null &&
-    readiness.level === 2 &&
+    readiness.level >= 2 &&
     merge.merged === null &&
     props.pullRequest?.state === "open" &&
     reference !== null;
-  const mergeNow = async () => {
-    if (readiness === null) return;
-    if (!readiness.ready) {
-      const message = gt("Not every condition holds. Merge this pull request anyway?");
-      if (!((await requestConfirmDialog(message)) ?? window.confirm(message))) return;
-    }
-    await perform("merge");
-  };
+  const confirmLabel =
+    readiness?.ready === true
+      ? gt("Confirm merge?")
+      : gt("Not every condition holds. Merge anyway?");
 
   const intro =
     merge.merged !== null
@@ -165,7 +174,11 @@ export function FactoryTaskMerge(props: {
         : readiness.level === 3
           ? readiness.ready
             ? gt("Every condition holds. The factory merges it at its next look.")
-            : gt("The factory merges this pull request once every condition holds.")
+            : riskOff
+              ? gt(
+                  "The factory does not merge changes of this risk on its own. Merge it yourself, or switch the risk on in Settings.",
+                )
+              : gt("The factory merges this pull request once every condition holds.")
           : readiness.ready
             ? gt("Every condition holds. Ready for you to merge.")
             : gt("Not every condition holds yet. You decide whether to merge.");
@@ -176,7 +189,11 @@ export function FactoryTaskMerge(props: {
       : merge.after === "healthy"
         ? gt("The base branch passed after the merge.")
         : merge.after === "unknown"
-          ? gt("The base branch's CI did not finish. The project's checks passed on it.")
+          ? merge.unsure === "ci-unread"
+            ? gt("The factory could not read the base branch's CI after the merge.")
+            : merge.unsure === "checks-unrun"
+              ? gt("The project's checks could not run on the base branch after the merge.")
+              : gt("The base branch's CI did not finish after the merge.")
           : merge.after === "broken" && merge.broke !== null
             ? merge.broke.cause === "ci"
               ? gt("The base branch's CI failed after the merge: {names}", {
@@ -187,20 +204,28 @@ export function FactoryTaskMerge(props: {
                 })
             : null;
 
-  const openRevert = (url: string) =>
-    void openLink(url).catch(() =>
-      factoryFailureToast(gt("Could not open the pull request"), gt("Try again from the board.")),
-    );
-
   return (
-    <section className="flex flex-col gap-1">
-      <h2 className="text-sm font-medium">
+    <section className="flex flex-col gap-1" aria-labelledby={headingId}>
+      <h2 id={headingId} className="text-sm font-medium">
         <T context="heading: how a pull request gets merged">Merging</T>
       </h2>
-      {intro === null ? null : <p className="text-muted-foreground text-xs">{intro}</p>}
+      {intro === null && after === null ? null : (
+        <p className="text-muted-foreground text-xs">
+          {intro}
+          {after === null ? null : (
+            <span className={merge.after === "broken" ? "text-destructive" : undefined}>
+              {intro === null ? null : " "}
+              {after}
+            </span>
+          )}
+        </p>
+      )}
       {readiness === null || merge.merged !== null ? null : (
-        <ul className="grid grid-cols-[auto_minmax(0,1fr)_auto] gap-x-2 gap-y-1.5 pt-1">
-          {readiness.checks.map((check) => (
+        <ul
+          aria-labelledby={headingId}
+          className="grid grid-cols-[auto_minmax(0,1fr)_auto] gap-x-2 gap-y-1.5 pt-1"
+        >
+          {checks.map((check) => (
             <li
               key={check.condition}
               className="col-span-full grid grid-cols-subgrid items-start text-xs"
@@ -216,9 +241,6 @@ export function FactoryTaskMerge(props: {
           ))}
         </ul>
       )}
-      {after === null ? null : (
-        <p className={merge.after === "broken" ? "text-xs text-destructive" : "text-xs"}>{after}</p>
-      )}
       {merge.revert === null ? null : (
         <p className="text-xs">
           {merge.revert.merged
@@ -228,13 +250,12 @@ export function FactoryTaskMerge(props: {
             : gt("The factory proposed the revert #{number} for you to merge.", {
                 number: merge.revert.number,
               })}{" "}
-          <button
-            type="button"
-            className="text-primary hover:underline"
-            onClick={() => openRevert(merge.revert!.url)}
+          <InlineButton
+            render={<a href={merge.revert.url} target="_blank" rel="noreferrer noopener" />}
           >
-            <T>Open the revert</T>
-          </button>
+            <T>Open link</T>
+            <ExternalLinkIcon aria-hidden className="size-3" />
+          </InlineButton>
         </p>
       )}
       {canMerge ? (
@@ -242,9 +263,15 @@ export function FactoryTaskMerge(props: {
           <Button
             size="sm"
             disabled={props.offline || actionPending}
-            onClick={() => void mergeNow()}
+            aria-label={inlineConfirm.isArmed("merge") ? confirmLabel : gt("Merge now")}
+            {...inlineConfirm.props("merge", () => void perform("merge"))}
           >
-            <T context="verb, merges the pull request">Merge</T>
+            {actionPending ? (
+              <Spinner className="size-3.5" />
+            ) : (
+              <PullRequestGlyph.merged className="size-3.5" />
+            )}
+            {inlineConfirm.isArmed("merge") ? confirmLabel : gt("Merge now")}
           </Button>
         </div>
       ) : null}

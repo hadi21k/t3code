@@ -96,10 +96,13 @@ describe("mergeReadinessOf", () => {
         ".gitlab-ci.yml",
         ".circleci/config.yml",
         "Jenkinsfile",
+        ".travis.yml",
+        "appveyor.yml",
+        "action.yml",
         "src/workflows/ci.ts",
         "docs/.github/workflows/x.yml",
       ].map(isCiDefinition),
-      [true, true, true, true, true, false, false],
+      [true, true, true, true, true, true, true, true, false, false],
     );
   });
 
@@ -324,6 +327,7 @@ describe("mergeStateOf", () => {
         readiness: report,
         merged: { by: "factory", commit: "m7" },
         after: "broken",
+        unsure: null,
         broke: { cause: "checks", names: ["tests"] },
         revert: { number: 8, url: "https://forge.invalid/pull/8", merged: true },
       },

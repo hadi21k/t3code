@@ -73,16 +73,18 @@ export const starterKeyOf = (workspaceRoot: string) =>
 
 /**
  * The setup with its merge settings taken out, the same array when it has none above level 1:
- * what a repository's own folder may hand the factory (D48).
+ * what a repository's own folder may hand the factory (D48). Null when they cannot be taken out.
  */
-export function withoutMergeLevel(files: ReadonlyArray<FactoryFile>): ReadonlyArray<FactoryFile> {
+export function withoutMergeLevel(
+  files: ReadonlyArray<FactoryFile>,
+): ReadonlyArray<FactoryFile> | null {
   const project = files.find((file) => file.path === FACTORY_PROJECT_PATH);
   if (project === undefined) return files;
   const text = new TextDecoder().decode(project.bytes);
   const merge = readFactoryMerge(text);
   if (merge.level === 1 && merge.allowRisks.length === 0) return files;
   const edited = editFactoryYaml(text, [{ path: ["merge"], value: undefined }]);
-  if (edited === null) return files;
+  if (edited === null) return null;
   return files.map((file) =>
     file === project ? { path: file.path, bytes: new TextEncoder().encode(edited) } : file,
   );
@@ -387,8 +389,14 @@ const make = Effect.gen(function* () {
     const check = folder?.check ?? invalid([noSetup]);
     if (folder !== null && check.valid) {
       // Only the owner raises a merge level (D48): a level committed to the repository is not
-      // taken in, so whoever can push there cannot let the factory merge on its own.
+      // taken in, so whoever can push there cannot let the factory merge on its own. A level that
+      // cannot be taken out keeps the whole folder out: this guard never fails open.
       const files = withoutMergeLevel(folder.files);
+      if (files === null) {
+        const problems = [folderUnreadable(location.folder)];
+        yield* keep(problems, null);
+        return { entry: none, files: [], check: invalid(problems) };
+      }
       return yield* storeFirst(
         files,
         files === folder.files ? check : checkFactoryDefinition(files),

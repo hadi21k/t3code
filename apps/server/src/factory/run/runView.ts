@@ -155,6 +155,7 @@ export function mergeStateOf(events: ReadonlyArray<TaskEvent>): FactoryMergeStat
   let after: FactoryMergeState["after"] = null;
   let broke: FactoryMergeState["broke"] = null;
   let revert: FactoryMergeState["revert"] = null;
+  let unsure: NonNullable<FactoryMergeState["unsure"]> | null = null;
   const names = (value: unknown) =>
     Array.isArray(value) ? value.filter((name): name is string => typeof name === "string") : [];
   for (const event of events) {
@@ -182,6 +183,12 @@ export function mergeStateOf(events: ReadonlyArray<TaskEvent>): FactoryMergeStat
       case "merge.watched":
         after =
           data.after === "broken" ? "broken" : data.after === "unknown" ? "unknown" : "healthy";
+        unsure =
+          data.unsure === "ci-unread" ||
+          data.unsure === "ci-running" ||
+          data.unsure === "checks-unrun"
+            ? data.unsure
+            : null;
         broke =
           data.cause === "ci" || data.cause === "checks"
             ? { cause: data.cause, names: names(data.names) }
@@ -200,7 +207,7 @@ export function mergeStateOf(events: ReadonlyArray<TaskEvent>): FactoryMergeStat
     }
   }
   if (readiness === null && merged === null) return null;
-  return { readiness, merged, after, broke, revert };
+  return { readiness, merged, after, unsure, broke, revert };
 }
 
 /** Checks the run found already failing on the base commit (D39). */
@@ -331,15 +338,28 @@ export function runOverlayOf(input: RunOverlayInput): CardOverlay {
       : working(stageTitle);
   }
   if (run.status === "completed") {
+    // The factory's merge broke the base and its revert did not land: the base stays broken.
+    const reverted = lastOf(events, ["merge.reverted"]);
+    const stillBroken =
+      lastOf(events, ["merge.revert.failed"]) !== undefined ||
+      (reverted !== undefined && record(reverted.data).merged !== true);
     const label =
       ended?.kind === "pr.merged"
-        ? lastOf(events, ["merge.revert.proposed"]) === undefined
-          ? "Merged"
-          : "Merged · revert proposed"
+        ? stillBroken
+          ? "Merged · base branch broken"
+          : lastOf(events, ["merge.revert.proposed"]) === undefined
+            ? "Merged"
+            : "Merged · revert proposed"
         : pullRequest !== null
           ? "Pull request opened"
           : "Finished";
-    return { ...base, column: "done", stageLabel: label, attention: null };
+    return {
+      ...base,
+      column: "done",
+      failed: ended?.kind === "pr.merged" && stillBroken,
+      stageLabel: label,
+      attention: null,
+    };
   }
   if (run.status === "stopped" || run.status === "skipped") {
     const reason = run.detail ?? "";

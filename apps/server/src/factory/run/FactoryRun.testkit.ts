@@ -474,7 +474,9 @@ const testForge = () => {
   const baseCi: Record<string, CiStanding["state"]> = {};
   /** A merge the forge refuses, with this reason, while set. */
   const refuse = { reason: null as string | null };
-  return { pullRequests, readers, baseCi, refuse };
+  /** The forge takes a merge into its queue instead of merging, while set. */
+  const queue = { on: false };
+  return { pullRequests, readers, baseCi, refuse, queue };
 };
 
 const commandResult = (command: CommandScript): CheckCommandResult => ({
@@ -753,6 +755,9 @@ export const setup = Effect.fn("setup")(function* (files: Record<string, string>
             }
             if (commit !== null && found.head !== commit) {
               return { merged: false, detail: "the head moved" };
+            }
+            if (forge.queue.on) {
+              return { merged: false, detail: "the forge took the merge", queued: true };
             }
             found.state = "merged";
             found.mergeCommit = `m${found.number}`;

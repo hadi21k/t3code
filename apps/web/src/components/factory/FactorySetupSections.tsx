@@ -27,7 +27,11 @@ import { T, useGT, useLocale, useMessages } from "gt-react";
 import { PlusIcon } from "lucide-react";
 import { type ReactNode, useState } from "react";
 
-import { SettingsRow, SettingsSection } from "~/components/settings/settingsLayout";
+import {
+  SettingResetButton,
+  SettingsRow,
+  SettingsSection,
+} from "~/components/settings/settingsLayout";
 import { Field } from "~/components/settings/ScheduledTasksSettings";
 import { Button } from "~/components/ui/button";
 import { Checkbox } from "~/components/ui/checkbox";
@@ -1184,7 +1188,7 @@ export function FactoryMergeSection(props: SectionProps) {
       "The task page and the pull request show whether every condition holds. You merge with one click.",
     ),
     3: gt(
-      "The factory merges on its own once CI, verification, evidence, the review and the branch rules all pass, for the risks you allow below.",
+      "The factory merges on its own when CI, checks, review and branch rules pass, for the risks you switch on below. The rest wait for you.",
     ),
   };
   const write = (level: FactoryMergeSettings["level"], allowRisks: ReadonlyArray<string>) =>
@@ -1206,10 +1210,10 @@ export function FactoryMergeSection(props: SectionProps) {
       const message =
         merge.allowRisks.length === 0
           ? gt(
-              "Let the factory merge on its own? It merges nothing until you allow a risk, then only pull requests where every condition holds.",
+              "Let the factory merge on its own? It merges nothing until you switch on a risk, then only pull requests whose CI, checks, review and branch rules all pass.",
             )
           : gt(
-              "Let the factory merge on its own? It merges only pull requests of an allowed risk where every condition holds.",
+              "Let the factory merge on its own? It merges only pull requests of a risk you switched on, whose CI, checks, review and branch rules all pass.",
             );
       if (!((await requestConfirmDialog(message)) ?? window.confirm(message))) return;
     }
@@ -1236,10 +1240,7 @@ export function FactoryMergeSection(props: SectionProps) {
       label: gt("Let the factory merge high-risk changes"),
     },
   ];
-  const riskDescription =
-    merge.level === 3
-      ? gt("By the reviewer's rating of the change. A risk left off waits for you to merge.")
-      : gt("Only when the factory merges.");
+  const raised = merge.level !== 1 || merge.allowRisks.length > 0;
   return (
     <SettingsSection
       title={gt("Merging", { $context: "settings heading: who merges pull requests" })}
@@ -1247,6 +1248,14 @@ export function FactoryMergeSection(props: SectionProps) {
       <SettingsRow
         title={gt("Who merges pull requests")}
         description={levelDescription[merge.level]}
+        resetAction={
+          raised && !props.readOnly ? (
+            <SettingResetButton
+              ariaLabel={gt("Reset to you merging")}
+              onClick={() => void write(1, [])}
+            />
+          ) : null
+        }
         control={
           <Select
             value={String(merge.level)}
@@ -1269,15 +1278,15 @@ export function FactoryMergeSection(props: SectionProps) {
           </Select>
         }
       />
-      {risks.map((row) => (
+      {/* The risks matter only when the factory merges on its own. */}
+      {(merge.level === 3 ? risks : []).map((row) => (
         <SettingsRow
           key={row.risk}
           title={row.title}
-          {...(row.risk === "low" ? { description: riskDescription } : {})}
           control={
             <Switch
               checked={merge.allowRisks.includes(row.risk)}
-              disabled={props.readOnly || merge.level !== 3}
+              disabled={props.readOnly}
               aria-label={row.label}
               onCheckedChange={(on) =>
                 void write(

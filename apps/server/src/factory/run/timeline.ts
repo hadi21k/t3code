@@ -1,6 +1,8 @@
 import { type FactoryTimelineEntry, ThreadId } from "@t3tools/contracts";
 import { factoryModelName } from "@t3tools/shared/factoryModelName";
 
+import { mergeCauseText } from "./mergePolicy.ts";
+
 type Base = Omit<FactoryTimelineEntry, "tone" | "text">;
 
 const MODE_WORDS: Record<string, string> = {
@@ -367,16 +369,25 @@ export function factoryRunEntryOf(
       };
     case "merge.readiness": {
       const checks = Array.isArray(data.checks) ? data.checks.map(record) : [];
-      const open = checks.filter((check) => check.state !== "met").length;
+      const open = checks.filter((check) => check.state !== "met");
+      // Names the first condition that holds it back, and how many others do.
+      const first = mergeCauseText(str(open[0]?.cause));
+      const more = open.length > 1 ? ` and ${open.length - 1} more` : "";
       return {
         ...base,
         tone: data.ready === true ? "ok" : "muted",
         text:
           data.ready === true
-            ? `Ready to merge: every condition met on ${str(data.commit).slice(0, 7)}`
-            : `Not ready to merge: ${open} of ${checks.length} conditions not met`,
+            ? "Ready to merge: every condition met"
+            : `Not ready to merge: ${first}${more}`,
       };
     }
+    case "merge.queued":
+      return {
+        ...base,
+        tone: "info",
+        text: `The repository took the merge of #${num(data.number) ?? "?"} into its queue`,
+      };
     case "merge.declined":
       return {
         ...base,
@@ -416,7 +427,12 @@ export function factoryRunEntryOf(
           ? {
               ...base,
               tone: "warn",
-              text: "The base branch's CI did not finish; the project's checks passed on it",
+              text:
+                data.unsure === "ci-unread"
+                  ? "The factory could not read the base branch's CI after the merge"
+                  : data.unsure === "checks-unrun"
+                    ? "The project's checks could not run on the base branch after the merge"
+                    : "The base branch's CI did not finish after the merge",
             }
           : { ...base, tone: "ok", text: "The base branch passed after the merge" };
     }
@@ -426,7 +442,7 @@ export function factoryRunEntryOf(
         tone: data.merged === true ? "warn" : "err",
         text:
           data.merged === true
-            ? `Merged the revert #${num(data.revert) ?? "?"} of #${num(data.number) ?? "?"}. Back to rework`
+            ? `Merged #${num(data.revert) ?? "?"}, which reverts #${num(data.number) ?? "?"}`
             : `Opened the revert #${num(data.revert) ?? "?"}, but the repository did not accept its merge. The base branch stays broken until you merge it`,
         link: linkUrl,
       };

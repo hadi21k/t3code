@@ -201,6 +201,7 @@ it.effect(
             detail: () =>
               Effect.succeed({
                 state: merges.length === 0 ? "open" : "merged",
+                headSha: "c2",
                 mergeCommitSha: "m-1",
                 capabilities: { mergeMethods: ["merge", "squash", "rebase"] },
                 mergeCapabilities: { merge: true, squash: true, rebase: false },
@@ -248,6 +249,17 @@ it.effect(
         merges.map((input) => [input.action, input.mergeMethod, input.expectedHeadSha]),
         [["merge", "squash", "c2"]],
       );
+      // Asked again after a lost reply: its own merge, on the head it asked for, is found done.
+      const again = Effect.flatMap(FactoryForge.FactoryForge, (forge) =>
+        forge.merge(ProjectId.make("project-1"), pullRequest, "c2", "squash"),
+      ).pipe(Effect.provide(layer));
+      assert.deepEqual(yield* again, { merged: true, commit: "m-1" });
+      // A merge of a head it never asked for is someone else's.
+      const other = Effect.flatMap(FactoryForge.FactoryForge, (forge) =>
+        forge.merge(ProjectId.make("project-1"), pullRequest, "c9", "squash"),
+      ).pipe(Effect.provide(layer));
+      assert.deepEqual(yield* other, { merged: false, detail: "someone else merged it" });
+      assert.lengthOf(merges, 1);
     }),
 );
 

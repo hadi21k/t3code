@@ -9,6 +9,7 @@ import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Path from "effect/Path";
+import * as Option from "effect/Option";
 import * as Ref from "effect/Ref";
 import * as Schema from "effect/Schema";
 
@@ -543,47 +544,64 @@ export const layer = Layer.effect(
             "view",
             pullRequest.url,
             "--json",
-            "state,headRefOid,isDraft,mergeable,mergeStateStatus,mergeCommit",
+            "state,headRefOid,isDraft,mergeable,mergeStateStatus,mergeCommit,changedFiles",
           ]),
         );
         const ref = refOf(projectId, pullRequest);
         const head = text(data.headRefOid) || null;
-        // Every changed file, past the first page, so no CI change hides among many.
-        const files = yield* ghLines("read the pull request's files", [
-          "api",
-          ...hostArgs(ref.host),
-          "--paginate",
-          `repos/${ref.repository}/pulls/${pullRequest.number}/files?per_page=100`,
-          "--jq",
-          ".[].filename",
-        ]);
         const state = text(data.state).toLowerCase();
+        const open = state !== "merged" && state !== "closed";
+        // Every changed file, past the first page, so no CI change hides among many; a rename
+        // counts by the path it left too. Only an open pull request is judged on them.
+        const files = open
+          ? yield* ghLines("read the pull request's files", [
+              "api",
+              ...hostArgs(ref.host),
+              "--paginate",
+              `repos/${ref.repository}/pulls/${pullRequest.number}/files?per_page=100`,
+              "--jq",
+              ".[] | .filename, (.previous_filename // empty)",
+            ])
+          : [];
+        // GitHub lists a few thousand files at most: past that, a CI change could hide unlisted.
+        const unlisted =
+          open && typeof data.changedFiles === "number" && files.length < data.changedFiles
+            ? ["(more files than GitHub lists)"]
+            : [];
         return {
-          state: state === "merged" ? "merged" : state === "closed" ? "closed" : "open",
+          state: open ? "open" : state === "merged" ? "merged" : "closed",
           head,
-          ci: head === null ? { state: "none", names: [] } : yield* ciOf(ref, head),
+          ci: head === null || !open ? { state: "none", names: [] } : yield* ciOf(ref, head),
           protection: protectionOf(
             text(data.mergeStateStatus) || null,
             text(data.mergeable) || null,
             data.isDraft === true,
           ),
           mergeCommit: text(record(data.mergeCommit).oid) || null,
-          ciFiles: files.filter(isCiDefinition),
+          ciFiles: [...files.filter(isCiDefinition), ...unlisted],
           at,
         };
       }),
       merge: Effect.fn("FactoryForge.merge")(function* (projectId, pullRequest, commit, method) {
         const ref = refOf(projectId, pullRequest);
-        const detail = yield* pullRequests
-          .detail(ref)
-          .pipe(Effect.mapError(failed("read the pull request")));
-        // A step run again after its reply was lost finds its own merge done.
+        // Nothing is asked of the forge before the merge itself: a read failing here is a refusal.
+        const read = yield* pullRequests.detail(ref).pipe(Effect.option);
+        if (Option.isNone(read)) {
+          return { merged: false, detail: "the pull request could not be read" } as const;
+        }
+        const detail = read.value;
         if (detail.state === "merged") {
-          return { merged: true, commit: detail.mergeCommitSha ?? null } as const;
+          // A step run again after its reply was lost finds its own merge done, on the head it
+          // asked for; a merge of another head is someone else's.
+          return commit === null || detail.headSha === commit
+            ? ({ merged: true, commit: detail.mergeCommitSha ?? null } as const)
+            : ({ merged: false, detail: "someone else merged it" } as const);
         }
         // The rules as GitHub reports them now, not as a report read them: an owner with admin
         // rights would otherwise merge past a blocked branch without anyone seeing it.
-        const protection = yield* freshProtection(pullRequest);
+        const protection = yield* freshProtection(pullRequest).pipe(
+          Effect.orElseSucceed(() => "unknown" as const),
+        );
         if (protection !== "allowed") {
           return {
             merged: false,
@@ -611,14 +629,13 @@ export const layer = Layer.effect(
             Effect.catch((error) => Effect.succeed(error.message)),
           );
         if (refused !== null) return { merged: false, detail: refused } as const;
-        const after = yield* pullRequests
-          .detail(ref)
-          .pipe(Effect.mapError(failed("read the merged pull request")));
-        if (after.state !== "merged") {
-          // Accepted but not merged: a merge queue or auto-merge took it, and it lands later.
-          return { merged: false, detail: "the forge queued the merge", queued: true } as const;
+        const after = yield* pullRequests.detail(ref).pipe(Effect.option);
+        if (Option.isNone(after) || after.value.state !== "merged") {
+          // Accepted but not seen merged: a merge queue or auto-merge took it, or the read after
+          // it failed. Either way the merge was asked for, and the next looks tell.
+          return { merged: false, detail: "the forge took the merge", queued: true } as const;
         }
-        return { merged: true, commit: after.mergeCommitSha ?? null } as const;
+        return { merged: true, commit: after.value.mergeCommitSha ?? null } as const;
       }),
       ci: Effect.fn("FactoryForge.ci")(function* (projectId, pullRequest, commit) {
         if (!isGitHub(pullRequest)) return { state: "none", names: [] } as const;

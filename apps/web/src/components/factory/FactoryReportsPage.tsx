@@ -413,10 +413,13 @@ function FactoryReportsView({
 }
 
 const RISK_WORDS: Record<FactoryMergeRecord["risks"][number]["risk"], string> = {
-  low: msg("Low risk"),
-  medium: msg("Medium risk"),
-  high: msg("High risk"),
+  low: msg("Low", { $context: "a change's risk rating" }),
+  medium: msg("Medium", { $context: "a change's risk rating" }),
+  high: msg("High", { $context: "a change's risk rating" }),
 };
+
+/** Below this many decisions a share says less than the plain count. */
+const SHARE_FROM = 5;
 
 /**
  * The project's merge record (D48): whether the factory's "ready" matched the owner's decision,
@@ -444,24 +447,24 @@ function FactoryMergesReport({
       </h2>
       {empty ? (
         <p className="text-sm text-muted-foreground">
-          <T>
-            No pull request was merged or closed in this window while the factory reported on it.
-          </T>
+          <T>No factory pull request was merged or closed in this window.</T>
         </p>
       ) : (
         <>
           <dl className="grid grid-cols-2 gap-x-6 gap-y-4 py-1 md:grid-cols-5">
             <Metric
               loading={refreshing}
-              label={gt("Readiness matched your decision")}
+              label={gt("Factory's call matched yours")}
               value={
                 merges.decided === 0
                   ? "-"
-                  : gt("{share} ({count} of {total})", {
-                      share: formatPercent(merges.matched / merges.decided),
-                      count: merges.matched,
-                      total: merges.decided,
-                    })
+                  : merges.decided < SHARE_FROM
+                    ? gt("{count} of {total}", { count: merges.matched, total: merges.decided })
+                    : gt("{share} ({count} of {total})", {
+                        share: formatPercent(merges.matched / merges.decided),
+                        count: merges.matched,
+                        total: merges.decided,
+                      })
               }
             />
             <Metric
@@ -490,16 +493,16 @@ function FactoryMergesReport({
               <thead>
                 <tr className="border-b border-border text-right text-xs whitespace-nowrap text-muted-foreground">
                   <th className="w-full py-2 pl-2 text-left font-normal">
-                    <T>Review's rating</T>
+                    <T context="column heading, the reviewer's risk rating of a change">Risk</T>
                   </th>
                   <th className="py-2 pl-6 font-normal">
                     <T context="column heading, pull requests merged">Merged</T>
                   </th>
                   <th className="py-2 pl-6 font-normal">
-                    <T>Broke the base</T>
+                    <T>Broke the base branch</T>
                   </th>
                   <th className="py-2 pr-2 pl-6 font-normal">
-                    <T context="column heading, pull requests closed without merging">Closed</T>
+                    <T>Closed unmerged</T>
                   </th>
                 </tr>
               </thead>

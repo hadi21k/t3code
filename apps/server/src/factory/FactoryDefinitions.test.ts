@@ -722,7 +722,7 @@ it("a merge level committed to the repository is left out of the setup the facto
       ),
     },
   ];
-  const taken = new TextDecoder().decode(FactoryDefinitions.withoutMergeLevel(raised)[0]!.bytes);
+  const taken = new TextDecoder().decode(FactoryDefinitions.withoutMergeLevel(raised)![0]!.bytes);
   assert.notInclude(taken, "merge");
   assert.include(taken, "coordinator:\n  agent: coordinator");
 });
