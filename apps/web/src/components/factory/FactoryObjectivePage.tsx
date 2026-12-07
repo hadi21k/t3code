@@ -77,6 +77,7 @@ import {
   withBreakdownTask,
   withoutBreakdownTask,
 } from "./factoryObjective.logic";
+import { FactoryInlineCode } from "./FactoryInlineCode";
 import { FactoryPage, useFactoryPageTarget } from "./FactoryPage";
 import { factoryFailureToast } from "./factoryToast";
 import { FactoryWarningLine } from "./FactoryWarningLine";
@@ -602,7 +603,9 @@ function FactoryObjectiveView({
                       {decision.taskKey}
                     </span>
                     <span className="shrink-0 font-medium text-xs">{decision.stage}</span>
-                    <span className="min-w-0 flex-1 wrap-anywhere">{decision.text}</span>
+                    <span className="min-w-0 flex-1 wrap-anywhere">
+                      <FactoryInlineCode text={decision.text} />
+                    </span>
                   </li>
                 ))}
               </ul>
@@ -818,7 +821,9 @@ function FactoryMilestoneDemo({
                 </a>
               )}
             </div>
-            <p className="whitespace-pre-line wrap-anywhere">{task.summary}</p>
+            <p className="whitespace-pre-line wrap-anywhere">
+              <FactoryInlineCode text={task.summary} />
+            </p>
             {task.criteria.length === 0 ? null : (
               <ul className="flex flex-col gap-0.5 text-xs">
                 {task.criteria.map((criterion) => (
@@ -835,7 +840,9 @@ function FactoryMilestoneDemo({
                     >
                       {verdictWords[criterion.verdict]}
                     </Badge>
-                    <span className="min-w-0 wrap-anywhere">{criterion.text}</span>
+                    <span className="min-w-0 wrap-anywhere">
+                      <FactoryInlineCode text={criterion.text} />
+                    </span>
                   </li>
                 ))}
               </ul>
@@ -960,10 +967,12 @@ function FactoryBreakdownTaskRow({
   return (
     <li className="flex items-start gap-2 py-2">
       <div className="flex min-w-0 flex-1 flex-col gap-1">
-        <span className="text-pretty font-medium">{task.title}</span>
+        <span className="text-pretty font-medium">
+          <FactoryInlineCode text={task.title} />
+        </span>
         {task.description === "" ? null : (
           <p className="whitespace-pre-line wrap-anywhere text-muted-foreground">
-            {task.description}
+            <FactoryInlineCode text={task.description} />
           </p>
         )}
         {task.criteria.length === 0 ? null : (
@@ -972,7 +981,7 @@ function FactoryBreakdownTaskRow({
               // A draft's criteria are edited as one list, so their order is their identity.
               // oxlint-disable-next-line react/no-array-index-key
               <li key={index} className="wrap-anywhere">
-                {criterion}
+                <FactoryInlineCode text={criterion} />
               </li>
             ))}
           </ul>
