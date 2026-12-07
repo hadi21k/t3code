@@ -204,7 +204,7 @@ it.effect("a merge the forge refuses is reported once, and the run keeps waiting
           yield* harness.waiting(runId, "sleep pr:wait:1:4");
           assert.strictEqual(pr.state, "open");
           assert.deepStrictEqual(
-            (yield* ofKind("merge.refused")).map((data) => data.detail),
+            (yield* ofKind("merge.declined")).map((data) => data.detail),
             ["Required status check is expected."],
           );
         }),

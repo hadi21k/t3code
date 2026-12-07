@@ -1215,15 +1215,31 @@ export function FactoryMergeSection(props: SectionProps) {
     }
     await write(level, merge.allowRisks);
   };
-  const risks: ReadonlyArray<{ readonly risk: FactoryReviewRisk; readonly title: string }> = [
-    { risk: "low", title: gt("Low risk") },
-    { risk: "medium", title: gt("Medium risk") },
-    { risk: "high", title: gt("High risk") },
+  const risks: ReadonlyArray<{
+    readonly risk: FactoryReviewRisk;
+    readonly title: string;
+    readonly label: string;
+  }> = [
+    {
+      risk: "low",
+      title: gt("Merge low-risk changes"),
+      label: gt("Let the factory merge low-risk changes"),
+    },
+    {
+      risk: "medium",
+      title: gt("Merge medium-risk changes"),
+      label: gt("Let the factory merge medium-risk changes"),
+    },
+    {
+      risk: "high",
+      title: gt("Merge high-risk changes"),
+      label: gt("Let the factory merge high-risk changes"),
+    },
   ];
   const riskDescription =
     merge.level === 3
-      ? gt("The reviewer's rating of the change. Off: the factory leaves it for you to merge.")
-      : gt("Used when the factory merges.");
+      ? gt("By the reviewer's rating of the change. A risk left off waits for you to merge.")
+      : gt("Only when the factory merges.");
   return (
     <SettingsSection title={gt("Merging")}>
       <SettingsRow
@@ -1254,15 +1270,13 @@ export function FactoryMergeSection(props: SectionProps) {
       {risks.map((row) => (
         <SettingsRow
           key={row.risk}
-          title={gt("Merge {risk} changes", { risk: row.title.toLowerCase() })}
-          description={riskDescription}
+          title={row.title}
+          {...(row.risk === "low" ? { description: riskDescription } : {})}
           control={
             <Switch
               checked={merge.allowRisks.includes(row.risk)}
               disabled={props.readOnly || merge.level !== 3}
-              aria-label={gt("Let the factory merge {risk} changes", {
-                risk: row.title.toLowerCase(),
-              })}
+              aria-label={row.label}
               onCheckedChange={(on) =>
                 void write(
                   merge.level,

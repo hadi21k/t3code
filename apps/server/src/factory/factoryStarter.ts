@@ -562,7 +562,8 @@ stages:
 
   # Opens the pull request, then watches it: new review comments go back to
   # Build and the fix is pushed to the same pull request. After 3 rounds
-  # (retries) the task stops in Needs you. The factory never merges.
+  # (retries) the task stops in Needs you. No stage merges it: who merges is
+  # the project's merge level (Merging in Settings > Factory), you by default.
   pr:
     kind: pr
     title: Pull request

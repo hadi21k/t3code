@@ -192,7 +192,7 @@ export function factoryRunEntryOf(
       return {
         ...base,
         tone: "warn",
-        text: `${str(data.stage, "A stage")} tried to merge a pull request and was refused: the factory never merges`,
+        text: `${str(data.stage, "A stage")} tried to merge a pull request and was refused: a stage never merges`,
         link: linkThread,
       };
     case "fixer.started":
@@ -377,7 +377,7 @@ export function factoryRunEntryOf(
             : `Not ready to merge: ${open} of ${checks.length} conditions not met`,
       };
     }
-    case "merge.refused":
+    case "merge.declined":
       return {
         ...base,
         tone: "warn",

@@ -1906,8 +1906,8 @@ export const factoryTask = (
     if (outcome.merged) return outcome.commit;
     if (outcome.detail !== pos.refusal) {
       pos.refusal = outcome.detail;
-      yield* event(p, runId, `ev:merge:refused:${n}:${k}`, {
-        kind: "merge.refused",
+      yield* event(p, runId, `ev:merge:declined:${n}:${k}`, {
+        kind: "merge.declined",
         actor: "engine",
         data: { number: opened.number, commit: readiness.commit, detail: outcome.detail },
       });
