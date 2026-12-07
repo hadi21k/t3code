@@ -984,7 +984,7 @@ export const setup = Effect.fn("setup")(function* (files: Record<string, string>
     Effect.gen(function* () {
       const built = yield* Layer.build(port);
       const engine = WorkflowEngine.layer([
-        factoryTask(Context.get(built, FactoryStepPort), script.version ?? 7),
+        factoryTask(Context.get(built, FactoryStepPort), script.version ?? 8),
       ]).pipe(
         Layer.provide(Layer.succeed(WorkflowAgents, agents.service)),
         Layer.provide(Layer.succeed(WorkflowForge, unavailable)),
