@@ -25,18 +25,20 @@ export function FactoryBenchUsage({
   const gt = useGT();
   const locale = useLocale();
   const list = useFactoryQuery(factory.benchList({ environmentId, input: { projectId } }));
-  const usage = list.data?.usage;
-  if (usage === undefined) return null;
+  if (list.data === null || list.data === undefined) return null;
+  const { usage, settings } = list.data;
   const usd = (value: number) => formatUsd(value, locale);
   const night =
-    usage.night.capUsd === null
-      ? usage.night.spentUsd > 0
-        ? gt("Nightly benchmark {spent} spent", { spent: usd(usage.night.spentUsd) })
-        : null
-      : gt("Nightly benchmark {spent} of {cap} spent", {
-          spent: usd(usage.night.spentUsd),
-          cap: usd(usage.night.capUsd),
-        });
+    !settings.nightly && usage.night.spentUsd === 0
+      ? null
+      : usage.night.capUsd === null
+        ? usage.night.spentUsd > 0
+          ? gt("Nightly benchmark {spent} spent", { spent: usd(usage.night.spentUsd) })
+          : null
+        : gt("Nightly benchmark {spent} of {cap} spent", {
+            spent: usd(usage.night.spentUsd),
+            cap: usd(usage.night.capUsd),
+          });
   const running =
     usage.candidates.running === 0
       ? null
