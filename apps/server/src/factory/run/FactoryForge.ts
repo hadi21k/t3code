@@ -26,7 +26,7 @@ import {
   type RevertReason,
   type ReviewComment,
 } from "./FactoryStepPort.ts";
-import { revertBodyOf } from "./mergePolicy.ts";
+import { isCiDefinition, revertBodyOf } from "./mergePolicy.ts";
 
 export interface OpenInput {
   readonly projectId: ProjectId;
@@ -164,6 +164,9 @@ export const protectionOf = (
 
 const isGitHub = (pullRequest: PullRequestOpened) => pullRequest.url.includes("/pull/");
 
+/** Reads of GitHub's merge state before an UNKNOWN stands, a few seconds apart. */
+const PROTECTION_READS = 6;
+
 const failed = (operation: string) => (cause: unknown) =>
   new FactoryStepError({
     operation,
@@ -270,6 +273,34 @@ export const layer = Layer.effect(
       );
     const hostArgs = (host: string | undefined) =>
       host === undefined || host === "github.com" ? [] : ["--hostname", host];
+    /**
+     * GitHub's merge state of the pull request, read again; it says UNKNOWN while it works out a
+     * new pull request's mergeability, so that is asked a few times before it stands.
+     */
+    const freshProtection = Effect.fn("FactoryForge.freshProtection")(function* (
+      pullRequest: PullRequestOpened,
+    ) {
+      if (!isGitHub(pullRequest)) return "unknown" as const;
+      let protection: PullRequestStanding["protection"] = "unknown";
+      for (let attempt = 0; attempt < PROTECTION_READS && protection === "unknown"; attempt++) {
+        if (attempt > 0) yield* Effect.sleep("3 seconds");
+        const data = record(
+          yield* ghJson("read the pull request", [
+            "pr",
+            "view",
+            pullRequest.url,
+            "--json",
+            "isDraft,mergeable,mergeStateStatus",
+          ]),
+        );
+        protection = protectionOf(
+          text(data.mergeStateStatus) || null,
+          text(data.mergeable) || null,
+          data.isDraft === true,
+        );
+      }
+      return protection;
+    });
     const refOf = (projectId: ProjectId, pullRequest: PullRequestOpened) => {
       const match = PULL_URL.exec(pullRequest.url);
       return {
@@ -455,9 +486,12 @@ export const layer = Layer.effect(
             "view",
             pullRequest.url,
             "--json",
-            "state,headRefOid,isDraft,mergeable,mergeStateStatus,statusCheckRollup,mergeCommit",
+            "state,headRefOid,isDraft,mergeable,mergeStateStatus,statusCheckRollup,mergeCommit,files",
           ]),
         );
+        const files = Array.isArray(data.files)
+          ? data.files.map((file) => text(record(file).path))
+          : [];
         const rollup = Array.isArray(data.statusCheckRollup) ? data.statusCheckRollup : [];
         const entries = rollup.map((value): CiEntry => {
           const entry = record(value);
@@ -480,10 +514,20 @@ export const layer = Layer.effect(
             data.isDraft === true,
           ),
           mergeCommit: text(record(data.mergeCommit).oid) || null,
+          ciFiles: files.filter(isCiDefinition),
           at,
         };
       }),
       merge: Effect.fn("FactoryForge.merge")(function* (projectId, pullRequest, commit, method) {
+        // The rules as GitHub reports them now, not as a report read them: an owner with admin
+        // rights would otherwise merge past a blocked branch without anyone seeing it.
+        const protection = yield* freshProtection(pullRequest);
+        if (protection !== "allowed") {
+          return {
+            merged: false,
+            detail: `the repository's branch rules do not allow the merge now (${protection})`,
+          } as const;
+        }
         const ref = refOf(projectId, pullRequest);
         const detail = yield* pullRequests
           .detail(ref)
@@ -768,6 +812,13 @@ export const layerFake = (file: string | null) =>
           if (commit !== null && found.commits.at(-1) !== commit) {
             yield* save(state);
             return { merged: false, detail: "the head is no longer the commit checked" } as const;
+          }
+          if ((found.protection ?? "allowed") !== "allowed") {
+            yield* save(state);
+            return {
+              merged: false,
+              detail: `the repository's branch rules do not allow the merge now (${found.protection})`,
+            } as const;
           }
           found.state = "merged";
           found.mergedAt = DateTime.formatIso(yield* DateTime.now);

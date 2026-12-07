@@ -2,6 +2,7 @@ import { assert, describe, it } from "@effect/vitest";
 
 import type { MergePolicy, PullRequestStanding } from "./FactoryStepPort.ts";
 import {
+  isCiDefinition,
   type MergeEvidence,
   mergeReadinessOf,
   mergeRecordOf,
@@ -73,6 +74,32 @@ describe("mergeReadinessOf", () => {
       mergeReadinessOf(LEVEL_3_LOW, { ...STANDING, ci: { state: "none", names: [] } }, EVIDENCE),
     );
     assert.deepStrictEqual([none.condition, none.cause], ["ci", "ci-none"]);
+  });
+
+  it("blocks a change that rewrites its own CI, however green that CI is", () => {
+    const changed = onlyUnmet(
+      mergeReadinessOf(
+        LEVEL_3_LOW,
+        { ...STANDING, ciFiles: [".github/workflows/test.yml"] },
+        EVIDENCE,
+      ),
+    );
+    assert.deepStrictEqual(
+      [changed.condition, changed.cause, changed.names],
+      ["ci", "ci-changed", [".github/workflows/test.yml"]],
+    );
+    assert.deepStrictEqual(
+      [
+        ".github/workflows/ci.yml",
+        ".github/actions/setup/action.yml",
+        ".gitlab-ci.yml",
+        ".circleci/config.yml",
+        "Jenkinsfile",
+        "src/workflows/ci.ts",
+        "docs/.github/workflows/x.yml",
+      ].map(isCiDefinition),
+      [true, true, true, true, true, false, false],
+    );
   });
 
   it("blocks when checks, verification or review did not pass on that exact commit", () => {

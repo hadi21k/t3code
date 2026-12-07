@@ -289,6 +289,7 @@ export type FactoryMergeCondition = typeof FactoryMergeCondition.Type;
 /** Why a condition is not met, as a code clients put in words. */
 const FACTORY_MERGE_CAUSES = [
   "ci-failed",
+  "ci-changed",
   "ci-running",
   "ci-none",
   "proof-stale",

@@ -463,6 +463,8 @@ const testForge = () => {
     /** What the repository's rules say of merging it; allowed when absent. */
     protection?: PullRequestStanding["protection"];
     mergeCommit?: string | null;
+    /** Files it changes that define the repository's CI. */
+    ciFiles?: Array<string>;
     /** The pull request this one reverts. */
     reverts?: number;
   }> = [];
@@ -736,6 +738,7 @@ export const setup = Effect.fn("setup")(function* (files: Record<string, string>
               ci: { state: found.ci ?? "none", names: found.ci === "failed" ? ["build"] : [] },
               protection: found.protection ?? "allowed",
               mergeCommit: found.mergeCommit ?? null,
+              ciFiles: found.ciFiles ?? [],
               at: "2026-12-01T10:00:00.000Z",
             };
           }),
@@ -744,6 +747,10 @@ export const setup = Effect.fn("setup")(function* (files: Record<string, string>
             const found = forge.pullRequests.find((pr) => pr.url === pullRequest.url)!;
             found.actions.push(`merge${commit === null ? "" : `:${commit}`}`);
             if (forge.refuse.reason !== null) return { merged: false, detail: forge.refuse.reason };
+            // As the real forge, the branch rules are read again at the merge itself.
+            if ((found.protection ?? "allowed") !== "allowed") {
+              return { merged: false, detail: `branch rules: ${found.protection}` };
+            }
             if (commit !== null && found.head !== commit) {
               return { merged: false, detail: "the head moved" };
             }

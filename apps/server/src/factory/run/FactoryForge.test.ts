@@ -185,6 +185,72 @@ it("reads a commit's CI as failed, running, passed or none, in that order of wei
   assert.deepStrictEqual(FactoryForge.ciStandingOf([]), { state: "none", names: [] });
 });
 
+it.effect(
+  "merges only when GitHub says the branch rules allow it now, pinned to the head and by the project's method",
+  () =>
+    Effect.gen(function* () {
+      const merges: Array<Parameters<PullRequests.PullRequestService["Service"]["runAction"]>[0]> =
+        [];
+      const mergeState = { value: "BLOCKED" };
+      const layer = FactoryForge.layer.pipe(
+        Layer.provide(NodeServices.layer),
+        Layer.provide(Layer.mock(GitWorkflow.GitWorkflowService)({})),
+        Layer.provide(Layer.mock(GitManager.GitManager)({})),
+        Layer.provide(
+          Layer.mock(PullRequests.PullRequestService)({
+            detail: () =>
+              Effect.succeed({
+                state: merges.length === 0 ? "open" : "merged",
+                mergeCommitSha: "m-1",
+                capabilities: { mergeMethods: ["merge", "squash", "rebase"] },
+                mergeCapabilities: { merge: true, squash: true, rebase: false },
+              } as never),
+            runAction: (input) => {
+              merges.push(input);
+              return Effect.undefined;
+            },
+          }),
+        ),
+        Layer.provide(
+          Layer.mock(ProcessRunner)({
+            run: () =>
+              Effect.succeed({
+                stdout: JSON.stringify({
+                  isDraft: false,
+                  mergeable: "MERGEABLE",
+                  mergeStateStatus: mergeState.value,
+                }),
+                stderr: "",
+                code: 0,
+              } as never),
+          }),
+        ),
+      );
+      const pullRequest = {
+        number: 7,
+        url: "https://github.com/owner/repo/pull/7",
+        commit: null,
+        pushed: true,
+      };
+      const merge = Effect.flatMap(FactoryForge.FactoryForge, (forge) =>
+        forge.merge(ProjectId.make("project-1"), pullRequest, "c2", "squash"),
+      ).pipe(Effect.provide(layer));
+      // An owner with admin rights could merge past the rules; the factory never does.
+      const blocked = yield* merge;
+      assert.deepEqual(blocked, {
+        merged: false,
+        detail: "the repository's branch rules do not allow the merge now (blocked)",
+      });
+      assert.lengthOf(merges, 0);
+      mergeState.value = "CLEAN";
+      assert.deepEqual(yield* merge, { merged: true, commit: "m-1" });
+      assert.deepEqual(
+        merges.map((input) => [input.action, input.mergeMethod, input.expectedHeadSha]),
+        [["merge", "squash", "c2"]],
+      );
+    }),
+);
+
 it("reads GitHub's merge state as what the repository's own rules allow", () => {
   assert.strictEqual(FactoryForge.protectionOf("CLEAN", "MERGEABLE", false), "allowed");
   assert.strictEqual(FactoryForge.protectionOf("UNSTABLE", "MERGEABLE", false), "allowed");

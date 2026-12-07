@@ -27,6 +27,23 @@ export interface MergeEvidence {
   readonly verdicts: ReadonlyArray<{ readonly id: string; readonly verdict: string }>;
 }
 
+/** Files that define how CI runs on the common hosts; a change to one cannot vouch for itself. */
+const CI_DEFINITIONS = [
+  /^\.github\/workflows\//,
+  /^\.github\/actions\//,
+  /^\.gitlab-ci\.ya?ml$/,
+  /^\.gitlab\/ci\//,
+  /^\.circleci\//,
+  /^\.buildkite\//,
+  /^azure-pipelines\.ya?ml$/,
+  /^bitbucket-pipelines\.ya?ml$/,
+  /^\.drone\.ya?ml$/,
+  /^\.woodpecker(\.ya?ml|\/)/,
+  /^Jenkinsfile$/,
+];
+
+export const isCiDefinition = (path: string) => CI_DEFINITIONS.some((rule) => rule.test(path));
+
 const met = (condition: FactoryMergeCheck["condition"]): FactoryMergeCheck => ({
   condition,
   state: "met",
@@ -52,14 +69,22 @@ export function mergeReadinessOf(
   const review = evidence.review;
   const onHead = review !== null && head !== null && review.commit === head;
 
+  const ciFiles = standing.ciFiles ?? [];
   const ci: FactoryMergeCheck =
-    standing.ci.state === "passed"
-      ? met("ci")
-      : standing.ci.state === "running"
-        ? { condition: "ci", state: "waiting", cause: "ci-running", names: [...standing.ci.names] }
-        : standing.ci.state === "failed"
-          ? unmet("ci", "ci-failed", standing.ci.names)
-          : unmet("ci", "ci-none");
+    ciFiles.length > 0
+      ? unmet("ci", "ci-changed", ciFiles)
+      : standing.ci.state === "passed"
+        ? met("ci")
+        : standing.ci.state === "running"
+          ? {
+              condition: "ci",
+              state: "waiting",
+              cause: "ci-running",
+              names: [...standing.ci.names],
+            }
+          : standing.ci.state === "failed"
+            ? unmet("ci", "ci-failed", standing.ci.names)
+            : unmet("ci", "ci-none");
 
   const proof: FactoryMergeCheck =
     head === null || evidence.pushed !== head
@@ -144,6 +169,7 @@ const CONDITION_TEXT: Record<FactoryMergeCheck["condition"], string> = {
 
 const CAUSE_TEXT: Record<NonNullable<FactoryMergeCheck["cause"]>, string> = {
   "ci-failed": "CI failed",
+  "ci-changed": "the change rewrites the CI that would vouch for it",
   "ci-running": "CI is still running",
   "ci-none": "no CI ran on this commit",
   "proof-stale": "not yet passed on this commit",

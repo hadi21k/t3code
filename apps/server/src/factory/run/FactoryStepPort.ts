@@ -234,6 +234,11 @@ export interface PullRequestStanding {
   readonly protection: "allowed" | "blocked" | "conflict" | "behind" | "draft" | "unknown";
   /** The commit the merge made on the base branch, once merged. */
   readonly mergeCommit: string | null;
+  /**
+   * The files the pull request changes that define the repository's CI: a change that rewrites
+   * its own CI cannot count that CI as passing. Absent in standings journaled before it.
+   */
+  readonly ciFiles?: ReadonlyArray<string>;
   /** When the forge was read, so a report journals the time it stood at. */
   readonly at: string;
 }
