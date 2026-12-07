@@ -1241,7 +1241,9 @@ export function FactoryMergeSection(props: SectionProps) {
       ? gt("By the reviewer's rating of the change. A risk left off waits for you to merge.")
       : gt("Only when the factory merges.");
   return (
-    <SettingsSection title={gt("Merging")}>
+    <SettingsSection
+      title={gt("Merging", { $context: "settings heading: who merges pull requests" })}
+    >
       <SettingsRow
         title={gt("Who merges pull requests")}
         description={levelDescription[merge.level]}

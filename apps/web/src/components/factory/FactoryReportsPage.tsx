@@ -435,7 +435,7 @@ function FactoryMergesReport({
   return (
     <section className="flex flex-col gap-2">
       <h2 className="text-sm font-medium text-foreground">
-        <T>Merges</T>
+        <T context="report heading: pull requests merged">Merges</T>
       </h2>
       {empty ? (
         <p className="text-sm text-muted-foreground">
@@ -448,7 +448,7 @@ function FactoryMergesReport({
           <dl className="grid grid-cols-2 gap-x-6 gap-y-4 py-1 md:grid-cols-5">
             <Metric
               loading={refreshing}
-              label={gt("Ready matched your decision")}
+              label={gt("Readiness matched your decision")}
               value={
                 merges.decided === 0
                   ? "-"
@@ -474,7 +474,11 @@ function FactoryMergesReport({
               label={gt("Broke the base branch")}
               value={String(merges.brokeAfter)}
             />
-            <Metric loading={refreshing} label={gt("Reverts")} value={String(merges.reverts)} />
+            <Metric
+              loading={refreshing}
+              label={gt("Reverts", { $context: "noun, count of reverted merges" })}
+              value={String(merges.reverts)}
+            />
           </dl>
           {merges.risks.length === 0 ? null : (
             <table className="w-full text-sm">
@@ -484,13 +488,13 @@ function FactoryMergesReport({
                     <T>Review's rating</T>
                   </th>
                   <th className="py-2 pl-6 font-normal">
-                    <T>Merged</T>
+                    <T context="column heading, pull requests merged">Merged</T>
                   </th>
                   <th className="py-2 pl-6 font-normal">
                     <T>Broke the base</T>
                   </th>
                   <th className="py-2 pr-2 pl-6 font-normal">
-                    <T>Closed</T>
+                    <T context="column heading, pull requests closed without merging">Closed</T>
                   </th>
                 </tr>
               </thead>

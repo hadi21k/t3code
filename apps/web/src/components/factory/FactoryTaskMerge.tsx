@@ -56,7 +56,11 @@ const CAUSE = {
   "head-moved": msg("The branch has a commit the factory did not check"),
 } as const satisfies Record<NonNullable<FactoryMergeCheck["cause"]>, string>;
 
-const RISK = { low: msg("Low"), medium: msg("Medium"), high: msg("High") } as const;
+const RISK = {
+  low: msg("Low", { $context: "a change's risk rating" }),
+  medium: msg("Medium", { $context: "a change's risk rating" }),
+  high: msg("High", { $context: "a change's risk rating" }),
+} as const;
 
 /**
  * The pull request's readiness to merge (D48): every condition with its state, as T3 lists a pull
@@ -119,9 +123,12 @@ export function FactoryTaskMerge(props: {
     if (check.state === "met") {
       return check.condition === "risk" && readiness?.risk !== null && readiness?.risk !== undefined
         ? resolve(RISK[readiness.risk])
-        : gt("Met");
+        : gt("Met", { $context: "a merge condition that holds" });
     }
-    const cause = check.cause === null ? gt("Not met") : resolve(CAUSE[check.cause]);
+    const cause =
+      check.cause === null
+        ? gt("Not met", { $context: "a merge condition that does not hold" })
+        : resolve(CAUSE[check.cause]);
     return check.names.length === 0 ? cause : `${cause}: ${check.names.join(", ")}`;
   };
 
@@ -180,7 +187,7 @@ export function FactoryTaskMerge(props: {
   return (
     <section className="flex flex-col gap-1">
       <h2 className="text-sm font-medium">
-        <T>Merging</T>
+        <T context="heading: how a pull request gets merged">Merging</T>
       </h2>
       {intro === null ? null : <p className="text-muted-foreground text-xs">{intro}</p>}
       {readiness === null || merge.merged !== null ? null : (
@@ -229,7 +236,7 @@ export function FactoryTaskMerge(props: {
             disabled={props.offline || actionPending}
             onClick={() => void mergeNow()}
           >
-            <T>Merge</T>
+            <T context="verb, merges the pull request">Merge</T>
           </Button>
         </div>
       ) : null}
