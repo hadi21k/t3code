@@ -663,18 +663,18 @@ export const layer = Layer.effect(
     });
 
     /**
-     * A benchmark's cost is a measure: before its container stops, its agents get to write what
-     * their sessions cost. Outside the lock, which every task's launches share.
+     * Before a container stops, its agents get to write what their sessions cost: Claude writes it
+     * only on a signal it can handle. Outside the lock, which every task's launches share.
      */
-    const endBenchAgents = (taskId: string) =>
+    const endAgents = (taskId: string) =>
       Effect.suspend(() =>
-        running.has(taskId) && wanted.get(taskId)?.local === true
+        running.has(taskId)
           ? docker(endAgentsArgs(containerNameOf(taskId), 10)).pipe(Effect.ignore)
           : Effect.void,
       );
 
     const pause = Effect.fn("TaskContainers.pause")(function* (taskId: string) {
-      yield* endBenchAgents(taskId);
+      yield* endAgents(taskId);
       // A replayed run pauses at every wait it passed; only a container this server runs stops.
       yield* lock.withPermits(1)(
         Effect.suspend(() => (running.has(taskId) ? stopAll(taskId) : Effect.void)),
@@ -686,7 +686,7 @@ export const layer = Layer.effect(
       projectRoot: string,
       worktree: string,
     ) {
-      yield* endBenchAgents(taskId);
+      yield* endAgents(taskId);
       yield* lock.withPermits(1)(stopAll(taskId));
       const git = yield* gitOf(projectRoot, worktree).pipe(Effect.orElseSucceed(() => null));
       if (git !== null) yield* withFiles(restorePointer(git, worktree)).pipe(Effect.ignore);
@@ -695,7 +695,7 @@ export const layer = Layer.effect(
 
     const remove = Effect.fn("TaskContainers.remove")(function* (taskId: string, runId: string) {
       ended.add(runId);
-      yield* endBenchAgents(taskId);
+      yield* endAgents(taskId);
       yield* lock.withPermits(1)(
         Effect.gen(function* () {
           const name = containerNameOf(taskId);
