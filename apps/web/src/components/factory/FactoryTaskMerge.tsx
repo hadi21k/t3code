@@ -193,7 +193,9 @@ export function FactoryTaskMerge(props: {
             ? gt("The factory could not read the base branch's CI after the merge.")
             : merge.unsure === "checks-unrun"
               ? gt("The project's checks could not run on the base branch after the merge.")
-              : gt("The base branch's CI did not finish after the merge.")
+              : merge.unsure === "stopped"
+                ? gt("The watch of the base branch was stopped after the merge.")
+                : gt("The base branch's CI did not finish after the merge.")
           : merge.after === "broken" && merge.broke !== null
             ? merge.broke.cause === "ci"
               ? gt("The base branch's CI failed after the merge: {names}", {

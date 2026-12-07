@@ -553,19 +553,20 @@ export const layer = Layer.effect(
         const open = state !== "merged" && state !== "closed";
         // Every changed file, past the first page, so no CI change hides among many; a rename
         // counts by the path it left too. Only an open pull request is judged on them.
-        const files = open
+        const listed = open
           ? yield* ghLines("read the pull request's files", [
               "api",
               ...hostArgs(ref.host),
               "--paginate",
               `repos/${ref.repository}/pulls/${pullRequest.number}/files?per_page=100`,
               "--jq",
-              ".[] | .filename, (.previous_filename // empty)",
+              '.[] | [.filename, (.previous_filename // "")] | @tsv',
             ])
           : [];
+        const files = listed.flatMap((line) => line.split("\t").filter((name) => name.length > 0));
         // GitHub lists a few thousand files at most: past that, a CI change could hide unlisted.
         const unlisted =
-          open && typeof data.changedFiles === "number" && files.length < data.changedFiles
+          open && typeof data.changedFiles === "number" && listed.length < data.changedFiles
             ? ["(more files than GitHub lists)"]
             : [];
         return {
@@ -628,8 +629,18 @@ export const layer = Layer.effect(
             Effect.as(null),
             Effect.catch((error) => Effect.succeed(error.message)),
           );
-        if (refused !== null) return { merged: false, detail: refused } as const;
         const after = yield* pullRequests.detail(ref).pipe(Effect.option);
+        if (refused !== null) {
+          // An error may be a lost reply to a merge that happened: the pull request tells.
+          if (Option.isSome(after) && after.value.state === "merged") {
+            return after.value.headSha === commit || commit === null
+              ? ({ merged: true, commit: after.value.mergeCommitSha ?? null } as const)
+              : ({ merged: false, detail: "someone else merged it" } as const);
+          }
+          return Option.isNone(after)
+            ? ({ merged: false, detail: refused, queued: true } as const)
+            : ({ merged: false, detail: refused } as const);
+        }
         if (Option.isNone(after) || after.value.state !== "merged") {
           // Accepted but not seen merged: a merge queue or auto-merge took it, or the read after
           // it failed. Either way the merge was asked for, and the next looks tell.
@@ -851,6 +862,14 @@ export const makeFake = Effect.fn("FactoryForge.makeFake")(function* (file: stri
     merge: Effect.fn("FactoryForge.fakeMerge")(function* (_projectId, pullRequest, commit) {
       const state = yield* load;
       const found = state.pullRequests.find((pr) => pr.url === pullRequest.url);
+      // As the real forge: a step run again after a lost reply finds its own merge.
+      if (
+        found?.state === "merged" &&
+        (commit === null || found.commits.at(-1) === commit) &&
+        found.mergeCommit !== undefined
+      ) {
+        return { merged: true, commit: found.mergeCommit } as const;
+      }
       if (found === undefined || found.state !== "open") {
         return { merged: false, detail: "the pull request is not open" } as const;
       }

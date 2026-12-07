@@ -129,6 +129,12 @@ const folderUnreadable = (folder: string): FactoryDefinitionProblem => ({
   code: "folder-unreadable",
   message: `${folder} in this project, or a file in it, could not be read. Check it is there and readable, then reload.`,
 });
+const mergeLevelKept = (folder: string): FactoryDefinitionProblem => ({
+  severity: "error",
+  code: "merge-level-in-repository",
+  message: `The merge settings in ${folder}/factory.yaml could not be set aside, and only you set who merges. Remove the merge section there, then reload.`,
+  file: "factory.yaml",
+});
 const tooLarge = (what: string): FactoryDefinitionProblem => ({
   severity: "error",
   code: "setup-too-large",
@@ -393,7 +399,7 @@ const make = Effect.gen(function* () {
       // cannot be taken out keeps the whole folder out: this guard never fails open.
       const files = withoutMergeLevel(folder.files);
       if (files === null) {
-        const problems = [folderUnreadable(location.folder)];
+        const problems = [mergeLevelKept(location.folder)];
         yield* keep(problems, null);
         return { entry: none, files: [], check: invalid(problems) };
       }

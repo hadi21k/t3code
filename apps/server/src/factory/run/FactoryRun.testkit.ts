@@ -490,7 +490,9 @@ const testForge = () => {
   const refuse = { reason: null as string | null };
   /** The forge takes a merge into its queue instead of merging, while set. */
   const queue = { on: false };
-  return { pullRequests, readers, baseCi, refuse, queue };
+  /** Reading a pull request's standing fails, while set. */
+  const unreadable = { on: false };
+  return { pullRequests, readers, baseCi, refuse, queue, unreadable };
 };
 
 const commandResult = (command: CommandScript): CheckCommandResult => ({
@@ -747,18 +749,31 @@ export const setup = Effect.fn("setup")(function* (files: Record<string, string>
           }),
         mergePolicy: () => Effect.sync(() => ({ ...mergePolicy })),
         standing: (_p, pullRequest) =>
-          Effect.sync((): PullRequestStanding => {
-            const found = forge.pullRequests.find((pr) => pr.url === pullRequest.url)!;
-            return {
-              state: found.state,
-              head: found.head ?? null,
-              ci: { state: found.ci ?? "none", names: found.ci === "failed" ? ["build"] : [] },
-              protection: found.protection ?? "allowed",
-              mergeCommit: found.mergeCommit ?? null,
-              ciFiles: found.ciFiles ?? [],
-              at: "2026-12-01T10:00:00.000Z",
-            };
-          }),
+          Effect.suspend(() =>
+            forge.unreadable.on
+              ? Effect.fail(
+                  new FactoryStepError({
+                    operation: "read the pull request",
+                    detail: "unreadable",
+                  }),
+                )
+              : Effect.void,
+          ).pipe(
+            Effect.andThen(
+              Effect.sync((): PullRequestStanding => {
+                const found = forge.pullRequests.find((pr) => pr.url === pullRequest.url)!;
+                return {
+                  state: found.state,
+                  head: found.head ?? null,
+                  ci: { state: found.ci ?? "none", names: found.ci === "failed" ? ["build"] : [] },
+                  protection: found.protection ?? "allowed",
+                  mergeCommit: found.mergeCommit ?? null,
+                  ciFiles: found.ciFiles ?? [],
+                  at: "2026-12-01T10:00:00.000Z",
+                };
+              }),
+            ),
+          ),
         merge: (_p, pullRequest, commit) =>
           Effect.sync((): MergeOutcome => {
             const found = forge.pullRequests.find((pr) => pr.url === pullRequest.url)!;

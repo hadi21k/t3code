@@ -167,10 +167,15 @@ interface Position {
    * or its reply was lost. A merge that lands later on this head is the factory's.
    */
   asked: string | null;
+  /** The look the factory last asked at. */
+  askedAt: number;
 }
 
 /** Looks at the base branch's CI after a merge before the factory stops waiting on it (D48). */
 const WATCH_LOOKS = 12;
+
+/** Looks a queued merge is left to land before the factory asks for it again (D48). */
+const QUEUE_LOOKS = 6;
 
 /** A new push, or a level lowered to 1, leaves no report standing (D48). */
 const forgetReadiness = (pos: Position) => {
@@ -1940,14 +1945,24 @@ export const factoryTask = (
       );
     }
     if (policy.level !== 3 || !readiness.ready) return undefined;
-    // Already in the forge's queue for this head: asking again changes nothing.
-    if (readiness.commit !== null && pos.asked === readiness.commit) return undefined;
+    // Already in the forge's queue for this head: it is asked again only after a few looks, in
+    // case the queue dropped it (a failed merge group, a conflict) and left it open.
+    if (
+      readiness.commit !== null &&
+      pos.asked === readiness.commit &&
+      k - pos.askedAt < QUEUE_LOOKS
+    ) {
+      return undefined;
+    }
     // Journaled before the merge, so a merge whose reply is lost still counts as the factory's.
     pos.asked = yield* step(
       `pr:merge-asked:${n}:${k}`,
       { returns: json<string | null>() },
       Effect.succeed(readiness.commit),
     );
+    pos.askedAt = k;
+    // The forge maps its own uncertain answers to `queued`; any other failure never reached the
+    // merge, so it is a refusal and the next look asks again.
     const outcome = yield* step(
       `pr:merge:${n}:${k}`,
       { returns: json<MergeOutcome>() },
@@ -1955,7 +1970,7 @@ export const factoryTask = (
         .merge(p, opened, readiness.commit)
         .pipe(
           Effect.catch((error) =>
-            Effect.succeed<MergeOutcome>({ merged: false, detail: error.message, queued: true }),
+            Effect.succeed<MergeOutcome>({ merged: false, detail: error.message }),
           ),
         ),
     );
@@ -2131,6 +2146,8 @@ export const factoryTask = (
         revert: revert.number,
         url: revert.url,
         merged: outcome.merged,
+        // A queue took the revert: it lands later, and the owner sees it there.
+        queued: !outcome.merged && outcome.queued === true,
         detail: outcome.merged ? null : outcome.detail,
         ...broke,
       },
@@ -2233,6 +2250,7 @@ export const factoryTask = (
       readinessKey: null,
       refusal: null,
       asked: null,
+      askedAt: 0,
     };
     if (verifies) {
       pos.taskClass = yield* step(
@@ -2464,10 +2482,9 @@ export const factoryTask = (
             );
             // A merge the factory asked for that landed later, on the head it asked for (a merge
             // queue, a lost reply), is the factory's; any other merge is the owner's.
-            const landed =
-              mergedByFactory === undefined && merges && pos.asked !== null
-                ? yield* mergedStanding
-                : null;
+            // The step is taken at most once: its name is unique in the run's journal.
+            const askedRead = mergedByFactory === undefined && merges && pos.asked !== null;
+            const landed = askedRead ? yield* mergedStanding : null;
             const by =
               mergedByFactory !== undefined || (landed !== null && landed.head === pos.asked)
                 ? "factory"
@@ -2485,9 +2502,7 @@ export const factoryTask = (
             const commit =
               mergedByFactory ??
               landed?.mergeCommit ??
-              (level === 1 || landed !== null
-                ? null
-                : ((yield* mergedStanding)?.mergeCommit ?? null));
+              (level === 1 || askedRead ? null : ((yield* mergedStanding)?.mergeCommit ?? null));
             yield* event(p, run.id, `ev:pr:merged`, {
               kind: "pr.merged",
               actor: by === "factory" ? "factory" : "engine",

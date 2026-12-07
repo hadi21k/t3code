@@ -56,6 +56,18 @@ describe("factoryCancelState", () => {
     ).toBe("pull-request-open");
   });
 
+  it("offers cancel while a merged run watches the base branch, which only ends the watch", () => {
+    expect(
+      factoryCancelState(
+        {
+          column: "in-review",
+          pullRequest: { number: 4, url: "https://x/pull/4", state: "merged", checks: "none" },
+        },
+        "run-1",
+      ),
+    ).toBe("allowed");
+  });
+
   it("hides cancel without a run or after it ended", () => {
     expect(factoryCancelState({ column: "ready", pullRequest: null }, null)).toBe("hidden");
     expect(factoryCancelState({ column: "done", pullRequest: null }, "run-1")).toBe("hidden");

@@ -432,7 +432,9 @@ export function factoryRunEntryOf(
                   ? "The factory could not read the base branch's CI after the merge"
                   : data.unsure === "checks-unrun"
                     ? "The project's checks could not run on the base branch after the merge"
-                    : "The base branch's CI did not finish after the merge",
+                    : data.unsure === "stopped"
+                      ? "The watch of the base branch was stopped"
+                      : "The base branch's CI did not finish after the merge",
             }
           : { ...base, tone: "ok", text: "The base branch passed after the merge" };
     }

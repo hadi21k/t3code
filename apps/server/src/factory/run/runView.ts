@@ -186,7 +186,8 @@ export function mergeStateOf(events: ReadonlyArray<TaskEvent>): FactoryMergeStat
         unsure =
           data.unsure === "ci-unread" ||
           data.unsure === "ci-running" ||
-          data.unsure === "checks-unrun"
+          data.unsure === "checks-unrun" ||
+          data.unsure === "stopped"
             ? data.unsure
             : null;
         broke =
@@ -342,7 +343,9 @@ export function runOverlayOf(input: RunOverlayInput): CardOverlay {
     const reverted = lastOf(events, ["merge.reverted"]);
     const stillBroken =
       lastOf(events, ["merge.revert.failed"]) !== undefined ||
-      (reverted !== undefined && record(reverted.data).merged !== true);
+      (reverted !== undefined &&
+        record(reverted.data).merged !== true &&
+        record(reverted.data).queued !== true);
     const label =
       ended?.kind === "pr.merged"
         ? stillBroken
@@ -418,6 +421,9 @@ export function runOverlayOf(input: RunOverlayInput): CardOverlay {
       attention: null,
     };
   }
+  // A watch stopped after the merge (D48) leaves the change merged: the task is done.
+  if (run.status === "cancelled" && ended?.kind === "pr.merged")
+    return { ...base, column: "done", stageLabel: "Merged", attention: null };
   if (run.status === "cancelled")
     return { ...base, column: "backlog", stageLabel: null, attention: null };
   if (run.status === "paused") {

@@ -334,6 +334,15 @@ describe("mergeStateOf", () => {
     );
   });
 
+  it("says a watch stopped after the merge ended, not that it still watches", () => {
+    const state = mergeStateOf([
+      { kind: "pr.merged", data: { level: 3, by: "factory", commit: "m7" } },
+      { kind: "merge.watching", data: {} },
+      { kind: "merge.watched", data: { after: "unknown", unsure: "stopped" } },
+    ]);
+    assert.deepInclude(state, { after: "unknown", unsure: "stopped" });
+  });
+
   it("is null at level 1, where the run never reports on readiness", () => {
     assert.isNull(mergeStateOf([{ kind: "pr.merged", data: { level: 1, by: "owner" } }]));
   });

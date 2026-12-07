@@ -29,13 +29,15 @@ export function factoryPermissionThread(
 
 /**
  * Whether the page offers Cancel: a run that exists and has not ended can be cancelled until its
- * pull request opens; from then on the server refuses, so the button stays and says why.
+ * pull request opens; from then on the server refuses, so the button stays and says why. Once
+ * merged, a run that still watches the base branch can be cancelled: that only ends the watch.
  */
 export function factoryCancelState(
   card: Pick<FactoryCard, "column" | "pullRequest">,
   runId: string | null,
 ): "allowed" | "pull-request-open" | "hidden" {
   if (runId === null || card.column === "backlog" || card.column === "done") return "hidden";
+  if (card.pullRequest?.state === "merged") return "allowed";
   if (card.column === "in-review" || card.pullRequest?.state === "open") return "pull-request-open";
   return "allowed";
 }

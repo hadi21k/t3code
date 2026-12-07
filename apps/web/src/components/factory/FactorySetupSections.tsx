@@ -1185,7 +1185,7 @@ export function FactoryMergeSection(props: SectionProps) {
   const levelDescription: Record<FactoryMergeSettings["level"], string> = {
     1: gt("The factory opens the pull request and follows its review. You merge it."),
     2: gt(
-      "The task page and the pull request show whether every condition holds. You merge with one click.",
+      "The task page and the pull request show whether every condition holds. You merge it from the task page.",
     ),
     3: gt(
       "The factory merges on its own when CI, checks, review and branch rules pass, for the risks you switch on below. The rest wait for you.",

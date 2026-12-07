@@ -296,6 +296,35 @@ it.effect(
     ),
 );
 
+it.effect(
+  "a queued merge that lands while the pull request cannot be read still ends the run",
+  () =>
+    run(
+      Effect.gen(function* () {
+        const harness = yield* setup(REVIEWED_SETUP, script({ level: 3, allowRisks: ["low"] }));
+        harness.approvedCommands.hash = harness.definition.commandsHash;
+        harness.forge.queue.on = true;
+        yield* harness.boot(
+          Effect.gen(function* () {
+            const runId = yield* harness.startTask;
+            yield* harness.waiting(runId, "sleep pr:wait:1:1");
+            const pr = harness.forge.pullRequests[0]!;
+            pr.ci = "passed";
+            yield* harness.waiting(runId, "sleep pr:wait:1:3");
+            assert.lengthOf(yield* ofKind("merge.queued"), 1);
+            // The queue lands it, and the read of the merged pull request fails: the run records
+            // the merge without knowing whose it was, and never reads it twice.
+            harness.forge.unreadable.on = true;
+            pr.state = "merged";
+            pr.mergeCommit = "m-queue";
+            yield* completed(runId);
+            assert.deepInclude((yield* ofKind("pr.merged"))[0], { by: "owner", commit: null });
+          }),
+        );
+      }),
+    ),
+);
+
 it.effect("a merge a queue took is asked once, and is the factory's when it lands", () =>
   run(
     Effect.gen(function* () {

@@ -509,6 +509,47 @@ describe("factory run rules", () => {
       "needs-you",
       "The run is missing",
     ],
+    [
+      "a watch of the base branch stopped after the merge leaves the task Done as merged",
+      {
+        events: [opened, { kind: "pr.merged", data: { number: 7, level: 3, by: "factory" } }],
+        run: { status: "cancelled", detail: "the owner stopped the watch" },
+      },
+      "done",
+      "Merged",
+    ],
+    [
+      "a revert a merge queue holds does not mark the base branch broken",
+      {
+        events: [
+          opened,
+          { kind: "pr.merged", data: { number: 7, level: 3, by: "factory" } },
+          { kind: "merge.reverted", data: { revert: 8, merged: false, queued: true } },
+        ],
+        run: { status: "completed", detail: null },
+      },
+      "done",
+      "Merged",
+    ],
+    [
+      "a revert that did not merge leaves the base branch broken",
+      {
+        events: [
+          opened,
+          { kind: "pr.merged", data: { number: 7, level: 3, by: "factory" } },
+          { kind: "merge.reverted", data: { revert: 8, merged: false } },
+        ],
+        run: { status: "completed", detail: null },
+      },
+      "done",
+      "Merged · base branch broken",
+    ],
+    [
+      "a cancel before any merge returns the task to Backlog",
+      { events: [build], run: { status: "cancelled", detail: null } },
+      "backlog",
+      null,
+    ],
   ] as const)("column: %s", (_label, input, column, label) => {
     const card = overlay(input as Partial<RunOverlayInput>);
     assert.equal(card.column, column);

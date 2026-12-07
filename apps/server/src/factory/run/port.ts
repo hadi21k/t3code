@@ -1033,6 +1033,22 @@ export const layer = Layer.effect(
                 Effect.mapError(failed("read the run's pull request")),
               ),
           );
+        // A watch cut short says so, so the task never shows as still watching.
+        const watch = merged
+          ? yield* runs
+              .lastRunEvent(taskId, ["merge.watching", "merge.watched"])
+              .pipe(Effect.mapError(failed("read the run's watch")))
+          : Option.none();
+        if (Option.isSome(watch) && watch.value.kind === "merge.watching") {
+          yield* runs
+            .appendEvent(taskId, end.id, {
+              kind: "merge.watched",
+              actor: "engine",
+              data: { ...fieldsOf(watch.value.data), after: "unknown", unsure: "stopped" },
+              dedupeKey: `run:${end.id}:watch-stopped`,
+            })
+            .pipe(Effect.mapError(failed("record the stopped watch")));
+        }
         if (end.outcome === "cancelled" && !merged) {
           // A cancel from the Workflows page or the CLI returns the task as the factory's would.
           yield* runs
